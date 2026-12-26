@@ -2380,6 +2380,10 @@ fn away_reconnect_minutes() -> u32 {
     1
 }
 
+fn codec_test_stability_secs() -> u32 {
+    15
+}
+
 fn away_reconnect_count() -> u32 {
     10
 }
@@ -2730,6 +2734,9 @@ pub struct DevFeatures {
     /// BlueCaster's own virtual audio cable as an audio source, read from
     /// its driver instead of through a loopback
     pub own_cable: bool,
+    /// Tools > Codec tester: per-headphone, which codecs and
+    /// settings really work (declared / negotiated / heard)
+    pub codec_test: bool,
 }
 
 impl DevFeatures {
@@ -2756,7 +2763,138 @@ impl DevFeatures {
         rate_test: true,
         virtual_keyboard: true,
         own_cable: true,
+        codec_test: true,
     };
+}
+
+// ---- Codec tester (Developer > Tools > Codec tester) -------------------
+// The data model persisted in codec_test.json and sent to the window. The
+// logic (fingerprint, merge, rollup) is in bluecaster_core::codec_test and
+// ui_model::view::codec_test; see crates/app/core/src/codec-tester-design.md.
+
+/// How thorough a codec-tester scan is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CodecScanMode {
+    /// L1 only: read the declared capabilities, attempt nothing.
+    Declared,
+    /// L1 plus a few representative L2 negotiation attempts.
+    Quick,
+    /// L1 plus the full L2 negotiation matrix.
+    Full,
+}
+
+/// How strong the evidence is that one codec/setting works for a device. A
+/// ladder: a later pass of a scan only ever raises a cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CodecVerdict {
+    /// Never looked at.
+    #[default]
+    Untested,
+    /// Advertised by the device's capabilities (L1), not yet attempted.
+    Declared,
+    /// Attempted (L2) but never configured/started.
+    Failed,
+    /// L2 succeeded: configured, QoS, enabled, SDUs flowing.
+    Negotiated,
+    /// L2 but the link proved unstable: it negotiated, then the stream dropped.
+    Unstable,
+    /// L3: the user confirmed the test signal sounded correct.
+    Heard,
+}
+
+/// What the codec tester forces for a single manual test: one classic A2DP
+/// codec, or one LE Audio LC3 preset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum CodecTestTarget {
+    /// Classic A2DP codec, by key ("ldac", "aptxhd", ...).
+    Classic { codec: String },
+    /// LE Audio LC3 preset, by name ("48_6_2", ...); `mic` the microphone
+    /// (source) side, `game` the GMAP game-mode branch.
+    Lc3 {
+        preset: String,
+        #[serde(default)]
+        mic: bool,
+        #[serde(default)]
+        game: bool,
+    },
+}
+
+/// The adapter a scan ran on: VID:PID, the chip's name and the Windows
+/// instance id (so two of the same model are told apart).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ScanAdapter {
+    pub vid: u16,
+    pub pid: u16,
+    /// Human name of the chip ("RTL8761BU (0x0bda:0x8771)").
+    pub chip: String,
+    pub instance_id: String,
+}
+
+/// One cell of the LC3 matrix: a preset with the microphone and game-mode
+/// axes, and the verdict reached for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CodecMatrixCell {
+    /// The BAP/LC3 preset name ("48_4_2") or the game preset ("game_48").
+    pub preset: String,
+    /// The microphone (source) was requested together with the sink.
+    pub mic: bool,
+    /// Game mode (the vendor low-latency codec) was requested.
+    pub game: bool,
+    pub verdict: CodecVerdict,
+}
+
+/// One classic (A2DP) codec's verdict in a scan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CodecClassicCell {
+    /// The codec key ("sbc", "aac", "aptx", "ldac", ...).
+    pub codec: String,
+    pub verdict: CodecVerdict,
+}
+
+/// One scan of a device on one adapter in one device state (fingerprint).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CodecScan {
+    pub adapter: ScanAdapter,
+    /// A stable hash of the device's GATT UUIDs + declared PACS, hex. A
+    /// re-scan with the same (adapter, fingerprint) updates this scan in place.
+    pub fingerprint: String,
+    /// Manual label for the fingerprint; editing is a later feature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Unix time the scan was last written, milliseconds.
+    pub timestamp_ms: u64,
+    /// The LC3 preset × mic × game matrix.
+    #[serde(default)]
+    pub lc3: Vec<CodecMatrixCell>,
+    /// The classic A2DP codecs.
+    #[serde(default)]
+    pub classic: Vec<CodecClassicCell>,
+    /// The sink LC3 presets the device declared (L1).
+    #[serde(default)]
+    pub declared_sink_presets: Vec<String>,
+    /// The source (microphone) LC3 presets the device declared (L1).
+    #[serde(default)]
+    pub declared_source_presets: Vec<String>,
+}
+
+/// Every scan recorded for one device identity.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+pub struct DeviceScans {
+    /// The device's identity address, upper-case.
+    pub identity: String,
+    pub name: String,
+    #[serde(default)]
+    pub scans: Vec<CodecScan>,
+}
+
+/// The whole codec-tester store (codec_test.json), by identity address.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+pub struct CodecTestStore {
+    #[serde(default)]
+    pub devices: std::collections::BTreeMap<String, DeviceScans>,
 }
 
 /// A crossfeed preset (issue #699): how much of each channel the other ear
@@ -2946,6 +3084,15 @@ pub struct Settings {
     /// Off: the session ends and the adapter is released.
     #[serde(default = "yes")]
     pub auto_reconnect: bool,
+    /// Reset a stuck LE Audio device over classic Bluetooth, then retry LE
+    /// (on by default). Off: a device that stops answering over LE after a
+    /// failed stream is not kicked over classic.
+    #[serde(default = "yes")]
+    pub le_relink_via_classic: bool,
+    /// Codec tester: seconds a forced stream must stay up before the sweep
+    /// calls it stable; a drop within this window marks the preset Unstable.
+    #[serde(default = "codec_test_stability_secs")]
+    pub codec_test_stability_secs: u32,
     /// Developer mode: pages for headphones out of range after the quick
     /// attempts, "repeat" (`away_reconnect_count` of them), "unlimited" or
     /// "off", `away_reconnect_minutes` apart. Outside developer mode: about
@@ -5412,6 +5559,54 @@ pub enum Method {
     /// administrator), and the call's own.
     #[serde(rename = "app.run_as_admin")]
     AppRunAsAdmin { call: Box<Method> },
+    /// Codec tester (developer mode): the whole codec_test.json store.
+    /// -> CodecTestStore
+    #[serde(rename = "codec_test.store")]
+    CodecTestStore,
+    /// Codec tester: scan `device` (an identity address) on the active
+    /// adapter at `mode`, record the result and return the device's updated
+    /// scans. -> DeviceScans
+    #[serde(rename = "codec_test.scan")]
+    CodecTestScan { device: String, mode: CodecScanMode },
+    /// Codec tester, L2: force `device` to stream one codec/preset as a
+    /// transient stream (no saved profile touched, Windows default device left
+    /// alone), so a following scan records whether it negotiated. -> null
+    #[serde(rename = "codec_test.force")]
+    CodecTestForce { device: String, target: CodecTestTarget },
+    /// Codec tester: record a manual verdict for one target of `device` (the
+    /// user's own "works" / "doesn't work" judgement from the tree's right-click
+    /// menu). Sets the cell in the device's most recent scan. -> DeviceScans
+    #[serde(rename = "codec_test.mark")]
+    CodecTestMark { device: String, target: CodecTestTarget, verdict: CodecVerdict },
+    /// Codec tester: reset `device`'s recorded verdicts before a fresh run, so
+    /// the next run measures from scratch (a plain run only raises). Every LC3
+    /// cell drops to `Declared` when the preset is advertised, else `Untested`;
+    /// every classic cell drops to `Declared` (classic cells come from the
+    /// declared codec list). -> DeviceScans
+    #[serde(rename = "codec_test.reset")]
+    CodecTestReset { device: String },
+    /// Codec tester, L3: mark one configuration heard-OK (the user confirmed
+    /// the test signal) for `device`. `codec` set marks a classic codec,
+    /// else the LC3 cell (`preset`/`mic`/`game`). -> DeviceScans
+    #[serde(rename = "codec_test.heard")]
+    CodecTestHeard {
+        device: String,
+        #[ts(optional = nullable)]
+        #[serde(default)]
+        codec: Option<String>,
+        #[serde(default)]
+        preset: String,
+        #[serde(default)]
+        mic: bool,
+        #[serde(default)]
+        game: bool,
+    },
+    /// Codec tester, L3: play (on) or stop (off) a short test signal to the
+    /// streaming headphones so the user can confirm the sound, capped at half
+    /// volume. Reuses the test-tone playback. -> bool (playing). Errors when
+    /// nothing is streaming.
+    #[serde(rename = "codec_test.signal")]
+    CodecTestSignal { on: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

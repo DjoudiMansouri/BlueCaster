@@ -105,4 +105,9 @@ virtual_keyboard: boolean,
  * BlueCaster's own virtual audio cable as an audio source, read from
  * its driver instead of through a loopback
  */
-own_cable: boolean, };
+own_cable: boolean,
+/**
+ * Tools > Codec tester: per-headphone, which codecs and
+ * settings really work (declared / negotiated / heard)
+ */
+codec_test: boolean, };

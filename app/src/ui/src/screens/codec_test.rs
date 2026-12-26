@@ -1,0 +1,1246 @@
+//! Developer > Tools > Codec tester: per headphone, which codecs and settings
+//! really work (declared / negotiated / heard), kept per
+//! (device identity × adapter × device state). The data model, storage and
+//! rollup live in `bluecaster_core::codec_test` and
+//! `ui_model::view::codec_test`; the design is in
+//! `app/src/crates/core/src/codec-tester-design.md`.
+//!
+//! The screen: a device picker, the adapter in use, the Declared / Quick /
+//! Full scan buttons, a short test-signal control (L3), and the colour-coded
+//! results — a preset × (mic, game) matrix and the classic codecs, each cell
+//! the rollup colour across the device's scans.
+
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use gpui_kit::component::Disableable as _;
+use gpui_kit::component::menu::PopupMenu;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::{
+    AsyncApp, ClickEvent, Context, DismissEvent, Div, Entity, Focusable as _, Hsla, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, anchored, deferred, div, px,
+};
+use ipc::{CodecScanMode, CodecTestStore, CodecTestTarget, CodecVerdict, DeviceScans, Method};
+use ui_model::i18n::t;
+use ui_model::t;
+use ui_model::view::codec_test::RollupColor;
+use ui_model::view::codec_tree::{CodecNode, TestTarget};
+
+use crate::app;
+use crate::core::Core;
+use crate::theme::{self, ActivePalette as _};
+use crate::ui::{self, BannerKind, ButtonKind, Choice, menu_command};
+
+/// The tester's tab state, kept for the life of the process so it survives the
+/// screen being torn down and rebuilt — leaving Developer for Home and coming
+/// back builds a fresh `CodecTest`, which restores from here. (Staying on the
+/// Tools tabs keeps the same entity; this covers the rest.) The marks
+/// themselves live on disk in the store; this is only the view state.
+#[derive(Clone, Default)]
+struct SavedUi {
+    device: String,
+    show_all: bool,
+    collapsed: BTreeSet<String>,
+    selected: Option<String>,
+}
+
+static SAVED_UI: Mutex<Option<SavedUi>> = Mutex::new(None);
+
+/// How many times to force a leaf before giving up. LE Audio (CIS) often fails
+/// the first attempt and comes up on a retry, exactly as a manual connection
+/// sometimes does.
+const FORCE_ATTEMPTS: u32 = 3;
+/// How long to wait for a forced stream to come up. Generous: some LE Audio
+/// (GMAP) streams take ~5 s to negotiate, and cutting the wait short would miss
+/// a profile that does work and then uselessly restart it.
+const FORCE_WAIT: Duration = Duration::from_millis(9000);
+/// How often to check whether it has come up (or failed) while waiting.
+const FORCE_POLL: Duration = Duration::from_millis(400);
+/// A pause between a failed attempt and the next force.
+const FORCE_RETRY_PAUSE: Duration = Duration::from_millis(1000);
+
+/// How a forced stream is coming along, polled by [`force_streaming`].
+enum ForceProgress {
+    /// Streaming with the codec/preset reported — ready to record.
+    Up,
+    /// Ended in error or idle — the forced codec did not take; retry.
+    Failed,
+    /// Still negotiating (or reported nothing yet) — keep waiting.
+    Waiting,
+}
+
+/// How a forced stream ended up, after [`force_streaming`] waits for it to come
+/// up and then holds a short stability dwell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ForceOutcome {
+    /// Came up and stayed up through the dwell — a stable link.
+    Stable,
+    /// Came up, then dropped (reconnecting / error / idle) within the dwell —
+    /// an unstable link.
+    Unstable,
+    /// Never came up (refused every attempt, or timed out negotiating).
+    Gone,
+}
+
+/// An automatic sweep in progress: force each leaf under a branch in turn and
+/// record what negotiates, with live progress and a Stop.
+struct Sweep {
+    /// Set by Stop; the loop checks it between leaves and ends.
+    stop: Arc<AtomicBool>,
+    /// Which leaf is under test (0-based), and how many in all.
+    pos: usize,
+    total: usize,
+    /// The branch being swept, and the current leaf, for the progress line.
+    branch: String,
+    current: String,
+    /// The node id of the leaf under test, to highlight its row in the tree.
+    current_id: String,
+}
+
+pub struct CodecTest {
+    core: Entity<Core>,
+    /// The whole store, reloaded after each scan.
+    store: CodecTestStore,
+    /// The device being looked at (its address); empty before one is picked.
+    device: String,
+    /// The tree filter: false shows only declared/known codecs, true shows the
+    /// whole catalogue.
+    show_all: bool,
+    /// Branch node ids the user has collapsed.
+    collapsed: BTreeSet<String>,
+    /// The selected leaf's node id (what Test acts on); None = nothing picked.
+    selected: Option<String>,
+    /// A scan or a playback request is under way.
+    busy: bool,
+    /// The L3 test signal is playing.
+    playing: bool,
+    /// The open right-click menu for a leaf and where it is anchored.
+    menu: Option<(Entity<PopupMenu>, Point<Pixels>)>,
+    /// Keeps the open menu's dismiss subscription alive.
+    menu_sub: Option<Subscription>,
+    /// An automatic branch sweep in progress, if any.
+    sweep: Option<Sweep>,
+    /// Scrolls the codec tree's own frame, independent of the page.
+    tree_scroll: ScrollHandle,
+    _subs: Vec<Subscription>,
+}
+
+impl CodecTest {
+    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> CodecTest {
+        let core = app::core(cx);
+        let subs = vec![cx.observe(&core, |this, _, cx| {
+            this.pick_default_device(cx);
+            cx.notify();
+        })];
+        let mut this = CodecTest {
+            core,
+            store: CodecTestStore::default(),
+            device: String::new(),
+            show_all: false,
+            collapsed: BTreeSet::new(),
+            selected: None,
+            busy: false,
+            playing: false,
+            menu: None,
+            menu_sub: None,
+            sweep: None,
+            tree_scroll: ScrollHandle::new(),
+            _subs: subs,
+        };
+        // Restore the tab state from an earlier instance (the user left the
+        // screen and came back), then pick a default device only if the
+        // restored one is gone.
+        if let Some(saved) = SAVED_UI.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            this.device = saved.device;
+            this.show_all = saved.show_all;
+            this.collapsed = saved.collapsed;
+            this.selected = saved.selected;
+        }
+        this.pick_default_device(cx);
+        this.reload_store(cx);
+        this
+    }
+
+    /// Keep the tab state for the next instance (see [`SavedUi`]).
+    fn persist(&self) {
+        *SAVED_UI.lock().unwrap_or_else(|e| e.into_inner()) = Some(SavedUi {
+            device: self.device.clone(),
+            show_all: self.show_all,
+            collapsed: self.collapsed.clone(),
+            selected: self.selected.clone(),
+        });
+    }
+
+    /// The headphones offered in the picker, as `(address, name)`: exactly the
+    /// list the Home screen shows — one entry per physical device (a dual-mode
+    /// device's classic and LE sides are collapsed), name-disambiguated and in
+    /// Home's order. The scan reads both sides of a device by its address.
+    fn devices(&self, cx: &Context<Self>) -> Vec<(String, String)> {
+        let Some(snap) = self.core.read(cx).snap() else { return Vec::new() };
+        ui_model::profile::audio_entries(snap)
+            .into_iter()
+            .map(|e| {
+                let name = if e.name.is_empty() { e.address.clone() } else { e.name };
+                (e.address, name)
+            })
+            .collect()
+    }
+
+    /// Picks the first headphone when none is chosen yet or the chosen one is
+    /// gone.
+    fn pick_default_device(&mut self, cx: &Context<Self>) {
+        let devices = self.devices(cx);
+        if devices.iter().any(|(a, _)| a.eq_ignore_ascii_case(&self.device)) {
+            return;
+        }
+        self.device = devices.into_iter().next().map(|(a, _)| a).unwrap_or_default();
+    }
+
+    /// The name of the chosen headphone, for titles.
+    fn device_name(&self, cx: &Context<Self>) -> String {
+        self.devices(cx)
+            .into_iter()
+            .find(|(a, _)| a.eq_ignore_ascii_case(&self.device))
+            .map(|(_, n)| n)
+            .unwrap_or_default()
+    }
+
+    /// The adapter in use, for the "scans on" line.
+    fn adapter_name(&self, cx: &Context<Self>) -> Option<String> {
+        self.core.read(cx).snap().and_then(|s| s.adapter.active.as_ref().map(|a| a.display_name.clone()))
+    }
+
+    /// The chosen device's recorded scans.
+    fn scans(&self) -> Option<&DeviceScans> {
+        let key = self.device.to_uppercase();
+        self.store.devices.get(&key)
+    }
+
+    fn reload_store(&mut self, cx: &mut Context<Self>) {
+        let task = app::request::<CodecTestStore>(Method::CodecTestStore, cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            if let Ok(store) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.store = store;
+                    // Fill the tree on first sight of a device: a declared scan
+                    // reads advertised capabilities only (no audio), so it is
+                    // safe to run unprompted. It records an entry even when the
+                    // device advertised nothing, so this never loops.
+                    if !this.device.is_empty() && !this.busy && this.scans().is_none() {
+                        this.scan(CodecScanMode::Declared, cx);
+                    } else {
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Developer mode is on (shows developer-only codecs in the tree).
+    fn dev_mode(&self, cx: &Context<Self>) -> bool {
+        self.core.read(cx).snap().map(|s| s.settings.developer_mode).unwrap_or(false)
+    }
+
+    /// Game Mode (the vendor game codec) is on in Developer > LC3: its encoder
+    /// runs only then, so the tester lists and forces `game_48` only then.
+    fn vendor_game_on(&self, cx: &Context<Self>) -> bool {
+        self.core.read(cx).snap().is_some_and(|s| s.settings.developer_mode && s.settings.dev_debug.le_game_mode)
+    }
+
+    /// How long a forced stream must stay up before the sweep calls it stable
+    /// (`settings.codec_test_stability_secs`); a drop within it marks Unstable.
+    fn stability_dwell(&self, cx: &Context<Self>) -> Duration {
+        let secs = self.core.read(cx).snap().map(|s| s.settings.codec_test_stability_secs).unwrap_or(15);
+        Duration::from_secs(u64::from(secs.clamp(1, 120)))
+    }
+
+    fn scan(&mut self, mode: CodecScanMode, cx: &mut Context<Self>) {
+        if self.device.is_empty() {
+            return;
+        }
+        self.busy = true;
+        cx.notify();
+        let task =
+            app::run(app::request::<DeviceScans>(Method::CodecTestScan { device: self.device.clone(), mode }, cx), cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                this.reload_store(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Reset the current device's recorded verdicts before a fresh run, then
+    /// reload the store. A plain run only raises (carries old evidence forward);
+    /// resetting first clears it so the next run measures from scratch.
+    fn reset(&mut self, cx: &mut Context<Self>) {
+        if self.device.is_empty() || self.busy {
+            return;
+        }
+        self.busy = true;
+        cx.notify();
+        let device = self.device.clone();
+        let task = app::run(app::request::<DeviceScans>(Method::CodecTestReset { device }, cx), cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                this.reload_store(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// L3: play or stop the short test signal (the core caps it at half
+    /// volume).
+    fn play(&mut self, on: bool, cx: &mut Context<Self>) {
+        // A sweep owns the stream; its own resume handles the tone at the end.
+        if self.sweep.is_some() {
+            return;
+        }
+        self.busy = true;
+        cx.notify();
+        let task = app::run(app::request::<bool>(Method::CodecTestSignal { on }, cx), cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(playing) = r {
+                    this.playing = playing;
+                }
+                this.busy = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// Orange for an unstable rollup (negotiated then dropped) — there is no palette
+/// slot for it, so a fixed orange hue (~33°) distinct from the amber warn/yellow.
+const ORANGE: Hsla = Hsla { h: 0.092, s: 0.9, l: 0.55, a: 1.0 };
+
+/// The palette colour of a rollup.
+fn rollup_color(c: RollupColor, p: theme::Palette) -> Hsla {
+    match c {
+        RollupColor::Green => p.good,
+        RollupColor::Yellow => p.warn,
+        RollupColor::Orange => ORANGE,
+        RollupColor::Red => p.bad,
+        RollupColor::Declared => p.accent_fill,
+        RollupColor::Grey => p.text_3,
+    }
+}
+
+/// A short language-key label for a verdict.
+fn verdict_key(v: CodecVerdict) -> &'static str {
+    match v {
+        CodecVerdict::Untested => "ui.codec_test.v_untested",
+        CodecVerdict::Declared => "ui.codec_test.v_declared",
+        CodecVerdict::Negotiated => "ui.codec_test.v_negotiated",
+        CodecVerdict::Unstable => "ui.codec_test.v_unstable",
+        CodecVerdict::Heard => "ui.codec_test.v_heard",
+        CodecVerdict::Failed => "ui.codec_test.v_failed",
+    }
+}
+
+impl CodecTest {
+    /// The codec tree for the chosen device: one row per node, indented by
+    /// depth, each with its rollup colour. The Declared filter keeps branches
+    /// and only the leaves that have a recorded result; All shows the whole
+    /// catalogue. A collapsed branch hides its descendants. Branch rows toggle
+    /// collapse on click; leaf rows select for the Test button.
+    fn tree_view(&self, cx: &mut Context<Self>, palette: theme::Palette) -> Div {
+        let show_all = self.show_all;
+        let nodes: Vec<CodecNode> =
+            ui_model::view::codec_tree::codec_tree(&self.store, &self.device, self.dev_mode(cx), self.vendor_game_on(cx))
+                .into_iter()
+                .filter(|n| show_all || n.branch || n.known)
+                .filter(|n| !self.hidden_by_collapse(&n.id))
+                .collect();
+        let mut rows = Vec::with_capacity(nodes.len());
+        for n in nodes {
+            rows.push(self.tree_row(n, palette, cx));
+        }
+        div().flex().flex_col().gap(theme::S1).children(rows)
+    }
+
+    /// A node is hidden when one of its ancestor branches is collapsed (ids are
+    /// `/`-separated paths, so an ancestor is a strict path prefix).
+    fn hidden_by_collapse(&self, id: &str) -> bool {
+        self.collapsed
+            .iter()
+            .any(|c| id.len() > c.len() && id.starts_with(c.as_str()) && id.as_bytes()[c.len()] == b'/')
+    }
+
+    /// One tree row. A dot of the rollup colour, an indent by depth, a +/−
+    /// marker on a branch, the label, and the verdict word for a known leaf.
+    /// Branch rows toggle collapse; leaf rows select.
+    fn tree_row(&self, n: CodecNode, palette: theme::Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let color = rollup_color(n.color, palette);
+        let indent = px(f32::from(n.depth) * 18.);
+        // The leaf a running sweep is testing right now: its row gets an accent
+        // border and a ▶ marker so it is easy to follow which codec is live.
+        let testing = !n.branch && self.sweep.as_ref().is_some_and(|s| s.current_id == n.id);
+        let marker = if n.branch {
+            if self.collapsed.contains(&n.id) { "+" } else { "−" }
+        } else if testing {
+            "▶"
+        } else {
+            ""
+        };
+        let marker_color = if testing { palette.accent_fill } else { palette.text_2 };
+        let mut row = div()
+            .id(SharedString::from(format!("ct-row-{}", n.id)))
+            .flex()
+            .items_center()
+            .gap(theme::S2)
+            .pl(indent)
+            .child(
+                div()
+                    .w(px(12.))
+                    .flex_none()
+                    .text_size(theme::FS_SMALL)
+                    .text_color(marker_color)
+                    .child(ui::text(marker.to_string())),
+            )
+            .child(dot(n.known, color));
+        if n.branch {
+            row =
+                row.child(div().text_size(theme::FS_SMALL).text_color(palette.text_2).child(ui::text(n.label.clone())));
+            let id = n.id.clone();
+            row = row.on_click(cx.listener(move |this, _, _, cx| {
+                if !this.collapsed.remove(&id) {
+                    this.collapsed.insert(id.clone());
+                }
+                cx.notify();
+            }));
+            let rid = n.id.clone();
+            row = row.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.open_branch_menu(rid.clone(), ev.position, window, cx);
+                }),
+            );
+        } else {
+            row = row
+                .child(div().font_family(theme::FONT_MONO).text_size(theme::FS_SMALL).child(ui::text(n.label.clone())));
+            if !n.detail.is_empty() {
+                row = row.child(
+                    div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(n.detail.clone())),
+                );
+            }
+            if n.color != RollupColor::Grey {
+                row = row.child(
+                    div()
+                        .text_size(theme::FS_SMALL)
+                        .text_color(palette.text_3)
+                        .child(ui::text(format!("— {}", t(color_word(n.color))))),
+                );
+            }
+            if self.selected.as_deref() == Some(n.id.as_str()) {
+                row = row.bg(palette.surface_3).rounded(theme::RADIUS);
+            }
+            if testing {
+                row = row.bg(palette.surface_3).rounded(theme::RADIUS).border_1().border_color(palette.accent_fill);
+            }
+            let id = n.id.clone();
+            row = row.on_click(cx.listener(move |this, _, _, cx| {
+                this.selected = Some(id.clone());
+                cx.notify();
+            }));
+            let rid = n.id.clone();
+            row = row.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                    this.selected = Some(rid.clone());
+                    this.open_leaf_menu(rid.clone(), ev.position, window, cx);
+                }),
+            );
+        }
+        row
+    }
+
+    /// The force/mark target of the leaf with this id (classic codec or LC3
+    /// preset); None for a branch or a voice codec (forcing/marking voice codecs
+    /// comes in a later stage).
+    fn target_of(&self, id: &str, cx: &Context<Self>) -> Option<CodecTestTarget> {
+        let node = ui_model::view::codec_tree::codec_tree(&self.store, &self.device, self.dev_mode(cx), self.vendor_game_on(cx))
+            .into_iter()
+            .find(|n| n.id == id)?;
+        match node.target? {
+            TestTarget::Classic(codec) => Some(CodecTestTarget::Classic { codec }),
+            TestTarget::Lc3 { preset, mic, game } => Some(CodecTestTarget::Lc3 { preset, mic, game }),
+            TestTarget::Voice(_) => None,
+        }
+    }
+
+    /// The target of the currently selected leaf.
+    fn selected_target(&self, cx: &Context<Self>) -> Option<CodecTestTarget> {
+        self.target_of(self.selected.as_ref()?, cx)
+    }
+
+    /// How a forced stream is progressing: `Up` only once it is streaming *and*
+    /// has reported its codec/preset, so a scan taken right after records the
+    /// real result instead of missing a profile whose info had not landed yet.
+    fn force_progress(&self, cx: &Context<Self>) -> ForceProgress {
+        let Some(snap) = self.core.read(cx).snap() else { return ForceProgress::Waiting };
+        match snap.stream.state {
+            ipc::StreamState::Streaming => {
+                let reported = snap
+                    .stream
+                    .info
+                    .as_ref()
+                    .is_some_and(|i| i.le.as_ref().map_or(!i.codec.is_empty(), |le| !le.preset.is_empty()));
+                if reported { ForceProgress::Up } else { ForceProgress::Waiting }
+            }
+            ipc::StreamState::Error | ipc::StreamState::Idle => ForceProgress::Failed,
+            ipc::StreamState::Connecting | ipc::StreamState::Reconnecting => ForceProgress::Waiting,
+        }
+    }
+
+    /// Stage 2: force the selected codec/preset onto the device (a transient
+    /// stream, no saved profile touched), retrying a few times if it does not
+    /// come up (LE Audio often needs it), then run a Quick scan so the
+    /// live-negotiated result is recorded. Forcing restarts the stream, which
+    /// stops the test tone; if the tone was on, resume it so it keeps playing
+    /// across tests — but never start it unasked over the user's own audio.
+    fn test_leaf(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.selected_target(cx) else { return };
+        if self.device.is_empty() || self.busy {
+            return;
+        }
+        let resume_tone = self.playing;
+        self.busy = true;
+        // The stream restart clears the tone; reflect that until it is resumed.
+        self.playing = false;
+        cx.notify();
+        let device = self.device.clone();
+        let stability = self.stability_dwell(cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let never = AtomicBool::new(false);
+            let outcome = force_streaming(&this, cx, &device, &target, &never, stability).await;
+            // Record what negotiated with a Quick scan first, then — if the link
+            // came up and dropped — override this target's cell to Unstable (a
+            // direct set, which wins over the scan's Negotiated).
+            let Ok(scan) = this.update(cx, |this, cx| {
+                let device = this.device.clone();
+                app::run(
+                    app::request::<DeviceScans>(Method::CodecTestScan { device, mode: CodecScanMode::Quick }, cx),
+                    cx,
+                )
+            }) else {
+                return;
+            };
+            scan.await;
+            if outcome == ForceOutcome::Unstable {
+                let marked = this.update(cx, |this, cx| {
+                    let device = this.device.clone();
+                    let target = target.clone();
+                    app::run(
+                        app::request::<DeviceScans>(
+                            Method::CodecTestMark { device, target, verdict: CodecVerdict::Unstable },
+                            cx,
+                        ),
+                        cx,
+                    )
+                });
+                if let Ok(marked) = marked {
+                    marked.await;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                if resume_tone {
+                    this.play(true, cx);
+                }
+                this.reload_store(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Record the user's manual verdict (works / doesn't work) for one target.
+    /// Allowed while a sweep runs so the user can correct an already-tested leaf
+    /// on the fly without waiting for the whole run to finish: during a sweep the
+    /// `busy` flag belongs to the sweep, so a mark must not touch it (CodecTestMark
+    /// only writes a cell — it starts no stream, so it does not disturb the run).
+    fn mark(&mut self, target: CodecTestTarget, verdict: CodecVerdict, cx: &mut Context<Self>) {
+        if self.device.is_empty() {
+            return;
+        }
+        let during_sweep = self.sweep.is_some();
+        // Outside a sweep, `busy` means another single op (scan/force/play) is
+        // mid-flight: do not start a mark on top of it.
+        if self.busy && !during_sweep {
+            return;
+        }
+        if !during_sweep {
+            self.busy = true;
+        }
+        cx.notify();
+        let device = self.device.clone();
+        let task = app::run(app::request::<DeviceScans>(Method::CodecTestMark { device, target, verdict }, cx), cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            task.await;
+            let _ = this.update(cx, |this, cx| {
+                // Clear busy only if we set it (no sweep owns it now).
+                if this.sweep.is_none() {
+                    this.busy = false;
+                }
+                this.reload_store(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The forceable leaves under a branch, in tree order, as `(id, target)`.
+    /// Honours the current Declared / All filter and skips voice codecs (no
+    /// force path yet).
+    fn leaves_under(&self, branch_id: &str, cx: &Context<Self>) -> Vec<(String, CodecTestTarget)> {
+        let show_all = self.show_all;
+        ui_model::view::codec_tree::codec_tree(&self.store, &self.device, self.dev_mode(cx), self.vendor_game_on(cx))
+            .into_iter()
+            .filter(|n| !n.branch && (show_all || n.known))
+            .filter(|n| {
+                n.id.len() > branch_id.len() && n.id.starts_with(branch_id) && n.id.as_bytes()[branch_id.len()] == b'/'
+            })
+            .filter_map(|n| {
+                let target = match n.target? {
+                    TestTarget::Classic(codec) => CodecTestTarget::Classic { codec },
+                    TestTarget::Lc3 { preset, mic, game } => CodecTestTarget::Lc3 { preset, mic, game },
+                    TestTarget::Voice(_) => return None,
+                };
+                Some((n.id, target))
+            })
+            .collect()
+    }
+
+    /// The display label of a node id.
+    fn node_label(&self, id: &str, cx: &Context<Self>) -> Option<String> {
+        ui_model::view::codec_tree::codec_tree(&self.store, &self.device, self.dev_mode(cx), self.vendor_game_on(cx))
+            .into_iter()
+            .find(|n| n.id == id)
+            .map(|n| n.label)
+    }
+
+    /// Stage 3: sweep a branch. Force each leaf under it in turn (like
+    /// [`CodecTest::test_leaf`]), waiting for the stream to negotiate and
+    /// recording the result with a Quick scan, updating progress as it goes.
+    /// Stops early when the user presses Stop. The test tone, if it was on, is
+    /// off during the sweep (each force restarts the stream) and resumed at the
+    /// end.
+    fn start_sweep(&mut self, branch_id: String, cx: &mut Context<Self>) {
+        if self.device.is_empty() || self.busy || self.sweep.is_some() {
+            return;
+        }
+        let queue = self.leaves_under(&branch_id, cx);
+        if queue.is_empty() {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let resume_tone = self.playing;
+        self.playing = false;
+        self.busy = true;
+        self.sweep = Some(Sweep {
+            stop: stop.clone(),
+            pos: 0,
+            total: queue.len(),
+            branch: self.node_label(&branch_id, cx).unwrap_or_default(),
+            current: String::new(),
+            current_id: String::new(),
+        });
+        cx.notify();
+        let device = self.device.clone();
+        let stability = self.stability_dwell(cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            for (i, (id, target)) in queue.into_iter().enumerate() {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let label = id.rsplit('/').next().unwrap_or(&id).to_string();
+                if this
+                    .update(cx, |this, cx| {
+                        if let Some(s) = &mut this.sweep {
+                            s.pos = i;
+                            s.current = label;
+                            s.current_id = id.clone();
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                // Force this leaf's codec/preset, retrying if it does not come
+                // up (LE Audio often needs it); Stop aborts between tries.
+                let outcome = force_streaming(&this, cx, &device, &target, &stop, stability).await;
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                // Record what negotiated, then refresh the store so the tree
+                // shows the new result before the next leaf.
+                let Ok(scan) = this.update(cx, |this, cx| {
+                    let device = this.device.clone();
+                    app::run(
+                        app::request::<DeviceScans>(Method::CodecTestScan { device, mode: CodecScanMode::Quick }, cx),
+                        cx,
+                    )
+                }) else {
+                    return;
+                };
+                scan.await;
+                // The link came up then dropped: override this leaf's cell to
+                // Unstable (a direct set) over the scan's Negotiated.
+                if outcome == ForceOutcome::Unstable {
+                    let Ok(marked) = this.update(cx, |this, cx| {
+                        let device = this.device.clone();
+                        let target = target.clone();
+                        app::run(
+                            app::request::<DeviceScans>(
+                                Method::CodecTestMark { device, target, verdict: CodecVerdict::Unstable },
+                                cx,
+                            ),
+                            cx,
+                        )
+                    }) else {
+                        return;
+                    };
+                    marked.await;
+                }
+                let Ok(store) = this.update(cx, |_, cx| app::request::<CodecTestStore>(Method::CodecTestStore, cx))
+                else {
+                    return;
+                };
+                if let Ok(store) = store.await {
+                    let _ = this.update(cx, |this, cx| {
+                        this.store = store;
+                        cx.notify();
+                    });
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.sweep = None;
+                this.busy = false;
+                if resume_tone {
+                    this.play(true, cx);
+                }
+                this.reload_store(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Ask the running sweep to stop after the current leaf.
+    fn stop_sweep(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = &self.sweep {
+            s.stop.store(true, Ordering::Relaxed);
+            cx.notify();
+        }
+    }
+
+    /// Build and open the right-click menu for a branch: sweep it, or
+    /// collapse / expand it.
+    fn open_branch_menu(&mut self, id: String, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let collapsed = self.collapsed.contains(&id);
+        let busy = self.busy;
+        let weak = cx.entity().downgrade();
+        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+            let (wsweep, wtoggle) = (weak.clone(), weak.clone());
+            let (id_sweep, id_toggle) = (id.clone(), id.clone());
+            let toggle = if collapsed { t("ui.codec_test.menu_expand") } else { t("ui.codec_test.menu_collapse") };
+            menu.item(menu_command(t("ui.codec_test.menu_sweep").into(), busy).on_click(
+                move |_: &ClickEvent, _, cx| {
+                    let id = id_sweep.clone();
+                    let _ = wsweep.update(cx, |this, cx| this.start_sweep(id, cx));
+                },
+            ))
+            .separator()
+            .item(menu_command(toggle.into(), false).on_click(move |_: &ClickEvent, _, cx| {
+                let id = id_toggle.clone();
+                let _ = wtoggle.update(cx, |this, cx| {
+                    if !this.collapsed.remove(&id) {
+                        this.collapsed.insert(id);
+                    }
+                    cx.notify();
+                });
+            }))
+        });
+        menu.focus_handle(cx).focus(window, cx);
+        self.menu_sub = Some(cx.subscribe_in(&menu, window, |this: &mut Self, _, _: &DismissEvent, _, cx| {
+            this.menu = None;
+            cx.notify();
+        }));
+        self.menu = Some((menu, at));
+        cx.notify();
+    }
+
+    /// Build and open the right-click menu for the leaf with this id: run the
+    /// test, start/stop the signal, and mark it working or not.
+    fn open_leaf_menu(&mut self, id: String, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.target_of(&id, cx) else { return };
+        let playing = self.playing;
+        // Test and the test tone need a free stream, so they are off while a run
+        // (or any op) is busy; the manual marks below stay available so the user
+        // can correct an already-tested leaf mid-run.
+        let busy = self.busy;
+        let weak = cx.entity().downgrade();
+        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+            let (wt, wsound) = (weak.clone(), weak.clone());
+            let sound_label = if playing { t("ui.codec_test.menu_stop") } else { t("ui.codec_test.menu_start") };
+            let mut menu = menu
+                .item(menu_command(t("ui.codec_test.menu_test").into(), busy).on_click(
+                    move |_: &ClickEvent, _, cx| {
+                        let _ = wt.update(cx, |this, cx| this.test_leaf(cx));
+                    },
+                ))
+                .item(menu_command(sound_label.into(), busy).on_click(move |_: &ClickEvent, _, cx| {
+                    let _ = wsound.update(cx, |this, cx| this.play(!playing, cx));
+                }))
+                .separator();
+            // Every status the user may set by hand, except Advertised/Declared
+            // (which can only come from the device's capabilities). "Not tested"
+            // auto-resolves to Advertised on an advertised preset in the core.
+            for (key, verdict) in [
+                ("ui.codec_test.menu_not_tested", CodecVerdict::Untested),
+                ("ui.codec_test.menu_fails", CodecVerdict::Failed),
+                ("ui.codec_test.menu_unstable", CodecVerdict::Unstable),
+                ("ui.codec_test.menu_negotiated", CodecVerdict::Negotiated),
+                ("ui.codec_test.menu_works", CodecVerdict::Heard),
+            ] {
+                let wmark = weak.clone();
+                let tgt = target.clone();
+                menu = menu.item(menu_command(t(key).into(), false).on_click(move |_: &ClickEvent, _, cx| {
+                    let tgt = tgt.clone();
+                    let _ = wmark.update(cx, |this, cx| this.mark(tgt, verdict, cx));
+                }));
+            }
+            menu
+        });
+        menu.focus_handle(cx).focus(window, cx);
+        self.menu_sub = Some(cx.subscribe_in(&menu, window, |this: &mut Self, _, _: &DismissEvent, _, cx| {
+            this.menu = None;
+            cx.notify();
+        }));
+        self.menu = Some((menu, at));
+        cx.notify();
+    }
+
+    /// What the device is streaming right now, so the user has a live read of
+    /// the current mode: the codec/LC3 preset, its details, the audio source,
+    /// and a "(test)" marker when it is the tester's own forced stream (no saved
+    /// profile). Returns the line and whether a stream is live (for colour).
+    fn now_streaming(&self, cx: &Context<Self>) -> (String, bool) {
+        let Some(snap) = self.core.read(cx).snap() else { return (t("ui.codec_test.now_idle"), false) };
+        let st = &snap.stream;
+        match st.state {
+            ipc::StreamState::Streaming => {
+                let what = st
+                    .info
+                    .as_ref()
+                    .map(|i| match &i.le {
+                        Some(le) if !le.preset.is_empty() => {
+                            if le.summary.is_empty() {
+                                format!("LC3 {}", le.preset)
+                            } else {
+                                le.summary.clone()
+                            }
+                        }
+                        _ => {
+                            let mut s = i.codec.clone();
+                            if i.bitrate_kbps > 0 {
+                                s = format!("{s} · {} kbps", i.bitrate_kbps);
+                            }
+                            if i.sample_rate > 0 {
+                                s = format!("{s} · {} kHz", i.sample_rate / 1000);
+                            }
+                            s
+                        }
+                    })
+                    .unwrap_or_default();
+                let src = st.info.as_ref().and_then(|i| i.source.as_ref()).map(|s| match s.kind.as_str() {
+                    "tone" => t("ui.codec_test.src_tone"),
+                    "loopback" => t("ui.codec_test.src_audio"),
+                    _ if !s.name.is_empty() => s.name.clone(),
+                    _ => s.kind.clone(),
+                });
+                let mut line = format!("{} {}", t("ui.codec_test.now_prefix"), what);
+                if let Some(src) = src {
+                    line.push_str(&format!(" · {src}"));
+                }
+                if st.profile.is_none() {
+                    line.push_str(&format!(" ({})", t("ui.codec_test.now_test")));
+                }
+                (line, true)
+            }
+            ipc::StreamState::Connecting => (t("ui.codec_test.now_connecting"), false),
+            ipc::StreamState::Reconnecting => (t("ui.codec_test.now_reconnecting"), false),
+            ipc::StreamState::Error => (t("ui.codec_test.now_error"), false),
+            ipc::StreamState::Idle => (t("ui.codec_test.now_idle"), false),
+        }
+    }
+
+    /// A one-line summary per recorded scan (adapter, fingerprint, how far it
+    /// got, when).
+    fn scan_list(&self, d: &DeviceScans, palette: theme::Palette) -> Div {
+        let lines = d.scans.iter().map(|s| {
+            let best = ui_model::view::codec_test::scan_best(s);
+            let fp = s.fingerprint.chars().take(8).collect::<String>();
+            let line = format!("{} · {} · {}", s.adapter.chip, fp, t(verdict_key(best)));
+            div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(line))
+        });
+        div().flex().flex_col().gap(theme::S1).children(lines)
+    }
+}
+
+/// Force `target` onto `device` and wait for the stream to come up, retrying up
+/// to [`FORCE_ATTEMPTS`] times with a pause between — LE Audio (CIS) often needs
+/// a second or third attempt, as it does by hand. Succeeds as soon as the stream
+/// is `Streaming`; gives up on the leaf once it keeps ending in `Error`/`Idle` or
+/// never comes up in time. Returns whether it ended up streaming. `stop` aborts
+/// between checks. Each attempt restarts the stream, which clears the tone.
+async fn force_streaming(
+    this: &WeakEntity<CodecTest>,
+    cx: &mut AsyncApp,
+    device: &str,
+    target: &CodecTestTarget,
+    stop: &AtomicBool,
+    stability: Duration,
+) -> ForceOutcome {
+    for attempt in 0..FORCE_ATTEMPTS {
+        if stop.load(Ordering::Relaxed) {
+            return ForceOutcome::Gone;
+        }
+        let dev = device.to_string();
+        let tgt = target.clone();
+        let Ok(force) = this.update(cx, |_, cx| {
+            app::run(app::request::<serde_json::Value>(Method::CodecTestForce { device: dev, target: tgt }, cx), cx)
+        }) else {
+            return ForceOutcome::Gone;
+        };
+        force.await;
+        // Poll until it comes up, fails, or the wait runs out. Retry only on a
+        // genuine failure (the device refused — a second or third attempt often
+        // gets it, as by hand). If it is still negotiating when the wait runs
+        // out, re-forcing would only restart the clock, so give up instead:
+        // some LE Audio (GMAP) streams take several seconds, which is why the
+        // wait is generous.
+        let mut waited = Duration::ZERO;
+        let mut refused = false;
+        while waited < FORCE_WAIT {
+            cx.background_executor().timer(FORCE_POLL).await;
+            waited += FORCE_POLL;
+            if stop.load(Ordering::Relaxed) {
+                return ForceOutcome::Gone;
+            }
+            match this.update(cx, |this, cx| this.force_progress(cx)) {
+                // It came up: hold a short dwell to see whether the link stays
+                // up (Stable) or drops right after (Unstable).
+                Ok(ForceProgress::Up) => return dwell(this, cx, stop, stability).await,
+                Ok(ForceProgress::Failed) => {
+                    refused = true;
+                    break;
+                }
+                Ok(ForceProgress::Waiting) => {}     // give it more time
+                Err(_) => return ForceOutcome::Gone, // the screen is gone
+            }
+        }
+        if !refused {
+            return ForceOutcome::Gone; // timed out mid-negotiation — a retry would not help
+        }
+        if attempt + 1 < FORCE_ATTEMPTS {
+            cx.background_executor().timer(FORCE_RETRY_PAUSE).await;
+        }
+    }
+    ForceOutcome::Gone
+}
+
+/// The forced stream just reached [`ForceProgress::Up`]; watch it for
+/// `stability` (`settings.codec_test_stability_secs`). If it stays up the whole
+/// time the link is `Stable`; if it leaves `Up` (reconnecting, error or idle)
+/// within the dwell it dropped after coming up, so the link is `Unstable`. A
+/// user Stop, or the screen going away, ends the dwell as `Stable` (nothing to
+/// flag).
+async fn dwell(
+    this: &WeakEntity<CodecTest>,
+    cx: &mut AsyncApp,
+    stop: &AtomicBool,
+    stability: Duration,
+) -> ForceOutcome {
+    let mut waited = Duration::ZERO;
+    while waited < stability {
+        cx.background_executor().timer(FORCE_POLL).await;
+        waited += FORCE_POLL;
+        if stop.load(Ordering::Relaxed) {
+            return ForceOutcome::Stable;
+        }
+        match this.update(cx, |this, cx| this.force_progress(cx)) {
+            Ok(ForceProgress::Up) => {} // still up — keep watching
+            Ok(ForceProgress::Failed | ForceProgress::Waiting) => return ForceOutcome::Unstable,
+            Err(_) => return ForceOutcome::Stable, // the screen is gone
+        }
+    }
+    ForceOutcome::Stable
+}
+
+/// A small round dot of the rollup colour; `known` false draws it hollow (no
+/// result recorded for this codec/preset).
+fn dot(known: bool, color: Hsla) -> Div {
+    let base = div().w(px(10.)).h(px(10.)).flex_none().rounded_full();
+    if known { base.bg(color) } else { base.border_1().border_color(color) }
+}
+
+/// A short language-key label for a rollup colour (for the tree's leaf word).
+fn color_word(c: ui_model::view::codec_test::RollupColor) -> &'static str {
+    use ui_model::view::codec_test::RollupColor;
+    match c {
+        RollupColor::Green => "ui.codec_test.v_negotiated",
+        RollupColor::Yellow => "ui.codec_test.v_partial",
+        RollupColor::Orange => "ui.codec_test.v_unstable",
+        RollupColor::Red => "ui.codec_test.v_failed",
+        RollupColor::Declared => "ui.codec_test.v_declared",
+        RollupColor::Grey => "ui.codec_test.v_untested",
+    }
+}
+
+impl Render for CodecTest {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Keep the tab state so it survives leaving and re-entering the screen.
+        self.persist();
+        let devices = self.devices(cx);
+        let palette = *cx.palette();
+        // Device picker.
+        let choices: Vec<Choice<String>> =
+            devices.iter().map(|(address, name)| Choice::new(address.clone(), name.clone())).collect();
+        let has_devices = !choices.is_empty();
+        let picker = ui::field(
+            t("ui.codec_test.device"),
+            None,
+            None,
+            ui::select(
+                "codec-test-device",
+                &self.device,
+                choices,
+                self.busy || !has_devices,
+                cx.listener(|this, v: &String, _, cx| {
+                    this.device = v.clone();
+                    this.selected = None;
+                    // Fill the tree for a device not seen yet (declared scan,
+                    // no audio); otherwise just redraw.
+                    if !this.device.is_empty() && !this.busy && this.scans().is_none() {
+                        this.scan(CodecScanMode::Declared, cx);
+                    } else {
+                        cx.notify();
+                    }
+                }),
+            ),
+            cx,
+        );
+        // Adapter-in-use line.
+        let adapter_line = match self.adapter_name(cx) {
+            Some(name) => ui::hint(t!("ui.codec_test.adapter", name), cx),
+            None => ui::hint(t("ui.codec_test.no_adapter"), cx),
+        };
+        // Scan actions: Declared / Quick / Full.
+        let busy = self.busy;
+        let no_device = self.device.is_empty();
+        let stability_secs =
+            self.core.read(cx).snap().map(|s| s.settings.codec_test_stability_secs).unwrap_or(15).clamp(1, 120);
+        let scan_btn = |id: &'static str, label: String, mode: CodecScanMode, cx: &mut Context<Self>| {
+            ui::button(id, label, ButtonKind::Default)
+                .loading(busy)
+                .disabled(busy || no_device)
+                .on_click(cx.listener(move |this, _, _, cx| this.scan(mode, cx)))
+        };
+        let actions = ui::inline()
+            .child(scan_btn("codec-test-declared", t("ui.codec_test.scan_declared"), CodecScanMode::Declared, cx))
+            .child(scan_btn("codec-test-quick", t("ui.codec_test.scan_quick"), CodecScanMode::Quick, cx))
+            .child(scan_btn("codec-test-full", t("ui.codec_test.scan_full"), CodecScanMode::Full, cx))
+            .child(
+                // Clear recorded results so the next run measures from scratch
+                // (a plain run only ever raises a cell, never lowers it).
+                ui::button("codec-test-reset", t("ui.codec_test.reset"), ButtonKind::Subtle)
+                    .loading(busy)
+                    .disabled(busy || no_device)
+                    .tooltip(t("ui.codec_test.reset_hint"))
+                    .on_click(cx.listener(|this, _, _, cx| this.reset(cx))),
+            )
+            .child(
+                // How long the sweep holds each codec to judge stability: longer
+                // catches late drops (e.g. LE520pro) but makes the sweep slower.
+                ui::select_labelled(
+                    "codec-test-stability",
+                    t("ui.codec_test.stability_watch"),
+                    &stability_secs,
+                    [4u32, 8, 15, 30, 60, 120].into_iter().map(|n| ui::Choice::new(n, format!("{n} s"))).collect(),
+                    busy,
+                    |v: &u32, _, cx| {
+                        let v = *v;
+                        app::save_settings(move |s| s.codec_test_stability_secs = v, cx);
+                    },
+                ),
+            );
+        // L3 play toggle.
+        let play = {
+            let on = !self.playing;
+            let label = if self.playing { t("ui.codec_test.stop_signal") } else { t("ui.codec_test.play_signal") };
+            ui::button("codec-test-signal", label, ButtonKind::Subtle)
+                .loading(self.busy)
+                .disabled(self.busy)
+                .on_click(cx.listener(move |this, _, _, cx| this.play(on, cx)))
+        };
+
+        let intro = ui::banner(BannerKind::Info, Some(t("ui.codec_test.intro").into()), None, None, None, cx);
+        let legend = div().flex().flex_wrap().gap_x(theme::S4).gap_y(theme::S2).children(
+            [
+                (palette.good, t("ui.codec_test.legend_green")),
+                (palette.warn, t("ui.codec_test.legend_yellow")),
+                (ORANGE, t("ui.codec_test.legend_orange")),
+                (palette.bad, t("ui.codec_test.legend_red")),
+                (palette.accent_fill, t("ui.codec_test.legend_declared")),
+                (palette.text_3, t("ui.codec_test.legend_grey")),
+            ]
+            .into_iter()
+            .map(|(color, label)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme::S2)
+                    .child(div().w(px(16.)).h(px(16.)).rounded(theme::RADIUS).bg(color))
+                    .child(div().text_size(theme::FS_SMALL).text_color(palette.text_2).child(ui::text(label)))
+            }),
+        );
+
+        // A plain "Scanning…" line while a scan runs (the buttons also spin);
+        // the results updating below is the "done".
+        let scanning = self.busy.then(|| ui::hint(t("ui.codec_test.scanning"), cx));
+        let l2_hint = ui::hint(t("ui.codec_test.l2_hint"), cx);
+        let mut page = div().flex().flex_col().gap(theme::S4).child(intro).child(
+            ui::card(cx).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::S3)
+                    .child(picker)
+                    .child(adapter_line)
+                    .child(actions)
+                    .children(scanning)
+                    .child(l2_hint)
+                    .child(play),
+            ),
+        );
+
+        // The Declared / All filter over the tree.
+        let show_all = self.show_all;
+        let kind = |active: bool| if active { ButtonKind::Default } else { ButtonKind::Subtle };
+        let filter = ui::inline()
+            .child(
+                ui::button("codec-test-filter-declared", t("ui.codec_test.filter_declared"), kind(!show_all)).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.show_all = false;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(ui::button("codec-test-filter-all", t("ui.codec_test.filter_all"), kind(show_all)).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.show_all = true;
+                    cx.notify();
+                }),
+            ));
+
+        // Stage 2: test the selected leaf by forcing its codec/preset.
+        let can_test = self.selected_target(cx).is_some();
+        let selected_leaf = self.selected.as_ref().map(|id| id.rsplit('/').next().unwrap_or(id).to_string());
+        let test_hint = match &selected_leaf {
+            Some(name) => t!("ui.codec_test.test_selected", name.clone()),
+            None => t("ui.codec_test.test_pick"),
+        };
+        let test_bar = ui::inline()
+            .child(
+                ui::button("codec-test-force", t("ui.codec_test.test_run"), ButtonKind::Default)
+                    .loading(busy)
+                    .disabled(busy || !can_test)
+                    .on_click(cx.listener(|this, _, _, cx| this.test_leaf(cx))),
+            )
+            .child(div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(test_hint)));
+
+        // A live read of the current mode (codec/preset, source, test marker).
+        let (now_text, now_live) = self.now_streaming(cx);
+        let now_line = div()
+            .text_size(theme::FS_SMALL)
+            .text_color(if now_live { palette.good } else { palette.text_3 })
+            .child(ui::text(now_text));
+
+        // Stage 3: a branch sweep in progress — Stop and the progress line.
+        let sweep_line = self.sweep.as_ref().map(|s| {
+            format!("{} — {} ({} / {})", t!("ui.codec_test.sweep_of", s.branch.clone()), s.current, s.pos + 1, s.total)
+        });
+        let sweep_bar = sweep_line.map(|line| {
+            ui::inline()
+                .child(
+                    ui::button("codec-test-sweep-stop", t("ui.codec_test.sweep_stop"), ButtonKind::Default)
+                        .on_click(cx.listener(|this, _, _, cx| this.stop_sweep(cx))),
+                )
+                .child(div().text_size(theme::FS_SMALL).text_color(palette.good).child(ui::text(line)))
+        });
+
+        // Results for the chosen device: the codec tree, plus the per-scan log.
+        let results: Div = if self.device.is_empty() {
+            ui::muted(t("ui.codec_test.pick_device"), cx)
+        } else {
+            let mut section = div()
+                .flex()
+                .flex_col()
+                .gap(theme::S3)
+                .child(filter)
+                .child(test_bar)
+                .children(sweep_bar)
+                .child(now_line)
+                .child(legend)
+                .child(
+                    // The tree gets its own bordered frame with a visible
+                    // scrollbar, filling down to near the window bottom, so a
+                    // long catalogue scrolls inside it instead of pushing the
+                    // scan log and controls off the page. Height grows with the
+                    // window: the cards, tabs and controls above take about this
+                    // much.
+                    div()
+                        .relative()
+                        .border_1()
+                        .border_color(palette.border)
+                        .rounded(theme::RADIUS)
+                        .h((window.viewport_size().height - px(500.)).max(px(260.)))
+                        .child(
+                            div()
+                                .id("codec-tree")
+                                .size_full()
+                                .p(theme::S2)
+                                .overflow_y_scroll()
+                                .track_scroll(&self.tree_scroll)
+                                .child(ui::reveal_presses(&self.tree_scroll))
+                                .child(self.tree_view(cx, palette)),
+                        )
+                        .vertical_scrollbar(&self.tree_scroll),
+                );
+            if let Some(d) = self.scans() {
+                let d = d.clone();
+                section = section.child(self.scan_list(&d, palette));
+            }
+            section
+        };
+        page = page.child(ui::section(t!("ui.codec_test.results", self.device_name(cx)), None, cx).child(results));
+        if let Some((menu, at)) = self.menu.as_ref() {
+            page = page.child(
+                deferred(anchored().position(*at).snap_to_window_with_margin(px(8.)).child(menu.clone()))
+                    .with_priority(2),
+            );
+        }
+        page
+    }
+}

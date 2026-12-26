@@ -7,9 +7,10 @@
 //! stream that plays ([`crate::ui::channel_shift`]), matrix or not.
 
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    WeakEntity, Window, div,
 };
-use ipc::StreamState;
+use ipc::{CodecTestStore, Method, StreamState};
 use ui_model::i18n::t;
 
 use crate::app;
@@ -25,6 +26,9 @@ pub struct Tws {
     mixer: Entity<AuracastMixer>,
     shift: Entity<ChannelShift>,
     balance: Entity<ChannelBalance>,
+    /// The Codec tester's results, fetched once on open; it marks which codecs
+    /// work in the codec block (highlight only — nothing is restricted).
+    store: CodecTestStore,
     _subs: Vec<Subscription>,
 }
 
@@ -38,9 +42,52 @@ impl Tws {
         ];
         let shift = cx.new(|cx| ChannelShift::for_tws(mixer.downgrade(), cx));
         let balance = cx.new(|cx| ChannelBalance::for_tws(mixer.downgrade(), cx));
-        let mut this = Tws { core, mixer, shift, balance, _subs: subs };
+        let mut this = Tws { core, mixer, shift, balance, store: CodecTestStore::default(), _subs: subs };
+        this.load_store(cx);
         this.sync(window, cx);
         this
+    }
+
+    /// Fetch the Codec tester store once; the codec block reads it to highlight
+    /// known-working codecs.
+    fn load_store(&mut self, cx: &mut Context<Self>) {
+        let task = app::request::<CodecTestStore>(Method::CodecTestStore, cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            if let Ok(store) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.store = store;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The codec picker for the streaming headphone plus the Codec tester's
+    /// highlight row, so the codec can be chosen here without opening Codecs.
+    /// Every codec the picker offers stays selectable; the tester only marks
+    /// them. A hint stands in when nothing is streaming.
+    fn codec_block(&self, cx: &mut Context<Self>) -> Div {
+        let core = self.core.read(cx);
+        let body = match core.snap() {
+            Some(snap) => {
+                let entries = ui_model::profile::audio_entries(snap);
+                let streaming = (snap.stream.state != StreamState::Idle).then(|| snap.stream.profile.clone()).flatten();
+                let profile = streaming.and_then(|n| snap.profiles.iter().find(|p| p.name == n));
+                match ui_model::profile::entry_of(&entries, profile).cloned() {
+                    Some(entry) => div()
+                        .flex()
+                        .flex_col()
+                        .gap(theme::S3)
+                        .child(ui::hint(t("ui.codec_test.codec_hint"), cx))
+                        .child(crate::screens::home::codec_picker(&entry, cx))
+                        .child(crate::ui::codec_tester::rollup_row(&entry, &self.store, cx)),
+                    None => ui::hint(t("ui.codec_test.no_stream"), cx),
+                }
+            }
+            None => ui::hint(t("ui.codec_test.no_stream"), cx),
+        };
+        ui::section(t("ui.codec_test.codec_section"), None, cx).child(body)
     }
 
     /// The mixer is read again when a stream starts or stops (whether a
@@ -61,6 +108,7 @@ impl Render for Tws {
             cx,
         );
         let chain = ui::section(t("ui.dev.chain"), None, cx).child(ui::hint(t("ui.dev.chain_hint"), cx)).child(chain);
+        let codec = self.codec_block(cx);
         div()
             .flex()
             .flex_col()
@@ -69,5 +117,6 @@ impl Render for Tws {
             .child(self.shift.clone())
             .child(self.balance.clone())
             .children(section)
+            .child(codec)
     }
 }

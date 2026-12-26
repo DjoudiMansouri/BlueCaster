@@ -259,6 +259,21 @@ fn all_settings(s: &Settings, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
         (
             true,
             ui::toggle(
+                "le-relink-via-classic",
+                t("settings.le_relink_via_classic"),
+                Some(t("settings.le_relink_via_classic_hint").into()),
+                s.le_relink_via_classic,
+                false,
+                |v, _, cx| {
+                    let v = *v;
+                    app::save_settings(move |s| s.le_relink_via_classic = v, cx);
+                },
+                cx,
+            ),
+        ),
+        (
+            true,
+            ui::toggle(
                 "connect-at-startup",
                 t("settings.connect_at_startup"),
                 None,

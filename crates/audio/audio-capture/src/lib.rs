@@ -99,6 +99,7 @@ pub use remote::{
 };
 pub use test_signal as signal;
 pub use tone::RIGHT_HZ as TEST_TONE_RIGHT_HZ;
+pub use tone::set_explore as set_test_tone_explore;
 pub use tone::{AMPLITUDE as TEST_TONE_AMPLITUDE, LEFT_HZ as TEST_TONE_LEFT_HZ};
 pub use tone::{QUAD_HZ as TEST_TONE_QUAD_HZ, set_quad as set_test_tone_quad};
 

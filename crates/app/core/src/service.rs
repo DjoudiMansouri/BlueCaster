@@ -2311,6 +2311,12 @@ impl Inner {
         self.auto_reconnect() && self.auto_connects(addr)
     }
 
+    /// Reset a stuck LE Audio device over classic Bluetooth, then retry LE
+    /// ([`Settings::le_relink_via_classic`], on by default)
+    pub fn relink_via_classic(&self) -> bool {
+        self.settings.lock().unwrap_or_else(|e| e.into_inner()).le_relink_via_classic
+    }
+
     /// The pages for headphones out of range ([`Settings::away_reconnect`])
     pub fn away_reconnect(&self) -> crate::settings::AwayReconnect {
         self.settings.lock().unwrap_or_else(|e| e.into_inner()).away_reconnect()

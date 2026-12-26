@@ -65,6 +65,14 @@ const LINK_TRIES: u32 = 3;
 /// up to 40 s each)
 const RECONNECT_ATTEMPTS: u32 = 3;
 const RECONNECT_WAIT: Duration = Duration::from_secs(3);
+/// Consecutive "no answer at that address" reconnect failures before a
+/// device is reset over classic ([`classic_kick`], `le_relink_via_classic`)
+const RELINK_NO_ANSWER_THRESHOLD: u32 = 2;
+/// At most this many classic kicks in one reconnect episode (bounded so a
+/// device that never comes back over LE is not kicked without end)
+const RELINK_CLASSIC_MAX_KICKS: u32 = 2;
+/// After the classic kick, let the device's radio settle before LE is tried
+const RELINK_CLASSIC_COOLDOWN: Duration = Duration::from_millis(1500);
 /// One scan for headphones that were turned off; short to see a stop
 const OFF_FIND: Duration = Duration::from_secs(2);
 /// [`Rejoin`]: the look for a set member missing from the stream
@@ -821,6 +829,35 @@ fn classic_instead(config_dir: &std::path::Path, req: &StreamRequest) -> Option<
     }
     crate::devices::save_classic_sides(config_dir, keys.entries());
     Some(StreamRequest { le: None, codec: None, codec_forced: false, ..req.clone() })
+}
+
+/// A reconnect failure `m` is an LE Audio device that did not answer at its
+/// address: on some headphones a dropped stream leaves the ASE/CIS half-open,
+/// and every LE connect then fails this way for minutes (issue: LE520pro).
+/// [`connect_devices`] reports it as `error.le_audio_connect` carrying the
+/// [`bt_api::LE_NO_LINK`] (or [`bt_api::LE_LINK_DOWN`]) reason.
+fn no_answer_failure(m: &Msg) -> bool {
+    m.key == "error.le_audio_connect" && m.args.iter().any(|a| a == bt_api::LE_NO_LINK || a == bt_api::LE_LINK_DOWN)
+}
+
+/// Briefly connect `device` over classic Bluetooth, then disconnect it: the
+/// BR/EDR page resets the radio of an LE Audio device that stopped answering
+/// over LE, so the LE reconnect that follows can get in. Gated by
+/// `le_relink_via_classic` and only tried when the device has a classic link
+/// key (`classic_instead`). The connect's own outcome does not matter — the
+/// page alone is the reset — so it is logged and dropped.
+fn classic_kick(inner: &Inner, host: &dyn Host, device: [u8; 6], stopped: &dyn Fn() -> bool) {
+    let addr = bt_api::addr_str(&device);
+    tracing::info!("LE Audio: {addr} not answering — resetting it over classic, then retrying LE");
+    match host.connect(device) {
+        Ok(_) => tracing::debug!("le stream: classic kick of {addr} connected"),
+        Err(e) => tracing::debug!("le stream: classic kick of {addr} did not connect ({e:?})"),
+    }
+    host.disconnect();
+    let until = Instant::now() + RELINK_CLASSIC_COOLDOWN;
+    while Instant::now() < until && !stopped() {
+        inner.wait_tick(Duration::from_millis(100));
+    }
 }
 
 /// The session thread for `req` (`req.le` is Some). Returns when stopped or
@@ -1893,6 +1930,13 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
         let just_gone = || -> Vec<[u8; 6]> { members.iter().copied().filter(|a| just_left(&left, a)).collect() };
         let mut skip: Vec<[u8; 6]> = Vec::new();
         let mut restored = None;
+        // A device whose radio stopped answering over LE is reset over
+        // classic after RELINK_NO_ANSWER_THRESHOLD failures in a row, then
+        // the LE retries go on; at most RELINK_CLASSIC_MAX_KICKS times in
+        // this reconnect episode. Only when `le_relink_via_classic` is on and
+        // the device has a classic link key (`classic_instead`).
+        let mut no_answer_in_a_row = 0u32;
+        let mut classic_kicks = 0u32;
         loop {
             if swapped {
                 tracing::info!("LE Audio: the other earbud is there, going on with it");
@@ -1951,7 +1995,30 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
                         restored = Some(s);
                         break;
                     }
-                    Err(m) => tracing::warn!("LE Audio reconnect attempt {attempt} failed: {}", m.english()),
+                    Err(m) => {
+                        tracing::warn!("LE Audio reconnect attempt {attempt} failed: {}", m.english());
+                        // A device that stopped answering over LE is reset
+                        // with a brief classic connection, then the LE
+                        // retries go on. Fully gated by the setting: with it
+                        // off this block does nothing and the reconnect flow
+                        // is exactly as before.
+                        if inner.relink_via_classic() {
+                            if no_answer_failure(&m) {
+                                no_answer_in_a_row += 1;
+                            } else {
+                                no_answer_in_a_row = 0;
+                            }
+                            if no_answer_in_a_row >= RELINK_NO_ANSWER_THRESHOLD
+                                && classic_kicks < RELINK_CLASSIC_MAX_KICKS
+                                && !stopped()
+                                && classic_instead(inner.config_dir(), &req).is_some()
+                            {
+                                classic_kick(inner, &*host, req.device, &stopped);
+                                classic_kicks += 1;
+                                no_answer_in_a_row = 0;
+                            }
+                        }
+                    }
                 }
             }
             // Earbuds that went out of range or had power cut without a clean
@@ -2983,6 +3050,19 @@ mod tests {
     fn only_every_try_cut_while_securing_means_a_forgotten_pairing() {
         assert!(!forgot_pairing(LINK_TRIES - 1));
         assert!(forgot_pairing(LINK_TRIES));
+    }
+
+    #[test]
+    fn no_answer_failure_is_only_a_connect_no_link() {
+        // The failures that trigger the classic kick: a device that does not
+        // answer at its address (and the link going down during setup).
+        assert!(no_answer_failure(&Msg::with("error.le_audio_connect", &[&bt_api::LE_NO_LINK])));
+        assert!(no_answer_failure(&Msg::with("error.le_audio_connect", &[&bt_api::LE_LINK_DOWN])));
+        // Other connect failures, and other message keys, are not.
+        assert!(!no_answer_failure(&Msg::with("error.le_audio_connect", &[&bt_api::LE_PAIRING_REFUSED])));
+        assert!(!no_answer_failure(&Msg::with("error.le_audio_pairing_lost", &[&bt_api::LE_NO_LINK])));
+        assert!(!no_answer_failure(&Msg::with("error.le_audio_stream", &[&bt_api::LE_NO_LINK])));
+        assert!(!no_answer_failure(&Msg::new("status.reconnect_attempt")));
     }
 
     /// Three reports in a row with 50 late SDUs out of 200 sent across two

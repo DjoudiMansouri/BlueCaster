@@ -349,5 +349,7 @@ mod tests {
         ClassicStatus::export_all(&cfg).unwrap();
         BroadcastReceiver::export_all(&cfg).unwrap();
         RateTestPlan::export_all(&cfg).unwrap();
+        CodecTestStore::export_all(&cfg).unwrap();
+        DeviceScans::export_all(&cfg).unwrap();
     }
 }

@@ -15,6 +15,7 @@ pub mod classic_speakers;
 pub mod codec_cards;
 pub mod codec_details;
 pub mod codec_dev;
+pub mod codec_tester;
 pub mod crossfeed;
 pub mod device_picker;
 pub mod device_settings;

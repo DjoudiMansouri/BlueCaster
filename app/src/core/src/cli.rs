@@ -168,6 +168,9 @@ LE Audio (experimental, LC3 over LE isochronous channels):
   --le-mic-game-any-chip  without low latency and with the microphone: the
                         Game context for one stereo headset of any controller,
                         not only Qualcomm's
+  --no-le-relink-classic  do not reset a stuck LE Audio device over classic
+                        Bluetooth when it stops answering over LE (the setting
+                        is on by default; this turns it off for the session)
   --le-scan [seconds]   list the LE Audio devices nearby and exit
   --le-probe [address]  list every LE advertiser nearby with its advertising
                         data; with an address, connect to it, list its GATT
@@ -662,6 +665,10 @@ struct LeArgs {
     assist_bis: Vec<u8>,
     /// --assist-leave
     assist_leave: bool,
+    /// --no-le-relink-classic: do not reset a stuck LE Audio device over
+    /// classic for this session (the setting `le_relink_via_classic` is on
+    /// by default)
+    relink_classic_off: bool,
 }
 
 /// --le-scan without a time (v1 scan_seconds)
@@ -1075,6 +1082,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--le-sim-volume" => a.le.sim_volume = Some(value(&mut it, "--le-sim-volume")?),
             "--le-low-latency" => a.le.low_latency = true,
             "--le-app" => (a.le.on, a.le.app) = (true, true),
+            "--no-le-relink-classic" => a.le.relink_classic_off = true,
             "--le-scan" => {
                 a.le.on = true;
                 let secs = match it.peek() {
@@ -1384,6 +1392,13 @@ fn run_command(args: &[String]) -> i32 {
         },
         tx,
     ));
+    // --no-le-relink-classic: turn off resetting a stuck LE Audio device
+    // over classic for this session (set_settings does not write the file)
+    if a.le.relink_classic_off {
+        let mut s = service.settings();
+        s.le_relink_via_classic = false;
+        service.set_settings(s);
+    }
     // --sink-hci-tcp: the tool's own process on the emulator's second
     // virtual controller (also for sink.start over --ipc)
     service.set_sink_tcp(a.sink_hci_tcp.clone());

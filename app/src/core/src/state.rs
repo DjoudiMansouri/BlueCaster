@@ -915,6 +915,8 @@ fn to_ipc_settings(s: &CoreSettings) -> Settings {
         include_alphas: s.include_alphas,
         media_keys: s.media_keys,
         auto_reconnect: s.auto_reconnect,
+        le_relink_via_classic: s.le_relink_via_classic,
+        codec_test_stability_secs: s.codec_test_stability_secs,
         away_reconnect_mode: s.away_reconnect_mode.clone(),
         away_reconnect_minutes: s.away_reconnect_minutes,
         away_reconnect_count: s.away_reconnect_count,
@@ -1230,6 +1232,8 @@ fn merge_settings(base: &CoreSettings, s: &Settings) -> CoreSettings {
     c.include_alphas = s.include_alphas;
     c.media_keys = s.media_keys;
     c.auto_reconnect = s.auto_reconnect;
+    c.le_relink_via_classic = s.le_relink_via_classic;
+    c.codec_test_stability_secs = s.codec_test_stability_secs.clamp(1, 120);
     c.away_reconnect_mode = match s.away_reconnect_mode.as_str() {
         m @ ("repeat" | "unlimited" | "off") => m.into(),
         _ => base.away_reconnect_mode.clone(),
@@ -8125,7 +8129,9 @@ impl CoreState {
                 })?;
                 tracing::info!("measurements: test signal {}", chosen.unwrap_or_default());
                 // A stream playing the signal takes the new one now (the
-                // tone again: the new signal; the source: its options)
+                // tone again: the new signal; the source: its options). This
+                // is the measurement tone, so never the explore variant.
+                audio_capture::set_test_tone_explore(false);
                 if self.measure_playing() {
                     let tone = self.service.streaming_source() == Some(SourceRequest::TestTone);
                     let own = chosen.is_some_and(|s| s.kind == bluecaster_core::measure::Kind::Source);
@@ -8149,6 +8155,9 @@ impl CoreState {
             }
             Method::MeasurePlay { on } => {
                 self.developer_only()?;
+                // The measurement tone is the steady, known 1/1.5 kHz pair,
+                // not the codec tester's stepping/panning explore tone.
+                audio_capture::set_test_tone_explore(false);
                 Ok(Value::Bool(self.measure_play(on)?))
             }
             Method::MeasureSpectrum { bands, fft_len } => {
@@ -9399,7 +9408,359 @@ impl CoreState {
                     Ok(Value::Null)
                 }
             },
+            Method::CodecTestStore => {
+                self.developer_only()?;
+                Ok(json(&bluecaster_core::codec_test::load(&self.config_dir())))
+            }
+            Method::CodecTestScan { device, mode } => {
+                self.developer_only()?;
+                Ok(json(&self.codec_test_scan(&device, mode)))
+            }
+            Method::CodecTestForce { device, target } => {
+                self.developer_only()?;
+                self.codec_test_force(&device, &target)?;
+                Ok(Value::Null)
+            }
+            Method::CodecTestMark { device, target, verdict } => {
+                self.developer_only()?;
+                Ok(json(&self.codec_test_mark(&device, &target, verdict)))
+            }
+            Method::CodecTestReset { device } => {
+                self.developer_only()?;
+                Ok(json(&self.codec_test_reset(&device)))
+            }
+            Method::CodecTestHeard { device, codec, preset, mic, game } => {
+                self.developer_only()?;
+                Ok(json(&self.codec_test_heard(&device, codec.as_deref(), &preset, mic, game)))
+            }
+            Method::CodecTestSignal { on } => {
+                self.developer_only()?;
+                Ok(Value::Bool(self.codec_test_signal(on)?))
+            }
         }
+    }
+
+    /// Codec tester: scan `device` (an identity address) on the active adapter
+    /// at `mode`, record the result and return the device's updated scans.
+    ///
+    /// L1 declared (milestone 2): reads the device's advertised capabilities
+    /// (LE: the LC3 presets its PAC records allowed, sink and microphone;
+    /// classic: the A2DP codecs it offered) and records each as `Declared`,
+    /// keyed by the active adapter and a fingerprint of its cached GATT
+    /// service UUIDs plus those declared presets. The L2 negotiation attempts
+    /// (milestone 3) and L3 heard (milestone 4) raise cells from there.
+    fn codec_test_scan(&self, device: &str, mode: ipc::CodecScanMode) -> ipc::DeviceScans {
+        use bluecaster_core::codec_test as ct;
+        let dir = self.config_dir();
+        let (_, snap) = self.snapshot();
+        let dev = snap.devices.iter().find(|d| d.address.eq_ignore_ascii_case(device));
+        let name = dev.map(|d| d.name.clone()).unwrap_or_default();
+        let le_audio = dev.is_some_and(|d| d.le_audio);
+        // L1 declared capabilities for this device.
+        let (sink_presets, source_presets, classic) = match dev {
+            Some(d) if d.le_audio => (d.le_presets.clone(), d.le_mic_presets.clone(), Vec::new()),
+            Some(d) => {
+                // Classic: what it offered, plus codecs it streams with but
+                // does not list and ones offered only on request, order kept.
+                let mut keys = d.codecs.clone();
+                for k in d.codecs_assumed.iter().chain(d.codecs_on_request.iter()) {
+                    if !keys.contains(k) {
+                        keys.push(k.clone());
+                    }
+                }
+                (Vec::new(), Vec::new(), keys)
+            }
+            None => (Vec::new(), Vec::new(), Vec::new()),
+        };
+        // The adapter this scan ran on (the one in use).
+        let adapter = match &snap.adapter.active {
+            Some(a) => ipc::ScanAdapter {
+                vid: a.vid,
+                pid: a.pid,
+                chip: a.display_name.clone(),
+                instance_id: snap.adapter.active_instance.clone().unwrap_or_default(),
+            },
+            None => ipc::ScanAdapter { vid: 0, pid: 0, chip: String::new(), instance_id: String::new() },
+        };
+        // GATT service UUIDs from the last connection (cached, no live link
+        // needed); empty for a classic device or one never connected, so the
+        // fingerprint then rests on the declared PACS alone.
+        let gatt = if le_audio { self.codec_test_gatt_uuids(device) } else { Vec::new() };
+        let fingerprint = ct::fingerprint(&gatt, &sink_presets, &source_presets);
+        let mut scan = ct::declared_scan(adapter, fingerprint, sink_presets, source_presets, &classic);
+
+        // L2 (milestone 3): Quick/Full lay out the preset × mic × game matrix
+        // the scan targets. The live attempts that fill in Negotiated/Failed
+        // run on hardware (codec_test::negotiate_plan with a stream-start
+        // attempt); the game axis is left out of the automatic layout, as game
+        // mode is a vendor path chosen per device.
+        if le_audio && mode != ipc::CodecScanMode::Declared {
+            let has_source = !scan.declared_source_presets.is_empty();
+            let sinks = scan.declared_sink_presets.clone();
+            let plan = ct::cell_plans(mode, &sinks, has_source, false);
+            ct::lay_out_plan(&mut scan, &plan);
+        }
+
+        // L2 from the live stream: a codec or LC3 preset the device is streaming
+        // with *right now* is negotiated by definition, so Quick/Full record it
+        // as such — real evidence with no forced, audio-interrupting attempts.
+        // Only when the device picked is the one currently streaming.
+        if mode != ipc::CodecScanMode::Declared
+            && snap.stream.state == ipc::StreamState::Streaming
+            && let Some(info) = &snap.stream.info
+        {
+            let streaming_dev = snap
+                .stream
+                .profile
+                .as_deref()
+                .and_then(|name| snap.profiles.iter().find(|p| p.name == name))
+                .map(|p| p.device_address.clone());
+            // A saved profile must name this device; a profile-less stream is
+            // the tester's own forced (transient) stream, which it only ever
+            // starts for the device being tested, so accept it too.
+            let matches = match streaming_dev {
+                Some(a) => a.eq_ignore_ascii_case(device),
+                None => true,
+            };
+            if matches {
+                match &info.le {
+                    // LE: the live LC3 preset (matched by name; recorded even if
+                    // it was not in the declared sink list). A game-mode (GMAP)
+                    // preset carries a "_gr"/"_gs" class, so record it in the
+                    // game cell — otherwise the Game branch's leaf never lights
+                    // up and the result hides in an unseen media cell. (The
+                    // source/mic side is not reported in the sink stream info.)
+                    Some(le) if !le.preset.is_empty() => {
+                        // GMAP game presets carry a "_gr"/"_gs" class; the vendor
+                        // game codec is the preset "game_48" (its earbud form
+                        // "game_48_tws"). All record in the game cell so the Game
+                        // branch's leaf lights up; the vendor forms fold onto the
+                        // single "game_48" leaf the tester shows.
+                        let game = le.preset.ends_with("_gr")
+                            || le.preset.ends_with("_gs")
+                            || le.preset.starts_with("game_");
+                        let preset_key = if le.preset.starts_with("game_") { "game_48" } else { le.preset.as_str() };
+                        let cell = ct::lc3_cell(&mut scan, preset_key, false, game);
+                        ct::raise(&mut cell.verdict, ipc::CodecVerdict::Negotiated);
+                    }
+                    // Classic: `info.codec` is the codec's display name; raise
+                    // the declared cell whose key maps to it.
+                    _ => {
+                        for c in &mut scan.classic {
+                            if codec::CodecKind::from_key(&c.codec).map(|k| k.name()) == Some(info.codec.as_str()) {
+                                ct::raise(&mut c.verdict, ipc::CodecVerdict::Negotiated);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut store = ct::load(&dir);
+        let entry = ct::device_entry(&mut store, device, &name);
+        ct::merge_scan(entry, scan);
+        let out = entry.clone();
+        if let Err(e) = ct::save(&dir, &store) {
+            tracing::warn!("codec tester: cannot save the store: {e}");
+        }
+        out
+    }
+
+    /// The cached GATT service UUIDs of an LE device (its last connection),
+    /// for the scan fingerprint; empty when none are cached.
+    fn codec_test_gatt_uuids(&self, device: &str) -> Vec<String> {
+        let file = paths::pairing_dir(&self.config_dir()).join(bt_store::le_gatt_cache::FILE_NAME);
+        bt_store::le_gatt_cache::service_uuids(&file, &device.to_uppercase()).unwrap_or_default()
+    }
+
+    /// Codec tester, L2 (Stage 2 manual test): force one codec or LC3 preset
+    /// onto `device` as a *transient* stream. The device's saved profile is the
+    /// base (so its per-device settings stay right), but a copy with an empty
+    /// name is streamed — `begin_stream(req, None)` does not remember or
+    /// activate it, and the Windows default device is left alone — so nothing
+    /// in the user's configuration changes. A short while later the screen runs
+    /// a Quick scan, which records the live codec/preset as negotiated.
+    fn codec_test_force(&self, device: &str, target: &ipc::CodecTestTarget) -> Result<(), ErrorInfo> {
+        let settings = self.service.settings();
+        let dir = self.config_dir();
+        let name = self
+            .snapshot()
+            .1
+            .devices
+            .iter()
+            .find(|d| d.address.eq_ignore_ascii_case(device))
+            .map(|d| d.name.clone())
+            .unwrap_or_default();
+        // The device's saved profile keeps its correct settings; otherwise a
+        // plain loopback profile for the address.
+        let mut p = profiles::load(&dir)
+            .into_iter()
+            .find(|p| p.device_address.eq_ignore_ascii_case(device))
+            .unwrap_or_else(|| CoreProfile {
+                device_address: device.trim().to_uppercase(),
+                device_name: name,
+                capture_mode: "loopback".into(),
+                ..CoreProfile::default()
+            });
+        // Transient and non-disruptive: no saved name, no active-profile change,
+        // no volume sync, leave Windows' default output alone.
+        p.name = String::new();
+        p.auto_switch_device = false;
+        p.volume_sync = "off".into();
+        match target {
+            ipc::CodecTestTarget::Classic { codec } => {
+                p.le_audio = false;
+                p.hearing_aid = false;
+                p.codec = codec.trim().to_ascii_lowercase();
+                p.codec_forced = true;
+                p.codec_fallback = false;
+                if p.quality.trim().is_empty() {
+                    p.quality = "hq".into();
+                }
+            }
+            ipc::CodecTestTarget::Lc3 { preset, .. } => {
+                p.le_audio = true;
+                p.hearing_aid = false;
+                p.le_preset = preset.trim().to_string();
+                // A plain media test: let the mic/call presets stay automatic.
+                p.le_mic_preset = String::new();
+                p.le_call_preset = String::new();
+            }
+        }
+        if p.capture_mode.trim().is_empty() {
+            p.capture_mode = "loopback".into();
+        }
+        let mut req = p
+            .to_request(settings.legacy_max_media_payload())
+            .map_err(|_| err("profile.invalid_address", "error.invalid_address"))?;
+        req.developer_codecs = settings.developer_codecs();
+        req.source = settings.source_in_force(req.source);
+        req.mute_output = settings.mutes_output();
+        tracing::info!("codec tester: force {target:?} onto {device}");
+        self.begin_stream(req, None);
+        Ok(())
+    }
+
+    /// Codec tester: record the user's own verdict (works / doesn't work) for
+    /// one target. Unlike the L2/L3 ladder this *sets* the cell (the user's
+    /// judgement overrides), in the device's most recent scan — the one they
+    /// are working with.
+    fn codec_test_mark(
+        &self,
+        device: &str,
+        target: &ipc::CodecTestTarget,
+        verdict: ipc::CodecVerdict,
+    ) -> ipc::DeviceScans {
+        use bluecaster_core::codec_test as ct;
+        let dir = self.config_dir();
+        let mut store = ct::load(&dir);
+        let key = ct::identity_key(device);
+        if let Some(entry) = store.devices.get_mut(&key)
+            && let Some(scan) = entry.scans.iter_mut().max_by_key(|s| s.timestamp_ms)
+        {
+            // A manual "not tested" resolves to Advertised (Declared) on an LC3
+            // preset the device advertised as a sink (mic/game off), so an
+            // advertised cell never shows as a plain untested one; a classic
+            // cell stays Untested (no declared-classic list is tracked).
+            // Everything else is set directly (manual marks are not monotonic).
+            let resolved = if verdict == ipc::CodecVerdict::Untested {
+                let advertised = match target {
+                    ipc::CodecTestTarget::Lc3 { preset, mic, game } => {
+                        !*mic && !*game && scan.declared_sink_presets.iter().any(|p| p == preset)
+                    }
+                    ipc::CodecTestTarget::Classic { .. } => false,
+                };
+                if advertised { ipc::CodecVerdict::Declared } else { verdict }
+            } else {
+                verdict
+            };
+            let cell = match target {
+                ipc::CodecTestTarget::Classic { codec } => &mut ct::classic_cell(scan, codec).verdict,
+                ipc::CodecTestTarget::Lc3 { preset, mic, game } => &mut ct::lc3_cell(scan, preset, *mic, *game).verdict,
+            };
+            *cell = resolved;
+        }
+        let out = store.devices.get(&key).cloned().unwrap_or_default();
+        if let Err(e) = ct::save(&dir, &store) {
+            tracing::warn!("codec tester: cannot save the store: {e}");
+        }
+        out
+    }
+
+    /// Codec tester: reset a device's recorded verdicts before a fresh run, so
+    /// the next run measures from scratch (a plain run only raises). Drops every
+    /// LC3 cell to Declared (advertised sink presets) or Untested, and every
+    /// classic cell to Declared.
+    fn codec_test_reset(&self, device: &str) -> ipc::DeviceScans {
+        use bluecaster_core::codec_test as ct;
+        let dir = self.config_dir();
+        let mut store = ct::load(&dir);
+        let key = ct::identity_key(device);
+        if let Some(entry) = store.devices.get_mut(&key) {
+            ct::reset_device(entry);
+        }
+        let out = store.devices.get(&key).cloned().unwrap_or_default();
+        if let Err(e) = ct::save(&dir, &store) {
+            tracing::warn!("codec tester: cannot save the store: {e}");
+        }
+        out
+    }
+
+    fn codec_test_heard(
+        &self,
+        device: &str,
+        codec: Option<&str>,
+        preset: &str,
+        mic: bool,
+        game: bool,
+    ) -> ipc::DeviceScans {
+        use bluecaster_core::codec_test as ct;
+        let dir = self.config_dir();
+        let mut store = ct::load(&dir);
+        let key = ct::identity_key(device);
+        if let Some(entry) = store.devices.get_mut(&key) {
+            for scan in &mut entry.scans {
+                match codec {
+                    Some(codec) => {
+                        if let Some(c) = scan.classic.iter_mut().find(|c| c.codec == codec) {
+                            ct::raise(&mut c.verdict, ipc::CodecVerdict::Heard);
+                        }
+                    }
+                    None => {
+                        if let Some(c) =
+                            scan.lc3.iter_mut().find(|c| c.preset == preset && c.mic == mic && c.game == game)
+                        {
+                            ct::raise(&mut c.verdict, ipc::CodecVerdict::Heard);
+                        }
+                    }
+                }
+            }
+        }
+        let out = store.devices.get(&key).cloned().unwrap_or_default();
+        if let Err(e) = ct::save(&dir, &store) {
+            tracing::warn!("codec tester: cannot save the store: {e}");
+        }
+        out
+    }
+
+    /// Codec tester, L3: play (on) or stop (off) a short test signal to the
+    /// streaming headphones so the user can judge the sound, never above half
+    /// volume (the audio-test rule). Reuses the test-tone playback of the
+    /// Measure tool (source swap and restore); when turning it on it first
+    /// caps the headphone volume at half.
+    fn codec_test_signal(&self, on: bool) -> Result<bool, ErrorInfo> {
+        if on {
+            // Half of the 0..=127 AVRCP range.
+            const HALF: u8 = 63;
+            let too_loud = self.with_snapshot(|s| s.stream.volume).is_none_or(|v| v > HALF);
+            if too_loud {
+                self.request_volume(HALF);
+            }
+        }
+        // The codec tester's tone steps in frequency and pans at random, so a
+        // forced codec can be judged by ear; set before the source is opened.
+        audio_capture::set_test_tone_explore(on);
+        self.measure_play(on)
     }
 
     /// Asks GitHub for a newer release (blocking) and publishes the result;
