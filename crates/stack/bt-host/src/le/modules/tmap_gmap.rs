@@ -571,6 +571,11 @@ fn lists_game_duplex(host: &BtHost, devices: &[LeDeviceId], mic_octets: u16) -> 
 /// Without both, the planner has no vendor duplex to stream and falling back to
 /// the LC3 duplex (`48_5_1`, stereo on Qualcomm, #799) must not be skipped.
 fn game_vendor_duplex(host: &BtHost, devices: &[LeDeviceId], request: &LeStreamRequest) -> bool {
+    // The vendor duplex was tried and failed (or stayed silent): step aside so
+    // the LC3 game duplex is tried before the microphone is dropped (#799).
+    if request.vendor_duplex_refused {
+        return false;
+    }
     let Some(mic_octets) = bt_api::tuning::game_mic().filter(|_| bt_api::tuning::game_mode()) else {
         return false;
     };
