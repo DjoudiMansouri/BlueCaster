@@ -524,7 +524,11 @@ impl BtHost {
             }
         };
 
-        let duplex = request.planned_duplex(&plan);
+        // A duplex to retry without if it fails: the LC3 duplex sinks, or the
+        // vendor Game Mode duplex the planner streams on its own (game_48 with
+        // game_mic, no duplex sinks). The caller tells the two apart by the
+        // request's duplex_sinks when it retries.
+        let duplex = request.planned_duplex(&plan) || plan.is_vendor_duplex();
         let short_frames = request.short_frames_first && plan.preset.frame_us == 7500;
         // Two CIS to one device: would one do? (asked now, as a failed
         // start may take the link with it)

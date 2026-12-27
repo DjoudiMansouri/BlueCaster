@@ -93,6 +93,13 @@ pub struct StreamRequest {
     /// A stream planned with [`StreamRequest::duplex_sinks`] failed on
     /// these devices: they are left out, whoever sets them
     pub duplex_refused: bool,
+    /// The vendor Game Mode duplex left to the planner (game_48 with
+    /// game_mic, no [`StreamRequest::duplex_sinks`]) failed to start or
+    /// stayed silent: a module that would otherwise keep it (see
+    /// `game_vendor_duplex`) steps aside so the LC3 game duplex is tried
+    /// before the microphone is given up. Apart from [`StreamRequest::duplex_refused`],
+    /// which would also turn off the LC3 duplex sinks.
+    pub vendor_duplex_refused: bool,
     /// A stream with a device's two channels over two CIS failed: a device
     /// with a 2-channel ASE gets the first preset whose two channels fit
     /// one ISO packet, rather than one ASE per channel (two CIS to a
@@ -165,6 +172,7 @@ impl Default for StreamRequest {
             sinks_follow_microphone: true,
             duplex_sinks: None,
             duplex_refused: false,
+            vendor_duplex_refused: false,
             one_cis_per_device: false,
             short_frames_first: false,
             short_frames_refused: false,
@@ -1228,6 +1236,41 @@ mod tests {
         assert_eq!((s.preset.frame_us, s.preset.octets), (6250, 50));
         assert_eq!(p.cis.len(), 2);
         assert!(p.cis[0].source_ase.is_some() && p.cis[1].source_ase.is_none());
+    }
+
+    #[test]
+    fn is_vendor_duplex_marks_the_planner_s_own_game_duplex() {
+        let mut table = with_game_codec();
+        for p in crate::presets::game_mic_presets(0) {
+            table.add(p);
+        }
+        let game_source = [
+            1, 0xFF, 0x0A, 0x00, 0x02, 0x00, 0x0D, 0x03, 0x01, 0x04, 0x00, 0x02, 0x03, 0x01, 0x05, 0x04, 0x14, 0x00,
+            0xF4, 0x01, 0x04, 0x03, 0x01, 0x08, 0x00,
+        ];
+        let mut request = conversational();
+        request.preset_order.insert(0, crate::presets::GAME.into());
+        // Vendor game sink + the game microphone: a vendor duplex (game_48 next
+        // to game_mic), which carries no duplex_sinks.
+        let mut headset = with_mic(sink(1, LOCATION_FRONT_LEFT | LOCATION_FRONT_RIGHT, 2, 0x03), LOCATION_FRONT_LEFT);
+        headset.sink_pacs = vendor_pacs(0x03);
+        headset.source_pacs.extend(parse_pac_records(&game_source).unwrap());
+        let p = plan_stream(std::slice::from_ref(&headset), &request, &table, EMU_ISO).unwrap();
+        assert!(p.preset.vendor.is_some() && p.source.is_some());
+        assert!(p.is_vendor_duplex());
+        // The same sink without the game microphone: Game Mode plays on its own
+        // (vendor preset, no source) — not a duplex.
+        let mut playback = with_mic(sink(1, LOCATION_FRONT_LEFT | LOCATION_FRONT_RIGHT, 2, 0x03), LOCATION_FRONT_LEFT);
+        playback.sink_pacs = vendor_pacs(0x03);
+        let p = plan_stream(&[playback], &request, &table, EMU_ISO).unwrap();
+        assert!(p.preset.vendor.is_some() && p.source.is_none());
+        assert!(!p.is_vendor_duplex());
+        // An LC3 duplex (headphones without the game codec): a source is planned
+        // but the sink is LC3, so not a vendor duplex.
+        let lc3 = with_mic(sink(1, LOCATION_FRONT_LEFT | LOCATION_FRONT_RIGHT, 2, 0x03), LOCATION_FRONT_LEFT);
+        let p = plan_stream(&[lc3], &request, &table, EMU_ISO).unwrap();
+        assert!(p.preset.vendor.is_none() && p.source.is_some());
+        assert!(!p.is_vendor_duplex());
     }
 
     const FL: u32 = LOCATION_FRONT_LEFT;

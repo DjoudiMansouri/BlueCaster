@@ -970,6 +970,11 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
     // next to a 16 kHz microphone) failed: the usual configuration from
     // then on, where the sinks follow the microphone
     let duplex_refused = std::cell::Cell::new(false);
+    // The vendor Game Mode duplex the planner streams on its own (game_48
+    // with game_mic) failed or stayed silent: the LC3 game duplex from then
+    // on, before the microphone is given up (apart from duplex_refused, which
+    // would also turn off the LC3 duplex sinks)
+    let vendor_duplex_refused = std::cell::Cell::new(false);
     // A stream over two CIS to one device failed: one CIS from then on
     // (two CIS to a WH-CH530 on a Realtek adapter: 0x3E, then the link
     // went)
@@ -996,6 +1001,7 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
         let mut r = automatic.cloned().unwrap_or_else(|| if mic { asks.1.clone() } else { asks.0.clone() });
         r.conversational = mic;
         r.duplex_refused = duplex_refused.get();
+        r.vendor_duplex_refused = vendor_duplex_refused.get();
         r.one_cis_per_device = one_cis.get();
         r.short_frames_refused = short_frames_refused.get();
         r
@@ -1062,7 +1068,14 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
         {
             tracing::warn!("LE Audio: {}", duplex_failed_line(e));
             host.le_stop_stream();
-            duplex_refused.set(true);
+            // The vendor Game Mode duplex carries no duplex sinks: step aside
+            // from it and let the LC3 game duplex be tried, rather than turning
+            // the LC3 duplex sinks off too (#799)
+            if asked.duplex_sinks.is_none() {
+                vendor_duplex_refused.set(true);
+            } else {
+                duplex_refused.set(true);
+            }
             asked = ask(true);
             ids = new_link(ids)?;
             r = host.le_start_stream(ids.clone(), asked.clone(), &le_silence_set);
@@ -1122,7 +1135,8 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
             ids = new_link(ids)?;
             r = host.le_start_stream(ids, asked.clone(), &le_silence_set);
         }
-        duplex_live.set(r.as_ref().is_ok_and(|s| asked.planned_duplex(&s.status.plan)));
+        duplex_live
+            .set(r.as_ref().is_ok_and(|s| asked.planned_duplex(&s.status.plan) || s.status.plan.is_vendor_duplex()));
         let r = r.map_err(|e| {
             tracing::debug!("le stream: start failed after {} ms: {e}", t.elapsed().as_millis());
             host.le_stop_stream();
@@ -1154,7 +1168,13 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
         {
             tracing::warn!("LE Audio: {}", duplex_failed_line(e));
             host.le_stop_stream();
-            duplex_refused.set(true);
+            // See the duplex_sinks note above: the vendor duplex steps aside
+            // for the LC3 game duplex, the LC3 duplex sinks are turned off
+            if asked.duplex_sinks.is_none() {
+                vendor_duplex_refused.set(true);
+            } else {
+                duplex_refused.set(true);
+            }
             asked = ask(true);
             r = host.le_start_stream(ids.clone(), asked.clone(), &le_silence_set);
         }
@@ -1180,7 +1200,8 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
             asked = ask(true);
             r = host.le_start_stream(ids, asked.clone(), &le_silence_set);
         }
-        duplex_live.set(r.as_ref().is_ok_and(|s| asked.planned_duplex(&s.status.plan)));
+        duplex_live
+            .set(r.as_ref().is_ok_and(|s| asked.planned_duplex(&s.status.plan) || s.status.plan.is_vendor_duplex()));
         r.map_err(|e| {
             host.le_stop_stream();
             Msg::with("error.le_audio_stream", &[&e])
@@ -1515,7 +1536,13 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
                 "LE Audio: no microphone frame decoded with the Game context next to it: setting the stream up again the usual way"
             );
             duplex_live.set(false);
-            duplex_refused.set(true);
+            // The vendor Game Mode duplex stayed silent: step aside from it and
+            // try the LC3 game duplex; the LC3 duplex sinks are turned off
+            if started.status.plan.is_vendor_duplex() {
+                vendor_duplex_refused.set(true);
+            } else {
+                duplex_refused.set(true);
+            }
             rebuild = true;
         }
         // With none left the stream is lost: the flag may have come after it
@@ -1674,6 +1701,7 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
             tracing::debug!("le stream: stream request {request:?}, low latency {low_latency}");
             *asks.borrow_mut() = (request, call_request, auto_call_request);
             duplex_refused.set(false);
+            vendor_duplex_refused.set(false);
             profile_refused.set(false);
             host.le_set_low_latency(low_latency);
             codec_switch = true;
