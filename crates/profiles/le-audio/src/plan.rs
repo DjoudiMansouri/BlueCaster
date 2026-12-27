@@ -831,6 +831,23 @@ fn device_supports(d: &PlanDevice, p: &StreamPreset, channels_per_ase: u32) -> b
     pacs_support(&d.sink_pacs, p, channels_per_ase)
 }
 
+/// Whether a device's PAC records support the vendor Game Mode duplex the
+/// planner would actually stream: the game sink (`game_48`, both channels in
+/// one ASE, or `game_48_tws`, one channel per ASE) on its sink PAC records, and
+/// a game microphone preset (one channel) on its source PAC records. Uses the
+/// planner's own capability check ([`pacs_support`] / [`vendor_caps_allow`]), so
+/// a module that gates on this agrees with what the planner will do — a device
+/// that lists the codec id but with capabilities that do not fit `game_48` or
+/// a `game_mic_16_*` preset is correctly not counted. `mic_octets` is the
+/// configured game-microphone octets (`bt_api::tuning::game_mic`); 0 takes the
+/// reference dongle's own.
+pub fn supports_vendor_game_duplex(sink_pacs: &[PacRecord], source_pacs: &[PacRecord], mic_octets: u16) -> bool {
+    let sink_ok = pacs_support(sink_pacs, &crate::presets::game_preset(), 2)
+        || pacs_support(sink_pacs, &crate::presets::game_tws_preset(), 1);
+    let mic_ok = crate::presets::game_mic_presets(mic_octets).iter().any(|m| pacs_support(source_pacs, m, 1));
+    sink_ok && mic_ok
+}
+
 /// As [`device_supports`] for any PAC records (sink or source)
 fn pacs_support(pacs: &[PacRecord], p: &StreamPreset, channels_per_ase: u32) -> bool {
     let sf_bit = sf_hz_to_cap_bit(p.sampling_hz);
@@ -1112,6 +1129,33 @@ mod tests {
         // Listed once, by Game Mode's name
         let listed = supported_presets(std::slice::from_ref(&headphones), &table).0;
         assert!(!listed.iter().any(|n| n == crate::presets::GAME_TWS));
+    }
+
+    #[test]
+    fn supports_vendor_game_duplex_follows_the_planner_not_the_codec_id() {
+        let rec = |bytes: &[u8]| parse_pac_records(bytes).unwrap();
+        // A game-microphone source PAC: the game codec at 16 kHz, one channel,
+        // octets 20..500 (covers game_mic_16).
+        let mic_src = rec(&[
+            1, 0xFF, 0x0A, 0x00, 0x02, 0x00, 0x0D, 0x03, 0x01, 0x04, 0x00, 0x02, 0x03, 0x01, 0x05, 0x04, 0x14, 0x00,
+            0xF4, 0x01, 0x04, 0x03, 0x01, 0x08, 0x00,
+        ]);
+        // Sink lists game_48 (48 kHz, both channels) and the source lists the
+        // game microphone: the planner would stream the vendor duplex.
+        assert!(supports_vendor_game_duplex(&vendor_pacs(0x03), &mic_src, 0));
+        // No game codec at all (plain LC3 on both sides): not the vendor duplex.
+        assert!(!supports_vendor_game_duplex(&emu_pacs(0x03), &emu_pacs(0x03), 0));
+        // The sink lists the game codec id but with an octets range (20..100)
+        // that cannot hold game_48's 205 octets: the planner would reject it, so
+        // it must not count (match the planner, not the codec id alone).
+        let bad_sink = rec(&[
+            1, 0xFF, 0x0A, 0x00, 0x02, 0x00, 0x0D, 0x03, 0x01, 0x80, 0x00, 0x02, 0x03, 0x03, 0x05, 0x04, 0x14, 0x00,
+            0x64, 0x00, 0x04, 0x03, 0x01, 0x08, 0x00,
+        ]);
+        assert!(!supports_vendor_game_duplex(&bad_sink, &mic_src, 0));
+        // A game sink but no game microphone on the source (LC3 only): the
+        // planner would have no game_mic, so not the vendor duplex.
+        assert!(!supports_vendor_game_duplex(&vendor_pacs(0x03), &emu_pacs(0x03), 0));
     }
 
     #[test]
