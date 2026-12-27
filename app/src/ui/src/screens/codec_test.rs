@@ -64,8 +64,12 @@ const FORCE_RETRY_PAUSE: Duration = Duration::from_millis(1000);
 
 /// How a forced stream is coming along, polled by [`force_streaming`].
 enum ForceProgress {
-    /// Streaming with the codec/preset reported — ready to record.
+    /// Streaming the forced codec/preset — ready to record.
     Up,
+    /// Streaming, but a *different* codec/preset than the one forced: the device
+    /// kept (or fell back to) another, so the forced one has not taken. Keep
+    /// waiting (it may still switch), but if it never does the force is Wrong.
+    WrongCodec,
     /// Ended in error or idle — the forced codec did not take; retry.
     Failed,
     /// Still negotiating (or reported nothing yet) — keep waiting.
@@ -81,6 +85,10 @@ enum ForceOutcome {
     /// Came up, then dropped (reconnecting / error / idle) within the dwell —
     /// an unstable link.
     Unstable,
+    /// A stream was up the whole time, but always a *different* codec/preset
+    /// than the one forced — the device never switched to it. The forced codec
+    /// did not take (the audio stayed on the previous one): record it Failed.
+    Wrong,
     /// Never came up (refused every attempt, or timed out negotiating).
     Gone,
 }
@@ -357,12 +365,16 @@ impl CodecTest {
     /// collapse on click; leaf rows select for the Test button.
     fn tree_view(&self, cx: &mut Context<Self>, palette: theme::Palette) -> Div {
         let show_all = self.show_all;
-        let nodes: Vec<CodecNode> =
-            ui_model::view::codec_tree::codec_tree(&self.store, &self.device, self.dev_mode(cx), self.vendor_game_on(cx))
-                .into_iter()
-                .filter(|n| show_all || n.branch || n.known)
-                .filter(|n| !self.hidden_by_collapse(&n.id))
-                .collect();
+        let nodes: Vec<CodecNode> = ui_model::view::codec_tree::codec_tree(
+            &self.store,
+            &self.device,
+            self.dev_mode(cx),
+            self.vendor_game_on(cx),
+        )
+        .into_iter()
+        .filter(|n| show_all || n.branch || n.known)
+        .filter(|n| !self.hidden_by_collapse(&n.id))
+        .collect();
         let mut rows = Vec::with_capacity(nodes.len());
         for n in nodes {
             rows.push(self.tree_row(n, palette, cx));
@@ -470,9 +482,14 @@ impl CodecTest {
     /// preset); None for a branch or a voice codec (forcing/marking voice codecs
     /// comes in a later stage).
     fn target_of(&self, id: &str, cx: &Context<Self>) -> Option<CodecTestTarget> {
-        let node = ui_model::view::codec_tree::codec_tree(&self.store, &self.device, self.dev_mode(cx), self.vendor_game_on(cx))
-            .into_iter()
-            .find(|n| n.id == id)?;
+        let node = ui_model::view::codec_tree::codec_tree(
+            &self.store,
+            &self.device,
+            self.dev_mode(cx),
+            self.vendor_game_on(cx),
+        )
+        .into_iter()
+        .find(|n| n.id == id)?;
         match node.target? {
             TestTarget::Classic(codec) => Some(CodecTestTarget::Classic { codec }),
             TestTarget::Lc3 { preset, mic, game } => Some(CodecTestTarget::Lc3 { preset, mic, game }),
@@ -485,10 +502,33 @@ impl CodecTest {
         self.target_of(self.selected.as_ref()?, cx)
     }
 
-    /// How a forced stream is progressing: `Up` only once it is streaming *and*
-    /// has reported its codec/preset, so a scan taken right after records the
-    /// real result instead of missing a profile whose info had not landed yet.
-    fn force_progress(&self, cx: &Context<Self>) -> ForceProgress {
+    /// Does the live stream carry the codec/preset we forced? Compares the
+    /// snapshot's reported codec (classic) or LC3 preset (LE) against `target`.
+    /// Used to tell a real switch from the device staying on its previous codec.
+    fn live_is_target(&self, target: &CodecTestTarget, cx: &Context<Self>) -> bool {
+        let Some(snap) = self.core.read(cx).snap() else { return false };
+        let Some(info) = snap.stream.info.as_ref() else { return false };
+        match target {
+            // The vendor game forms ("game_48", "game_48_tws") fold onto game_48.
+            CodecTestTarget::Lc3 { preset, .. } => info.le.as_ref().is_some_and(|le| {
+                let live = if le.preset.starts_with("game_") { "game_48" } else { le.preset.as_str() };
+                live == preset
+            }),
+            // Classic: the stream reports the codec's display name; map the
+            // target's key to that name (mirrors the core's scan matching).
+            CodecTestTarget::Classic { codec } => {
+                info.le.is_none()
+                    && ui_model::view::codec_tree::classic_codec_name(codec).is_some_and(|name| info.codec == name)
+            }
+        }
+    }
+
+    /// How a forced stream is progressing. `Up` only once it is streaming the
+    /// forced codec/preset (so a scan taken right after records the real
+    /// result); `WrongCodec` when a stream is up but on a *different* codec — the
+    /// device has not switched (it may still be mid-renegotiation, or it refused
+    /// and kept the previous one).
+    fn force_progress(&self, target: &CodecTestTarget, cx: &Context<Self>) -> ForceProgress {
         let Some(snap) = self.core.read(cx).snap() else { return ForceProgress::Waiting };
         match snap.stream.state {
             ipc::StreamState::Streaming => {
@@ -497,7 +537,13 @@ impl CodecTest {
                     .info
                     .as_ref()
                     .is_some_and(|i| i.le.as_ref().map_or(!i.codec.is_empty(), |le| !le.preset.is_empty()));
-                if reported { ForceProgress::Up } else { ForceProgress::Waiting }
+                if !reported {
+                    ForceProgress::Waiting
+                } else if self.live_is_target(target, cx) {
+                    ForceProgress::Up
+                } else {
+                    ForceProgress::WrongCodec
+                }
             }
             ipc::StreamState::Error | ipc::StreamState::Idle => ForceProgress::Failed,
             ipc::StreamState::Connecting | ipc::StreamState::Reconnecting => ForceProgress::Waiting,
@@ -538,17 +584,15 @@ impl CodecTest {
                 return;
             };
             scan.await;
-            if outcome == ForceOutcome::Unstable {
+            // The scan records whatever actually streamed; override this
+            // target's own cell when the force told us more than the scan can:
+            // Unstable (came up then dropped) or Failed (a stream stayed up on
+            // another codec — the forced one never took).
+            if let Some(verdict) = outcome_override(outcome) {
                 let marked = this.update(cx, |this, cx| {
                     let device = this.device.clone();
                     let target = target.clone();
-                    app::run(
-                        app::request::<DeviceScans>(
-                            Method::CodecTestMark { device, target, verdict: CodecVerdict::Unstable },
-                            cx,
-                        ),
-                        cx,
-                    )
+                    app::run(app::request::<DeviceScans>(Method::CodecTestMark { device, target, verdict }, cx), cx)
                 });
                 if let Ok(marked) = marked {
                     marked.await;
@@ -599,10 +643,11 @@ impl CodecTest {
         .detach();
     }
 
-    /// The forceable leaves under a branch, in tree order, as `(id, target)`.
-    /// Honours the current Declared / All filter and skips voice codecs (no
-    /// force path yet).
-    fn leaves_under(&self, branch_id: &str, cx: &Context<Self>) -> Vec<(String, CodecTestTarget)> {
+    /// The forceable leaves under a branch, in tree order, as
+    /// `(id, target, colour)`. Honours the current Declared / All filter and
+    /// skips voice codecs (no force path yet). The colour lets a resume sweep
+    /// skip leaves already green (working).
+    fn leaves_under(&self, branch_id: &str, cx: &Context<Self>) -> Vec<(String, CodecTestTarget, RollupColor)> {
         let show_all = self.show_all;
         ui_model::view::codec_tree::codec_tree(&self.store, &self.device, self.dev_mode(cx), self.vendor_game_on(cx))
             .into_iter()
@@ -616,7 +661,7 @@ impl CodecTest {
                     TestTarget::Lc3 { preset, mic, game } => CodecTestTarget::Lc3 { preset, mic, game },
                     TestTarget::Voice(_) => return None,
                 };
-                Some((n.id, target))
+                Some((n.id, target, n.color))
             })
             .collect()
     }
@@ -629,17 +674,54 @@ impl CodecTest {
             .map(|n| n.label)
     }
 
-    /// Stage 3: sweep a branch. Force each leaf under it in turn (like
-    /// [`CodecTest::test_leaf`]), waiting for the stream to negotiate and
-    /// recording the result with a Quick scan, updating progress as it goes.
+    /// Stage 3: sweep a whole branch — every forceable leaf under it, in order.
+    fn start_sweep(&mut self, branch_id: String, cx: &mut Context<Self>) {
+        let queue = self.leaves_under(&branch_id, cx).into_iter().map(|(id, t, _)| (id, t)).collect();
+        let label = self.node_label(&branch_id, cx).unwrap_or_default();
+        self.run_sweep(label, queue, cx);
+    }
+
+    /// Resume a branch's sweep after an interruption, skipping what already
+    /// works: force only the leaves under it that are not green (untested,
+    /// declared-only, failed or unstable), so a stopped run need not start over.
+    fn start_sweep_pending(&mut self, branch_id: String, cx: &mut Context<Self>) {
+        let queue = self
+            .leaves_under(&branch_id, cx)
+            .into_iter()
+            .filter(|(_, _, color)| *color != RollupColor::Green)
+            .map(|(id, t, _)| (id, t))
+            .collect();
+        let label = self.node_label(&branch_id, cx).unwrap_or_default();
+        self.run_sweep(label, queue, cx);
+    }
+
+    /// Continue a sweep from one leaf onward: force this leaf and every later
+    /// leaf in its branch (the right-click "Continue from here"). Lets the user
+    /// pick up where an interrupted run left off without redoing the earlier
+    /// leaves.
+    fn start_sweep_from(&mut self, leaf_id: String, cx: &mut Context<Self>) {
+        let Some((branch_id, _)) = leaf_id.rsplit_once('/') else { return };
+        let branch_id = branch_id.to_string();
+        let queue = self
+            .leaves_under(&branch_id, cx)
+            .into_iter()
+            .map(|(id, t, _)| (id, t))
+            .skip_while(|(id, _)| id != &leaf_id)
+            .collect();
+        let label = self.node_label(&branch_id, cx).unwrap_or_default();
+        self.run_sweep(label, queue, cx);
+    }
+
+    /// Run a sweep over a prepared queue of `(leaf id, target)`. Force each in
+    /// turn (like [`CodecTest::test_leaf`]), waiting for the stream to negotiate
+    /// and recording the result with a Quick scan, updating progress as it goes.
     /// Stops early when the user presses Stop. The test tone, if it was on, is
     /// off during the sweep (each force restarts the stream) and resumed at the
     /// end.
-    fn start_sweep(&mut self, branch_id: String, cx: &mut Context<Self>) {
+    fn run_sweep(&mut self, branch_label: String, queue: Vec<(String, CodecTestTarget)>, cx: &mut Context<Self>) {
         if self.device.is_empty() || self.busy || self.sweep.is_some() {
             return;
         }
-        let queue = self.leaves_under(&branch_id, cx);
         if queue.is_empty() {
             return;
         }
@@ -651,7 +733,7 @@ impl CodecTest {
             stop: stop.clone(),
             pos: 0,
             total: queue.len(),
-            branch: self.node_label(&branch_id, cx).unwrap_or_default(),
+            branch: branch_label,
             current: String::new(),
             current_id: String::new(),
         });
@@ -695,19 +777,14 @@ impl CodecTest {
                     return;
                 };
                 scan.await;
-                // The link came up then dropped: override this leaf's cell to
-                // Unstable (a direct set) over the scan's Negotiated.
-                if outcome == ForceOutcome::Unstable {
+                // Override this leaf's own cell when the force knew more than the
+                // scan: Unstable (came up then dropped) or Failed (a stream stayed
+                // up on another codec — this leaf's codec never took).
+                if let Some(verdict) = outcome_override(outcome) {
                     let Ok(marked) = this.update(cx, |this, cx| {
                         let device = this.device.clone();
                         let target = target.clone();
-                        app::run(
-                            app::request::<DeviceScans>(
-                                Method::CodecTestMark { device, target, verdict: CodecVerdict::Unstable },
-                                cx,
-                            ),
-                            cx,
-                        )
+                        app::run(app::request::<DeviceScans>(Method::CodecTestMark { device, target, verdict }, cx), cx)
                     }) else {
                         return;
                     };
@@ -751,13 +828,19 @@ impl CodecTest {
         let busy = self.busy;
         let weak = cx.entity().downgrade();
         let menu = PopupMenu::build(window, cx, move |menu, _, _| {
-            let (wsweep, wtoggle) = (weak.clone(), weak.clone());
-            let (id_sweep, id_toggle) = (id.clone(), id.clone());
+            let (wsweep, wpending, wtoggle) = (weak.clone(), weak.clone(), weak.clone());
+            let (id_sweep, id_pending, id_toggle) = (id.clone(), id.clone(), id.clone());
             let toggle = if collapsed { t("ui.codec_test.menu_expand") } else { t("ui.codec_test.menu_collapse") };
             menu.item(menu_command(t("ui.codec_test.menu_sweep").into(), busy).on_click(
                 move |_: &ClickEvent, _, cx| {
                     let id = id_sweep.clone();
                     let _ = wsweep.update(cx, |this, cx| this.start_sweep(id, cx));
+                },
+            ))
+            .item(menu_command(t("ui.codec_test.menu_sweep_pending").into(), busy).on_click(
+                move |_: &ClickEvent, _, cx| {
+                    let id = id_pending.clone();
+                    let _ = wpending.update(cx, |this, cx| this.start_sweep_pending(id, cx));
                 },
             ))
             .separator()
@@ -791,12 +874,18 @@ impl CodecTest {
         let busy = self.busy;
         let weak = cx.entity().downgrade();
         let menu = PopupMenu::build(window, cx, move |menu, _, _| {
-            let (wt, wsound) = (weak.clone(), weak.clone());
+            let (wt, wcont, wsound) = (weak.clone(), weak.clone(), weak.clone());
+            let id_cont = id.clone();
             let sound_label = if playing { t("ui.codec_test.menu_stop") } else { t("ui.codec_test.menu_start") };
             let mut menu = menu
-                .item(menu_command(t("ui.codec_test.menu_test").into(), busy).on_click(
+                .item(menu_command(t("ui.codec_test.menu_test").into(), busy).on_click(move |_: &ClickEvent, _, cx| {
+                    let _ = wt.update(cx, |this, cx| this.test_leaf(cx));
+                }))
+                // Continue a sweep from this leaf onward (resume after a stop).
+                .item(menu_command(t("ui.codec_test.menu_continue").into(), busy).on_click(
                     move |_: &ClickEvent, _, cx| {
-                        let _ = wt.update(cx, |this, cx| this.test_leaf(cx));
+                        let id = id_cont.clone();
+                        let _ = wcont.update(cx, |this, cx| this.start_sweep_from(id, cx));
                     },
                 ))
                 .item(menu_command(sound_label.into(), busy).on_click(move |_: &ClickEvent, _, cx| {
@@ -912,6 +1001,7 @@ async fn force_streaming(
     stop: &AtomicBool,
     stability: Duration,
 ) -> ForceOutcome {
+    let mut saw_wrong = false;
     for attempt in 0..FORCE_ATTEMPTS {
         if stop.load(Ordering::Relaxed) {
             return ForceOutcome::Gone;
@@ -932,16 +1022,21 @@ async fn force_streaming(
         // wait is generous.
         let mut waited = Duration::ZERO;
         let mut refused = false;
+        let mut wrong = false;
         while waited < FORCE_WAIT {
             cx.background_executor().timer(FORCE_POLL).await;
             waited += FORCE_POLL;
             if stop.load(Ordering::Relaxed) {
                 return ForceOutcome::Gone;
             }
-            match this.update(cx, |this, cx| this.force_progress(cx)) {
+            match this.update(cx, |this, cx| this.force_progress(target, cx)) {
                 // It came up: hold a short dwell to see whether the link stays
                 // up (Stable) or drops right after (Unstable).
-                Ok(ForceProgress::Up) => return dwell(this, cx, stop, stability).await,
+                Ok(ForceProgress::Up) => return dwell(this, cx, target, stop, stability).await,
+                // A stream is up but on another codec — the device has not
+                // switched. Keep waiting (it may still renegotiate); remember it
+                // in case it never does, so the forced codec is recorded Failed.
+                Ok(ForceProgress::WrongCodec) => wrong = true,
                 Ok(ForceProgress::Failed) => {
                     refused = true;
                     break;
@@ -950,14 +1045,18 @@ async fn force_streaming(
                 Err(_) => return ForceOutcome::Gone, // the screen is gone
             }
         }
-        if !refused {
+        saw_wrong |= wrong;
+        if !refused && !wrong {
             return ForceOutcome::Gone; // timed out mid-negotiation — a retry would not help
         }
         if attempt + 1 < FORCE_ATTEMPTS {
             cx.background_executor().timer(FORCE_RETRY_PAUSE).await;
         }
     }
-    ForceOutcome::Gone
+    // Exhausted the attempts: a wrong-codec stream throughout means the forced
+    // codec never took (device kept the previous one); otherwise it just never
+    // came up.
+    if saw_wrong { ForceOutcome::Wrong } else { ForceOutcome::Gone }
 }
 
 /// The forced stream just reached [`ForceProgress::Up`]; watch it for
@@ -969,6 +1068,7 @@ async fn force_streaming(
 async fn dwell(
     this: &WeakEntity<CodecTest>,
     cx: &mut AsyncApp,
+    target: &CodecTestTarget,
     stop: &AtomicBool,
     stability: Duration,
 ) -> ForceOutcome {
@@ -979,13 +1079,27 @@ async fn dwell(
         if stop.load(Ordering::Relaxed) {
             return ForceOutcome::Stable;
         }
-        match this.update(cx, |this, cx| this.force_progress(cx)) {
-            Ok(ForceProgress::Up) => {} // still up — keep watching
+        match this.update(cx, |this, cx| this.force_progress(target, cx)) {
+            // Still streaming (the forced codec, or — rarely — a switch to
+            // another mid-dwell): the link held, so it is not unstable.
+            Ok(ForceProgress::Up | ForceProgress::WrongCodec) => {}
             Ok(ForceProgress::Failed | ForceProgress::Waiting) => return ForceOutcome::Unstable,
             Err(_) => return ForceOutcome::Stable, // the screen is gone
         }
     }
     ForceOutcome::Stable
+}
+
+/// The direct cell override a force outcome implies, beyond what the Quick scan
+/// already records: `Unstable` for a link that came up then dropped, `Failed`
+/// for one that stayed up on a *different* codec (the forced one never took, so
+/// the audio kept the previous codec). `Stable`/`Gone` add nothing.
+fn outcome_override(outcome: ForceOutcome) -> Option<CodecVerdict> {
+    match outcome {
+        ForceOutcome::Unstable => Some(CodecVerdict::Unstable),
+        ForceOutcome::Wrong => Some(CodecVerdict::Failed),
+        ForceOutcome::Stable | ForceOutcome::Gone => None,
+    }
 }
 
 /// A small round dot of the rollup colour; `known` false draws it hollow (no

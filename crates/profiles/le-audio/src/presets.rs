@@ -105,6 +105,11 @@ impl PresetTable {
             make_gr("48_2_gr", 48000, 10000, 100, 20),
             make_gr("48_3_gr", 48000, 7500, 90, 15),
             make_gr("48_4_gr", 48000, 10000, 120, 20),
+            // High-bitrate gaming (vendor dongles extend gaming past the GMAP
+            // table's 48_4): same LC3 as 48_5_1 / 48_6_1 but with the GMAP
+            // game presentation delay (10 ms) and Game context.
+            make_gr("48_5_gr", 48000, 7500, 117, 15),
+            make_gr("48_6_gr", 48000, 10000, 155, 20),
             // GMAP 1.0, UGT -> UGG (the gaming headset's microphone): RTN 1,
             // max transport latency 15 ms (7.5 ms frames) / 20 ms (10 ms),
             // presentation delay 60 ms. Written from memory of the GMAP
@@ -296,6 +301,12 @@ mod tests {
         ("48_3_gr", 48000, 7500, 90, 1, 0, 1, 15, 10000),
         ("48_4_gr", 48000, 10000, 120, 1, 0, 1, 20, 10000),
     ];
+    /// High-bitrate gaming presets added past the GMAP table (not in v1),
+    /// placed right after the v1 `_gr` block
+    const GR_EXTRA: [Row; 2] = [
+        ("48_5_gr", 48000, 7500, 117, 1, 0, 1, 15, 10000),
+        ("48_6_gr", 48000, 10000, 155, 1, 0, 1, 20, 10000),
+    ];
     /// Added for the microphone (not in v1)
     const GS: [Row; 4] = [
         ("32_1_gs", 32000, 7500, 60, 1, 0, 1, 15, 60000),
@@ -307,9 +318,9 @@ mod tests {
     #[test]
     fn table_equals_v1() {
         let t = PresetTable::new();
-        assert_eq!(t.presets().len(), V1.len() + GS.len());
+        assert_eq!(t.presets().len(), V1.len() + GR_EXTRA.len() + GS.len());
         for (p, &(name, hz, frame_us, octets, tl, framing, rtn, latency, pd)) in
-            t.presets()[V1.len()..].iter().zip(GS.iter())
+            t.presets()[V1.len()..].iter().zip(GR_EXTRA.iter().chain(GS.iter()))
         {
             assert_eq!(
                 (p.name.as_str(), p.sampling_hz, p.frame_us, p.octets, p.target_latency, p.framing, p.rtn),

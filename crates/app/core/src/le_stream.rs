@@ -623,6 +623,9 @@ fn apply_debug(request: &mut LeStreamRequest, d: &LeDebug) {
     if !d.media_preset.is_empty() {
         request.preset_order = vec![d.media_preset.clone()];
         request.sinks_follow_microphone = false;
+        // A forced game preset carries the Game context even without the
+        // microphone (sink-only _gr/_gs), so it is not played as plain Media.
+        request.contexts = sink_preset_context(&d.media_preset);
         // Planned only with the microphone in the stream
         if d.game_context && !d.mic_preset.is_empty() {
             request.duplex_sinks = manual_game_duplex(&d.media_preset, &d.mic_preset);
@@ -707,12 +710,29 @@ fn game_mic_silent(c: &pipeline::le_rx::MicCounters) -> bool {
     c.sdus >= GAME_MIC_CHECK_SDUS && c.decoded == 0
 }
 
+/// The Streaming Audio Context a chosen sink preset asks for: Game for the
+/// GMAP game presets (`_gr` to the headset, `_gs` its microphone) and the
+/// vendor game codec, Media otherwise. A conversational stream's
+/// Conversational context is chosen in the plan from the microphone, not
+/// here; the plan also forces Game for the vendor codec on its own.
+fn sink_preset_context(preset: &str) -> u16 {
+    if preset.ends_with("_gr") || preset.ends_with("_gs") || preset.starts_with("game") {
+        le_audio::defs::CONTEXT_GAME
+    } else {
+        le_audio::defs::CONTEXT_MEDIA
+    }
+}
+
 pub(crate) fn stream_request(le: &LeRequest) -> (LeStreamRequest, bool) {
     let mut request = LeStreamRequest::default();
     if let Some(p) = &le.preset {
         request.preset_order = vec![p.clone()];
         // An explicit preset is the sinks' one, microphone or not
         request.sinks_follow_microphone = false;
+        // A game preset asks for the Game context even sink-only, so the
+        // headphones route it to their low-latency game path (issue: the
+        // "lost game branch" where _gr played as plain Media LC3).
+        request.contexts = sink_preset_context(p);
     }
     // The profile's own preset: first, the usual ones after it
     let preferred = le.preset.is_none().then_some(le.preferred_preset.as_ref()).flatten();
@@ -720,6 +740,7 @@ pub(crate) fn stream_request(le: &LeRequest) -> (LeStreamRequest, bool) {
         request.preset_order.retain(|x| x != p);
         request.preset_order.insert(0, p.clone());
         request.sinks_follow_microphone = false;
+        request.contexts = sink_preset_context(p);
     }
     if let Some(p) = &le.preferred_mic_preset {
         request.source_preset_order.retain(|x| x != p);

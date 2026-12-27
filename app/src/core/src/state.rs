@@ -9536,9 +9536,8 @@ impl CoreState {
                         // "game_48_tws"). All record in the game cell so the Game
                         // branch's leaf lights up; the vendor forms fold onto the
                         // single "game_48" leaf the tester shows.
-                        let game = le.preset.ends_with("_gr")
-                            || le.preset.ends_with("_gs")
-                            || le.preset.starts_with("game_");
+                        let game =
+                            le.preset.ends_with("_gr") || le.preset.ends_with("_gs") || le.preset.starts_with("game_");
                         let preset_key = if le.preset.starts_with("game_") { "game_48" } else { le.preset.as_str() };
                         let cell = ct::lc3_cell(&mut scan, preset_key, false, game);
                         ct::raise(&mut cell.verdict, ipc::CodecVerdict::Negotiated);

@@ -95,6 +95,13 @@ const CLASSIC: &[(&str, &str, bool)] = &[
     ("ssc", "SSC", true),
 ];
 
+/// The display name of a classic A2DP codec by its key (mirrors
+/// `codec::CodecKind::name`), for matching a live stream's reported codec
+/// against a test target. `None` for an unknown key.
+pub fn classic_codec_name(key: &str) -> Option<&'static str> {
+    CLASSIC.iter().find(|(k, _, _)| *k == key).map(|(_, name, _)| *name)
+}
+
 /// Classic voice/call codecs: (key, display name). No tunable options.
 const VOICE: &[(&str, &str)] = &[("cvsd", "CVSD"), ("msbc", "mSBC"), ("lc3_swb", "LC3-SWB")];
 
@@ -106,8 +113,10 @@ const LE_LOWLAT: &[&str] = &[
     "16_1_1",
 ];
 /// LE Audio game-mode presets (GMAP): to the headset (`_gr`) and its mic (`_gs`).
-const LE_GAME: &[&str] =
-    &["48_4_gr", "48_3_gr", "48_2_gr", "48_1_gr", "32_2_gr", "32_1_gr", "48_2_gs", "48_1_gs", "32_2_gs", "32_1_gs"];
+const LE_GAME: &[&str] = &[
+    "48_6_gr", "48_5_gr", "48_4_gr", "48_3_gr", "48_2_gr", "48_1_gr", "32_2_gr", "32_1_gr", "48_2_gs", "48_1_gs",
+    "32_2_gs", "32_1_gs",
+];
 /// LE Audio microphone (source) presets.
 const LE_MIC: &[&str] = &["32_2_1", "32_1_1", "24_2_1", "24_1_1", "16_2_1", "16_1_1"];
 
