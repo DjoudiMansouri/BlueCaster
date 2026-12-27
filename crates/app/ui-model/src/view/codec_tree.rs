@@ -11,7 +11,7 @@
 
 use ipc::CodecTestStore;
 
-use crate::view::codec_test::{RollupColor, classic_rollup, lc3_rollup};
+use crate::view::codec_test::{RollupColor, classic_rollup, lc3_mic_rollup, lc3_rollup};
 
 /// What a leaf tests: a specific classic codec, voice codec, or LC3 preset.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,8 +65,12 @@ pub struct CodecNode {
     pub depth: u8,
     /// A branch header (a future Sweep target) rather than an actionable leaf.
     pub branch: bool,
-    /// The rollup colour across the device's scans.
+    /// The rollup colour across the device's scans (the sink direction).
     pub color: RollupColor,
+    /// For a game-duplex leaf (microphone active), the microphone (source)
+    /// direction's own rollup colour, beside `color` (the sink). `None` for
+    /// every other node — only the duplex leaves carry a second direction.
+    pub mic_color: Option<RollupColor>,
     /// Has a recorded result (colour is not grey): what the Declared filter keeps.
     pub known: bool,
     /// A short characteristics line shown dimmed after the label (LC3 presets);
@@ -119,9 +123,10 @@ const LE_GAME: &[&str] = &[
 ];
 /// LE Audio microphone (source) presets.
 const LE_MIC: &[&str] = &["32_2_1", "32_1_1", "24_2_1", "24_1_1", "16_2_1", "16_1_1"];
-/// LE Audio game sinks tested in duplex, with the game microphone active
-/// (the sink carries the verdict; the microphone is not judged yet). The
-/// `_gr` sinks only: each pairs with a frame-matched `_gs` at test time.
+/// LE Audio game sinks tested in duplex, with the game microphone active. The
+/// sink and the microphone each carry their own verdict. The `_gr` sinks only:
+/// each pairs with a frame-matched `_gs` at test time (the vendor `game_48`
+/// duplex is added separately, behind the Game Mode gate).
 const LE_GAME_DUPLEX: &[&str] =
     &["48_6_gr", "48_5_gr", "48_4_gr", "48_3_gr", "48_2_gr", "48_1_gr", "32_2_gr", "32_1_gr"];
 
@@ -188,6 +193,8 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
     let classic_color = |key: &str| device.map_or(RollupColor::Grey, |d| classic_rollup(d, key));
     let lc3_color =
         |preset: &str, mic: bool, game: bool| device.map_or(RollupColor::Grey, |d| lc3_rollup(d, preset, mic, game));
+    let lc3_mic_color =
+        |preset: &str, game: bool| device.map_or(RollupColor::Grey, |d| lc3_mic_rollup(d, preset, game));
 
     let mut out: Vec<CodecNode> = Vec::new();
     let leaf =
@@ -197,6 +204,7 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
             depth,
             branch: false,
             color,
+            mic_color: None,
             known: color != RollupColor::Grey,
             detail,
             target: Some(target),
@@ -207,6 +215,7 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
         depth,
         branch: true,
         color,
+        mic_color: None,
         known: color != RollupColor::Grey,
         detail: String::new(),
         target: None,
@@ -280,8 +289,28 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
         ));
     }
     let mic = le_leaves(LE_MIC, "mic", true, false);
-    // Game sinks with the microphone active (duplex): verdict on the sink.
-    let game_mic = le_leaves(LE_GAME_DUPLEX, "game_mic", true, true);
+    // Game sinks with the microphone active (duplex): the sink carries `color`,
+    // and the microphone (source) direction its own `mic_color` beside it, so a
+    // duplex leaf shows both — e.g. a green sink next to a red microphone.
+    let mut game_mic = le_leaves(LE_GAME_DUPLEX, "game_mic", true, true);
+    // The vendor game codec in duplex: its native Game Mode with the microphone
+    // (the vendor's own game mic, not a GMAP `_gs`). Listed on the same
+    // developer + Game Mode gate as the sink-only `game_48` leaf.
+    if dev_mode && game_mode {
+        game_mic.push(leaf(
+            "le/game_mic/game_48".to_string(),
+            "game_48".to_string(),
+            2,
+            lc3_color("game_48", true, true),
+            "vendor game codec".to_string(),
+            TestTarget::Lc3 { preset: "game_48".into(), mic: true, game: true },
+        ));
+    }
+    for n in &mut game_mic {
+        if let Some(TestTarget::Lc3 { preset, .. }) = &n.target {
+            n.mic_color = Some(lc3_mic_color(preset, true));
+        }
+    }
     let le_color = fold(media.iter().chain(&lowlat).chain(&game).chain(&game_mic).chain(&mic).map(|n| n.color));
     out.push(branch("le", "LE Audio (LC3)", 0, le_color));
 
@@ -313,7 +342,13 @@ mod tests {
             timestamp_ms: 0,
             lc3: lc3
                 .into_iter()
-                .map(|(preset, mic, game, verdict)| CodecMatrixCell { preset: preset.into(), mic, game, verdict })
+                .map(|(preset, mic, game, verdict)| CodecMatrixCell {
+                    preset: preset.into(),
+                    mic,
+                    game,
+                    verdict,
+                    mic_verdict: None,
+                })
                 .collect(),
             classic: classic
                 .into_iter()
@@ -337,13 +372,30 @@ mod tests {
         for id in ["classic", "voice", "le", "le/media", "le/lowlat", "le/game", "le/game_mic", "le/mic"] {
             assert!(find(&tree, id).branch, "{id} should be a branch");
         }
-        // The game-duplex leaves carry a with-microphone game target.
+        // The game-duplex leaves carry a with-microphone game target, and a
+        // microphone colour beside the sink's; no other leaf has a mic colour.
         let dup = find(&tree, "le/game_mic/48_4_gr");
         assert_eq!(dup.target, Some(TestTarget::Lc3 { preset: "48_4_gr".into(), mic: true, game: true }));
+        assert!(dup.mic_color.is_some());
+        assert!(find(&tree, "le/media/48_6_2").mic_color.is_none());
+        assert!(find(&tree, "le/game/48_4_gr").mic_color.is_none());
         // Every leaf carries a test target; every branch carries none.
         for n in &tree {
             assert_eq!(n.branch, n.target.is_none());
         }
+    }
+
+    #[test]
+    fn game_duplex_leaf_mic_colour_follows_the_mic_verdict() {
+        // A duplex cell: sink negotiated, microphone unstable. The leaf's own
+        // colour (sink) is green; its mic colour is orange — the two directions
+        // read apart.
+        let mut store = store_with(vec![("48_4_gr", true, true, CodecVerdict::Negotiated)], vec![]);
+        store.devices.get_mut("AA").unwrap().scans[0].lc3[0].mic_verdict = Some(CodecVerdict::Unstable);
+        let tree = codec_tree(&store, "AA", false, false);
+        let dup = find(&tree, "le/game_mic/48_4_gr");
+        assert_eq!(dup.color, RollupColor::Green);
+        assert_eq!(dup.mic_color, Some(RollupColor::Orange));
     }
 
     #[test]
@@ -367,6 +419,23 @@ mod tests {
         assert!(find_game(false, true).is_none()); // developer mode off
         let leaf = find_game(true, true).expect("game_48 leaf");
         assert_eq!(leaf.target, Some(TestTarget::Lc3 { preset: "game_48".into(), mic: false, game: true }));
+        assert!(!leaf.branch);
+    }
+
+    #[test]
+    fn vendor_game_duplex_leaf_only_with_dev_mode_and_game_mode() {
+        // The vendor game codec in duplex (game_48 + its mic) is listed on the
+        // same gate as the sink-only vendor leaf, under Game + mic (duplex), and
+        // carries a with-microphone game target plus a mic colour.
+        let find_dup = |dev, game| {
+            codec_tree(&CodecTestStore::default(), "AA", dev, game).into_iter().find(|n| n.id == "le/game_mic/game_48")
+        };
+        assert!(find_dup(false, false).is_none());
+        assert!(find_dup(true, false).is_none());
+        assert!(find_dup(false, true).is_none());
+        let leaf = find_dup(true, true).expect("game_48 duplex leaf");
+        assert_eq!(leaf.target, Some(TestTarget::Lc3 { preset: "game_48".into(), mic: true, game: true }));
+        assert!(leaf.mic_color.is_some());
         assert!(!leaf.branch);
     }
 

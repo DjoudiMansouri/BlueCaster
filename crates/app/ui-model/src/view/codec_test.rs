@@ -113,6 +113,24 @@ pub fn lc3_rollup(device: &DeviceScans, preset: &str, mic: bool, game: bool) -> 
     t.color()
 }
 
+/// The colour of the microphone (source) direction of a game-duplex cell
+/// across a device's scans: rolls up the cells' `mic_verdict` (the sink keeps
+/// its own `verdict`, read by [`lc3_rollup`]), over the duplex cells
+/// (`mic` true) of this preset. A cell whose mic was never evaluated
+/// (`mic_verdict` `None`) does not contribute, so an un-tested mic reads grey
+/// rather than dragging the colour down.
+pub fn lc3_mic_rollup(device: &DeviceScans, preset: &str, game: bool) -> RollupColor {
+    let mut t = Tally::default();
+    for scan in &device.scans {
+        if let Some(c) = scan.lc3.iter().find(|c| c.preset == preset && c.mic && c.game == game)
+            && let Some(v) = c.mic_verdict
+        {
+            t.add(v);
+        }
+    }
+    t.color()
+}
+
 /// The colour of one classic codec across a device's scans.
 pub fn classic_rollup(device: &DeviceScans, codec: &str) -> RollupColor {
     let mut t = Tally::default();
@@ -232,7 +250,13 @@ mod tests {
             timestamp_ms: 0,
             lc3: lc3
                 .into_iter()
-                .map(|(preset, mic, game, verdict)| CodecMatrixCell { preset: preset.into(), mic, game, verdict })
+                .map(|(preset, mic, game, verdict)| CodecMatrixCell {
+                    preset: preset.into(),
+                    mic,
+                    game,
+                    verdict,
+                    mic_verdict: None,
+                })
                 .collect(),
             classic: classic
                 .into_iter()
@@ -300,6 +324,22 @@ mod tests {
             scan("u2", vec![("48_4_2", false, false, CodecVerdict::Unstable)], vec![]),
         ]);
         assert_eq!(lc3_rollup(&d2, "48_4_2", false, false), RollupColor::Orange);
+    }
+
+    #[test]
+    fn mic_rollup_reads_the_mic_verdict_apart_from_the_sink() {
+        // A game-duplex cell: the sink negotiated, but the microphone proved
+        // unstable. The sink rollup is green; the mic rollup is orange — the two
+        // directions colour independently.
+        let mut d = device(vec![scan("u1", vec![("48_4_gr", true, true, CodecVerdict::Negotiated)], vec![])]);
+        d.scans[0].lc3[0].mic_verdict = Some(CodecVerdict::Unstable);
+        assert_eq!(lc3_rollup(&d, "48_4_gr", true, true), RollupColor::Green);
+        assert_eq!(lc3_mic_rollup(&d, "48_4_gr", true), RollupColor::Orange);
+        // A cell whose mic was never evaluated (None) reads grey, and does not
+        // drag the sink's own colour.
+        let d2 = device(vec![scan("u1", vec![("48_4_gr", true, true, CodecVerdict::Negotiated)], vec![])]);
+        assert_eq!(lc3_mic_rollup(&d2, "48_4_gr", true), RollupColor::Grey);
+        assert_eq!(lc3_rollup(&d2, "48_4_gr", true, true), RollupColor::Green);
     }
 
     #[test]

@@ -1245,6 +1245,7 @@
   "ui.codec_test.v_heard": "heard",
   "ui.codec_test.v_failed": "failed",
   "ui.codec_test.v_partial": "partial",
+  "ui.codec_test.mic_prefix": "mic:",
   "ui.codec_test.filter_declared": "Declared",
   "ui.codec_test.filter_all": "All",
   "ui.codec_test.test_run": "Test selected",

@@ -9539,8 +9539,19 @@ impl CoreState {
                         let game =
                             le.preset.ends_with("_gr") || le.preset.ends_with("_gs") || le.preset.starts_with("game_");
                         let preset_key = if le.preset.starts_with("game_") { "game_48" } else { le.preset.as_str() };
-                        let cell = ct::lc3_cell(&mut scan, preset_key, false, game);
+                        // The microphone (source) side is live when the voice
+                        // link carries LE audio: the source-ASE came up and its
+                        // decode pipeline runs — the exact parallel of the sink's
+                        // "negotiated". A live mic makes this a duplex, so record
+                        // the duplex cell (mic = true) and give the source its own
+                        // verdict beside the sink's. Without the mic, the sink-only
+                        // cell is recorded as before.
+                        let mic_up = snap.stream.voice.as_ref().is_some_and(|v| v.link == "le");
+                        let cell = ct::lc3_cell(&mut scan, preset_key, mic_up, game);
                         ct::raise(&mut cell.verdict, ipc::CodecVerdict::Negotiated);
+                        if mic_up {
+                            ct::raise_opt(&mut cell.mic_verdict, Some(ipc::CodecVerdict::Negotiated));
+                        }
                     }
                     // Classic: `info.codec` is the codec's display name; raise
                     // the declared cell whose key maps to it.
@@ -9621,13 +9632,24 @@ impl CoreState {
                 p.le_audio = true;
                 p.hearing_aid = false;
                 let preset = preset.trim().to_string();
-                if *game && *mic {
-                    // Game duplex: the sink preset with the Game context next
-                    // to a frame-matched game microphone (_gs). The microphone
-                    // is active but not judged here — the sink carries the
-                    // verdict (the microphone is a separate task). The duplex
-                    // is built from the call preset + call-game flag + mic
-                    // preset (profile_game_duplex).
+                if *game && *mic && preset == le_audio::presets::GAME {
+                    // The vendor game codec's duplex is its native Game Mode
+                    // with the microphone: the vendor sink (`game_48`) and the
+                    // vendor's own game microphone, which the planner adds for
+                    // the Game Mode sink (`plan_source`, not a GMAP `_gs` pair —
+                    // `manual_game_duplex` cannot name the vendor mic). This is
+                    // the real "Game audio with the microphone" path.
+                    p.le_game = true;
+                    p.le_preset = preset;
+                    p.le_mic_preset = String::new();
+                    p.le_call_preset = String::new();
+                } else if *game && *mic {
+                    // GMAP game duplex: the sink preset with the Game context
+                    // next to a frame-matched game microphone (_gs). The
+                    // microphone is active and now judged too (its own verdict),
+                    // but the sink keeps its own. The duplex is built from the
+                    // call preset + call-game flag + mic preset
+                    // (profile_game_duplex).
                     p.le_call_preset = preset.clone();
                     p.le_call_game = true;
                     p.le_mic_preset = le_audio::presets::game_mic_for(&preset).unwrap_or_default().to_string();
@@ -9696,11 +9718,21 @@ impl CoreState {
             } else {
                 verdict
             };
-            let cell = match target {
-                ipc::CodecTestTarget::Classic { codec } => &mut ct::classic_cell(scan, codec).verdict,
-                ipc::CodecTestTarget::Lc3 { preset, mic, game } => &mut ct::lc3_cell(scan, preset, *mic, *game).verdict,
-            };
-            *cell = resolved;
+            match target {
+                ipc::CodecTestTarget::Classic { codec } => ct::classic_cell(scan, codec).verdict = resolved,
+                ipc::CodecTestTarget::Lc3 { preset, mic, game } => {
+                    let cell = ct::lc3_cell(scan, preset, *mic, *game);
+                    cell.verdict = resolved;
+                    // A duplex leaf's mark covers both directions: an unstable or
+                    // failed duplex is unstable/failed for the microphone too, and
+                    // the force path's own Unstable/Failed override reaches the
+                    // source this way. "Not tested" (Untested) clears the mic back
+                    // to never-evaluated (None).
+                    if *mic && *game {
+                        cell.mic_verdict = (resolved != ipc::CodecVerdict::Untested).then_some(resolved);
+                    }
+                }
+            }
         }
         let out = store.devices.get(&key).cloned().unwrap_or_default();
         if let Err(e) = ct::save(&dir, &store) {

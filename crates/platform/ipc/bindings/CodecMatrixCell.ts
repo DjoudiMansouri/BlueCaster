@@ -17,4 +17,15 @@ mic: boolean,
 /**
  * Game mode (the vendor low-latency codec) was requested.
  */
-game: boolean, verdict: CodecVerdict, };
+game: boolean, 
+/**
+ * The verdict reached for the sink (playback) direction.
+ */
+verdict: CodecVerdict, 
+/**
+ * The microphone (source) direction's own verdict, for a duplex cell
+ * (`mic` true): `None` when the microphone was never evaluated. The sink
+ * keeps `verdict`; this tracks whether the source-ASE actually came up and
+ * carried LC3 frames, so the two directions colour independently.
+ */
+mic_verdict?: CodecVerdict | null, };

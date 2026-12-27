@@ -116,7 +116,9 @@ pub fn merge_scan(device: &mut DeviceScans, scan: CodecScan) {
         // old cell raises (or creates) its match in the merged scan.
         let old = std::mem::replace(slot, CodecScan { label, ..scan });
         for c in &old.lc3 {
-            raise(&mut lc3_cell(slot, &c.preset, c.mic, c.game).verdict, c.verdict);
+            let cell = lc3_cell(slot, &c.preset, c.mic, c.game);
+            raise(&mut cell.verdict, c.verdict);
+            raise_opt(&mut cell.mic_verdict, c.mic_verdict);
         }
         for c in &old.classic {
             raise(&mut classic_cell(slot, &c.codec).verdict, c.verdict);
@@ -141,6 +143,10 @@ pub fn reset_device(device: &mut DeviceScans) {
             } else {
                 CodecVerdict::Untested
             };
+            // The microphone direction has no declared baseline (its preset is
+            // derived from the sink at test time), so a reset clears it to
+            // "never evaluated" and the next run measures it afresh.
+            c.mic_verdict = None;
         }
         for c in &mut scan.classic {
             c.verdict = CodecVerdict::Declared;
@@ -167,6 +173,19 @@ pub fn device_entry<'a>(store: &'a mut CodecTestStore, identity: &str, name: &st
 pub fn raise(cell: &mut CodecVerdict, to: CodecVerdict) {
     if to > *cell {
         *cell = to;
+    }
+}
+
+/// Raises an optional verdict (the microphone direction of a cell) to `to` if
+/// it is stronger, filling it in when it was `None` (never evaluated). `None`
+/// for `to` leaves the cell untouched, so carrying an un-evaluated mic forward
+/// never clears an existing one.
+pub fn raise_opt(cell: &mut Option<CodecVerdict>, to: Option<CodecVerdict>) {
+    if let Some(to) = to {
+        match cell {
+            Some(cur) => raise(cur, to),
+            None => *cell = Some(to),
+        }
     }
 }
 
@@ -237,6 +256,7 @@ pub fn declared_scan(
             mic: false,
             game: false,
             verdict: CodecVerdict::Declared,
+            mic_verdict: None,
         })
         .collect();
     let classic = classic_codecs
@@ -260,7 +280,13 @@ pub fn lc3_cell<'a>(scan: &'a mut CodecScan, preset: &str, mic: bool, game: bool
     if let Some(i) = scan.lc3.iter().position(|c| c.preset == preset && c.mic == mic && c.game == game) {
         return &mut scan.lc3[i];
     }
-    scan.lc3.push(CodecMatrixCell { preset: preset.into(), mic, game, verdict: CodecVerdict::Untested });
+    scan.lc3.push(CodecMatrixCell {
+        preset: preset.into(),
+        mic,
+        game,
+        verdict: CodecVerdict::Untested,
+        mic_verdict: None,
+    });
     scan.lc3.last_mut().expect("just pushed")
 }
 

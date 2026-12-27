@@ -2843,7 +2843,15 @@ pub struct CodecMatrixCell {
     pub mic: bool,
     /// Game mode (the vendor low-latency codec) was requested.
     pub game: bool,
+    /// The verdict reached for the sink (playback) direction.
     pub verdict: CodecVerdict,
+    /// The microphone (source) direction's own verdict, for a duplex cell
+    /// (`mic` true): `None` when the microphone was never evaluated. The sink
+    /// keeps `verdict`; this tracks whether the source-ASE actually came up and
+    /// carried LC3 frames, so the two directions colour independently.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub mic_verdict: Option<CodecVerdict>,
 }
 
 /// One classic (A2DP) codec's verdict in a scan.

@@ -455,6 +455,19 @@ impl CodecTest {
                         .child(ui::text(format!("— {}", t(color_word(n.color))))),
                 );
             }
+            // A game-duplex leaf also shows the microphone (source) direction:
+            // its own dot and word beside the sink's, so a green sink next to a
+            // red microphone is visible at a glance. Grey (never evaluated) is
+            // left off.
+            if let Some(mc) = n.mic_color.filter(|c| *c != RollupColor::Grey) {
+                row = row.child(dot(true, rollup_color(mc, palette))).child(
+                    div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(format!(
+                        "{} {}",
+                        t("ui.codec_test.mic_prefix"),
+                        t(color_word(mc))
+                    ))),
+                );
+            }
             if self.selected.as_deref() == Some(n.id.as_str()) {
                 row = row.bg(palette.surface_3).rounded(theme::RADIUS);
             }
