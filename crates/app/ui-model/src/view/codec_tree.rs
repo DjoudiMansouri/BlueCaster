@@ -119,6 +119,11 @@ const LE_GAME: &[&str] = &[
 ];
 /// LE Audio microphone (source) presets.
 const LE_MIC: &[&str] = &["32_2_1", "32_1_1", "24_2_1", "24_1_1", "16_2_1", "16_1_1"];
+/// LE Audio game sinks tested in duplex, with the game microphone active
+/// (the sink carries the verdict; the microphone is not judged yet). The
+/// `_gr` sinks only: each pairs with a frame-matched `_gs` at test time.
+const LE_GAME_DUPLEX: &[&str] =
+    &["48_6_gr", "48_5_gr", "48_4_gr", "48_3_gr", "48_2_gr", "48_1_gr", "32_2_gr", "32_1_gr"];
 
 /// The aggregate colour of a branch from its leaves' colours: green only when
 /// every known leaf is green, yellow when some work, red when some were tried
@@ -275,13 +280,16 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
         ));
     }
     let mic = le_leaves(LE_MIC, "mic", true, false);
-    let le_color = fold(media.iter().chain(&lowlat).chain(&game).chain(&mic).map(|n| n.color));
+    // Game sinks with the microphone active (duplex): verdict on the sink.
+    let game_mic = le_leaves(LE_GAME_DUPLEX, "game_mic", true, true);
+    let le_color = fold(media.iter().chain(&lowlat).chain(&game).chain(&game_mic).chain(&mic).map(|n| n.color));
     out.push(branch("le", "LE Audio (LC3)", 0, le_color));
 
     for (id, label, leaves) in [
         ("le/media", "Media", media),
         ("le/lowlat", "Low latency", lowlat),
         ("le/game", "Game (GMAP)", game),
+        ("le/game_mic", "Game + mic (duplex)", game_mic),
         ("le/mic", "Microphone (source)", mic),
     ] {
         out.push(branch(id, label, 1, fold(leaves.iter().map(|n| n.color))));
@@ -326,9 +334,12 @@ mod tests {
     #[test]
     fn has_the_three_type_branches_and_le_subbranches() {
         let tree = codec_tree(&CodecTestStore::default(), "AA", false, false);
-        for id in ["classic", "voice", "le", "le/media", "le/lowlat", "le/game", "le/mic"] {
+        for id in ["classic", "voice", "le", "le/media", "le/lowlat", "le/game", "le/game_mic", "le/mic"] {
             assert!(find(&tree, id).branch, "{id} should be a branch");
         }
+        // The game-duplex leaves carry a with-microphone game target.
+        let dup = find(&tree, "le/game_mic/48_4_gr");
+        assert_eq!(dup.target, Some(TestTarget::Lc3 { preset: "48_4_gr".into(), mic: true, game: true }));
         // Every leaf carries a test target; every branch carries none.
         for n in &tree {
             assert_eq!(n.branch, n.target.is_none());

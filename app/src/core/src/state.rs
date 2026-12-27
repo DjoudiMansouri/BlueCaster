@@ -9617,13 +9617,27 @@ impl CoreState {
                     p.quality = "hq".into();
                 }
             }
-            ipc::CodecTestTarget::Lc3 { preset, .. } => {
+            ipc::CodecTestTarget::Lc3 { preset, mic, game } => {
                 p.le_audio = true;
                 p.hearing_aid = false;
-                p.le_preset = preset.trim().to_string();
-                // A plain media test: let the mic/call presets stay automatic.
-                p.le_mic_preset = String::new();
-                p.le_call_preset = String::new();
+                let preset = preset.trim().to_string();
+                if *game && *mic {
+                    // Game duplex: the sink preset with the Game context next
+                    // to a frame-matched game microphone (_gs). The microphone
+                    // is active but not judged here — the sink carries the
+                    // verdict (the microphone is a separate task). The duplex
+                    // is built from the call preset + call-game flag + mic
+                    // preset (profile_game_duplex).
+                    p.le_call_preset = preset.clone();
+                    p.le_call_game = true;
+                    p.le_mic_preset = le_audio::presets::game_mic_for(&preset).unwrap_or_default().to_string();
+                    p.le_preset = preset;
+                } else {
+                    p.le_preset = preset;
+                    // A plain sink test: let the mic/call presets stay automatic.
+                    p.le_mic_preset = String::new();
+                    p.le_call_preset = String::new();
+                }
             }
         }
         if p.capture_mode.trim().is_empty() {
@@ -9635,6 +9649,15 @@ impl CoreState {
         req.developer_codecs = settings.developer_codecs();
         req.source = settings.source_in_force(req.source);
         req.mute_output = settings.mutes_output();
+        // Game duplex: keep the microphone up so the sink is exercised in the
+        // real duplex. Its audio goes to a throwaway WAV — MicTarget::Wav never
+        // conflicts with the loopback source and needs no output device.
+        if let Some(le) =
+            req.le.as_mut().filter(|_| matches!(target, ipc::CodecTestTarget::Lc3 { mic: true, game: true, .. }))
+        {
+            le.headset_mic = HeadsetMic::On;
+            le.mic_output = Some(dir.join("codec_test_mic.wav").to_string_lossy().into_owned());
+        }
         tracing::info!("codec tester: force {target:?} onto {device}");
         self.begin_stream(req, None);
         Ok(())

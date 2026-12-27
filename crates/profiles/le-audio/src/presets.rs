@@ -202,6 +202,25 @@ pub fn short_frames_first(order: &[String]) -> Vec<String> {
 /// duration first)
 pub const DEFAULT_SOURCE_PRESET_ORDER: [&str; 6] = ["32_2_1", "32_1_1", "24_2_1", "24_1_1", "16_2_1", "16_1_1"];
 
+/// The GMAP game microphone (`_gs`) to pair with a game sink (`_gr`) in a
+/// duplex: one CIG shares the SDU interval, so the microphone takes the
+/// sink's frame duration (odd frame number = 7.5 ms -> `_gs` form 1, even =
+/// 10 ms -> form 2), at the sink's rate where the `_gs` table has it (32 or
+/// 48 kHz), else 48 kHz. `None` when `sink` is not a `_gr` preset.
+pub fn game_mic_for(sink: &str) -> Option<&'static str> {
+    let sink = sink.strip_suffix("_gr")?;
+    let mut it = sink.split('_');
+    let rate: u32 = it.next()?.parse().ok()?;
+    let frame: u32 = it.next()?.parse().ok()?;
+    let short = frame % 2 == 1;
+    match (rate, short) {
+        (32, true) => Some("32_1_gs"),
+        (32, false) => Some("32_2_gs"),
+        (_, true) => Some("48_1_gs"),
+        (_, false) => Some("48_2_gs"),
+    }
+}
+
 /// A GMAP low-latency setting: unframed, RTN 1, presentation delay 10 ms
 fn make_gr(name: &str, hz: u32, frame_us: u16, octets: u16, latency_ms: u16) -> StreamPreset {
     StreamPreset { presentation_delay_us: 10000, ..make(name, hz, frame_us, octets, 1, latency_ms, TARGET_LATENCY_LOW) }
@@ -303,10 +322,8 @@ mod tests {
     ];
     /// High-bitrate gaming presets added past the GMAP table (not in v1),
     /// placed right after the v1 `_gr` block
-    const GR_EXTRA: [Row; 2] = [
-        ("48_5_gr", 48000, 7500, 117, 1, 0, 1, 15, 10000),
-        ("48_6_gr", 48000, 10000, 155, 1, 0, 1, 20, 10000),
-    ];
+    const GR_EXTRA: [Row; 2] =
+        [("48_5_gr", 48000, 7500, 117, 1, 0, 1, 15, 10000), ("48_6_gr", 48000, 10000, 155, 1, 0, 1, 20, 10000)];
     /// Added for the microphone (not in v1)
     const GS: [Row; 4] = [
         ("32_1_gs", 32000, 7500, 60, 1, 0, 1, 15, 60000),
@@ -345,6 +362,24 @@ mod tests {
             assert!(t.find(name).is_some(), "{name}");
         }
         assert_eq!(PresetTable::default(), t);
+    }
+
+    #[test]
+    fn game_mic_pairs_a_frame_matched_source() {
+        let t = PresetTable::new();
+        // Every _gr sink pairs with a _gs the table has, of the same frame
+        // duration (so sink and microphone fit one CIG).
+        for sink in ["48_6_gr", "48_5_gr", "48_4_gr", "48_3_gr", "48_2_gr", "48_1_gr", "32_2_gr", "32_1_gr"] {
+            let mic = game_mic_for(sink).unwrap_or_else(|| panic!("no mic for {sink}"));
+            let (s, m) = (t.find(sink).unwrap(), t.find(mic).unwrap());
+            assert_eq!(s.frame_us, m.frame_us, "{sink} -> {mic}");
+        }
+        assert_eq!(game_mic_for("48_6_gr"), Some("48_2_gs"));
+        assert_eq!(game_mic_for("48_5_gr"), Some("48_1_gs"));
+        assert_eq!(game_mic_for("32_1_gr"), Some("32_1_gs"));
+        // Not a game sink: no pairing.
+        assert_eq!(game_mic_for("48_4_1"), None);
+        assert_eq!(game_mic_for("48_2_gs"), None);
     }
 
     #[test]
