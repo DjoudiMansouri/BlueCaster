@@ -301,14 +301,16 @@ impl CodecTest {
     /// Reset the current device's recorded verdicts before a fresh run, then
     /// reload the store. A plain run only raises (carries old evidence forward);
     /// resetting first clears it so the next run measures from scratch.
-    fn reset(&mut self, cx: &mut Context<Self>) {
+    /// `targets` None clears the whole device; `Some` clears only those cells
+    /// (one branch), leaving the rest.
+    fn reset(&mut self, targets: Option<Vec<CodecTestTarget>>, cx: &mut Context<Self>) {
         if self.device.is_empty() || self.busy {
             return;
         }
         self.busy = true;
         cx.notify();
         let device = self.device.clone();
-        let task = app::run(app::request::<DeviceScans>(Method::CodecTestReset { device }, cx), cx);
+        let task = app::run(app::request::<DeviceScans>(Method::CodecTestReset { device, targets }, cx), cx);
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             task.await;
             let _ = this.update(cx, |this, cx| {
@@ -317,6 +319,15 @@ impl CodecTest {
             });
         })
         .detach();
+    }
+
+    /// Reset just one branch's cells (its leaves' targets), leaving the rest of
+    /// the device's verdicts in place.
+    fn reset_branch(&mut self, branch_id: &str, cx: &mut Context<Self>) {
+        let targets = self.leaves_under(branch_id, cx).into_iter().map(|(_, t, _)| t).collect::<Vec<_>>();
+        if !targets.is_empty() {
+            self.reset(Some(targets), cx);
+        }
     }
 
     /// L3: play or stop the short test signal (the core caps it at half
@@ -906,8 +917,8 @@ impl CodecTest {
         let busy = self.busy;
         let weak = cx.entity().downgrade();
         let menu = PopupMenu::build(window, cx, move |menu, _, _| {
-            let (wsweep, wpending, wtoggle) = (weak.clone(), weak.clone(), weak.clone());
-            let (id_sweep, id_pending, id_toggle) = (id.clone(), id.clone(), id.clone());
+            let (wsweep, wpending, wreset, wtoggle) = (weak.clone(), weak.clone(), weak.clone(), weak.clone());
+            let (id_sweep, id_pending, id_reset, id_toggle) = (id.clone(), id.clone(), id.clone(), id.clone());
             let toggle = if collapsed { t("ui.codec_test.menu_expand") } else { t("ui.codec_test.menu_collapse") };
             menu.item(menu_command(t("ui.codec_test.menu_sweep").into(), busy).on_click(
                 move |_: &ClickEvent, _, cx| {
@@ -919,6 +930,12 @@ impl CodecTest {
                 move |_: &ClickEvent, _, cx| {
                     let id = id_pending.clone();
                     let _ = wpending.update(cx, |this, cx| this.start_sweep_pending(id, cx));
+                },
+            ))
+            .item(menu_command(t("ui.codec_test.menu_reset_branch").into(), busy).on_click(
+                move |_: &ClickEvent, _, cx| {
+                    let id = id_reset.clone();
+                    let _ = wreset.update(cx, |this, cx| this.reset_branch(&id, cx));
                 },
             ))
             .separator()
@@ -1285,7 +1302,7 @@ impl Render for CodecTest {
                     .loading(busy)
                     .disabled(busy || no_device)
                     .tooltip(t("ui.codec_test.reset_hint"))
-                    .on_click(cx.listener(|this, _, _, cx| this.reset(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.reset(None, cx))),
             )
             .child(
                 // How long the sweep holds each codec to judge stability: longer

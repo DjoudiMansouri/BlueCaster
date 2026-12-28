@@ -5618,9 +5618,15 @@ pub enum Method {
     /// the next run measures from scratch (a plain run only raises). Every LC3
     /// cell drops to `Declared` when the preset is advertised, else `Untested`;
     /// every classic cell drops to `Declared` (classic cells come from the
-    /// declared codec list). -> DeviceScans
+    /// declared codec list). `targets` None resets the whole device; `Some`
+    /// resets only those cells (one branch of the tree), leaving the rest.
+    /// -> DeviceScans
     #[serde(rename = "codec_test.reset")]
-    CodecTestReset { device: String },
+    CodecTestReset {
+        device: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        targets: Option<Vec<CodecTestTarget>>,
+    },
     /// Codec tester, L3: mark one configuration heard-OK (the user confirmed
     /// the test signal) for `device`. `codec` set marks a classic codec,
     /// else the LC3 cell (`preset`/`mic`/`game`). -> DeviceScans

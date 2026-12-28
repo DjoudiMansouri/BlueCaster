@@ -20,8 +20,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use ipc::{
-    AdapterInfo, CodecClassicCell, CodecMatrixCell, CodecScan, CodecScanMode, CodecTestStore, CodecVerdict,
-    DeviceScans, ScanAdapter,
+    AdapterInfo, CodecClassicCell, CodecMatrixCell, CodecScan, CodecScanMode, CodecTestStore, CodecTestTarget,
+    CodecVerdict, DeviceScans, ScanAdapter,
 };
 
 use crate::paths;
@@ -138,18 +138,50 @@ pub fn reset_device(device: &mut DeviceScans) {
     for scan in &mut device.scans {
         let declared_sinks = scan.declared_sink_presets.clone();
         for c in &mut scan.lc3 {
-            c.verdict = if !c.mic && !c.game && declared_sinks.iter().any(|p| p == &c.preset) {
-                CodecVerdict::Declared
-            } else {
-                CodecVerdict::Untested
-            };
-            // The microphone direction has no declared baseline (its preset is
-            // derived from the sink at test time), so a reset clears it to
-            // "never evaluated" and the next run measures it afresh.
-            c.mic_verdict = None;
+            reset_lc3_cell(c, &declared_sinks);
         }
         for c in &mut scan.classic {
             c.verdict = CodecVerdict::Declared;
+        }
+    }
+}
+
+/// One LC3 cell back to its post-reset state: `Declared` for an advertised
+/// sink preset, else `Untested`. The microphone direction has no declared
+/// baseline (its preset is derived from the sink at test time), so it clears to
+/// "never evaluated"; the codec that ran in a failed cell's place clears too.
+fn reset_lc3_cell(c: &mut CodecMatrixCell, declared_sinks: &[String]) {
+    c.verdict = if !c.mic && !c.game && declared_sinks.iter().any(|p| p == &c.preset) {
+        CodecVerdict::Declared
+    } else {
+        CodecVerdict::Untested
+    };
+    c.mic_verdict = None;
+    c.played = None;
+}
+
+/// Reset only the cells matching `targets` (one branch of the tree), leaving
+/// every other cell as it is. Applies the same per-cell rule as
+/// [`reset_device`], across every scan (the rollup colours aggregate over all
+/// scans, so a branch reset that missed older scans would leave stale colour).
+pub fn reset_targets(device: &mut DeviceScans, targets: &[CodecTestTarget]) {
+    for scan in &mut device.scans {
+        let declared_sinks = scan.declared_sink_presets.clone();
+        for c in &mut scan.lc3 {
+            let hit = targets.iter().any(|t| {
+                matches!(t,
+                    CodecTestTarget::Lc3 { preset, mic, game, mic_preset }
+                    if *preset == c.preset && *mic == c.mic && *game == c.game
+                        && mic_preset.as_deref() == c.mic_preset.as_deref())
+            });
+            if hit {
+                reset_lc3_cell(c, &declared_sinks);
+            }
+        }
+        for c in &mut scan.classic {
+            if targets.iter().any(|t| matches!(t, CodecTestTarget::Classic { codec } if *codec == c.codec)) {
+                c.verdict = CodecVerdict::Declared;
+            }
         }
     }
 }

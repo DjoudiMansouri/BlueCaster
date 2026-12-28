@@ -1265,6 +1265,7 @@
   "ui.codec_test.stability_watch": "Stability watch",
   "ui.codec_test.menu_sweep": "Sweep this branch",
   "ui.codec_test.menu_sweep_pending": "Sweep what's not working yet",
+  "ui.codec_test.menu_reset_branch": "Reset this branch",
   "ui.codec_test.menu_expand": "Expand",
   "ui.codec_test.menu_collapse": "Collapse",
   "ui.codec_test.sweep_of": "Sweeping %s",

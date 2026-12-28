@@ -114,6 +114,40 @@ fn reset_device_drops_to_declared_or_untested() {
 }
 
 #[test]
+fn reset_targets_clears_only_the_listed_cells() {
+    let mut dev = DeviceScans { identity: "AA:BB".into(), name: "Buds".into(), scans: Vec::new() };
+    let mut scan =
+        declared_scan(adapter("usb1"), "fp1".into(), vec!["48_4_2".into()], vec![], &["sbc".into(), "ldac".into()]);
+    lc3_cell(&mut scan, "48_4_2", false, false, None).verdict = CodecVerdict::Heard;
+    lc3_cell(&mut scan, "16_2_2", false, false, None).verdict = CodecVerdict::Negotiated;
+    classic_cell(&mut scan, "sbc").verdict = CodecVerdict::Negotiated;
+    classic_cell(&mut scan, "ldac").verdict = CodecVerdict::Failed;
+    merge_scan(&mut dev, scan);
+
+    // Reset only the two LC3 cells (one branch), leaving the classic cells.
+    reset_targets(
+        &mut dev,
+        &[
+            ipc::CodecTestTarget::Lc3 { preset: "48_4_2".into(), mic: false, game: false, mic_preset: None },
+            ipc::CodecTestTarget::Lc3 { preset: "16_2_2".into(), mic: false, game: false, mic_preset: None },
+        ],
+    );
+    let scan = &dev.scans[0];
+    // 48_4_2 is advertised -> Declared; 16_2_2 is not -> Untested.
+    assert_eq!(scan.lc3.iter().find(|c| c.preset == "48_4_2").unwrap().verdict, CodecVerdict::Declared);
+    assert_eq!(scan.lc3.iter().find(|c| c.preset == "16_2_2").unwrap().verdict, CodecVerdict::Untested);
+    // The classic cells were not in the target list: untouched.
+    assert_eq!(scan.classic.iter().find(|c| c.codec == "sbc").unwrap().verdict, CodecVerdict::Negotiated);
+    assert_eq!(scan.classic.iter().find(|c| c.codec == "ldac").unwrap().verdict, CodecVerdict::Failed);
+
+    // Now reset only the ldac classic branch: sbc stays.
+    reset_targets(&mut dev, &[ipc::CodecTestTarget::Classic { codec: "ldac".into() }]);
+    let scan = &dev.scans[0];
+    assert_eq!(scan.classic.iter().find(|c| c.codec == "ldac").unwrap().verdict, CodecVerdict::Declared);
+    assert_eq!(scan.classic.iter().find(|c| c.codec == "sbc").unwrap().verdict, CodecVerdict::Negotiated);
+}
+
+#[test]
 fn raise_only_climbs_the_ladder() {
     let mut v = CodecVerdict::Untested;
     raise(&mut v, CodecVerdict::Declared);

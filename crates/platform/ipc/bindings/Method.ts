@@ -80,4 +80,4 @@ le: number | null, } } | { "method": "hid.connect", "params": { address: string,
  * The codec/preset that actually streamed when the forced one did not
  * take (verdict `Failed` from a wrong-codec outcome); `None` otherwise.
  */
-played?: string | null, } } | { "method": "codec_test.reset", "params": { device: string, } } | { "method": "codec_test.heard", "params": { device: string, codec?: string | null, preset: string, mic: boolean, game: boolean, } } | { "method": "codec_test.signal", "params": { on: boolean, } };
+played?: string | null, } } | { "method": "codec_test.reset", "params": { device: string, targets?: Array<CodecTestTarget> | null, } } | { "method": "codec_test.heard", "params": { device: string, codec?: string | null, preset: string, mic: boolean, game: boolean, } } | { "method": "codec_test.signal", "params": { on: boolean, } };

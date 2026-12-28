@@ -9425,9 +9425,9 @@ impl CoreState {
                 self.developer_only()?;
                 Ok(json(&self.codec_test_mark(&device, &target, verdict, played.as_deref())))
             }
-            Method::CodecTestReset { device } => {
+            Method::CodecTestReset { device, targets } => {
                 self.developer_only()?;
-                Ok(json(&self.codec_test_reset(&device)))
+                Ok(json(&self.codec_test_reset(&device, targets.as_deref())))
             }
             Method::CodecTestHeard { device, codec, preset, mic, game } => {
                 self.developer_only()?;
@@ -9783,13 +9783,16 @@ impl CoreState {
     /// the next run measures from scratch (a plain run only raises). Drops every
     /// LC3 cell to Declared (advertised sink presets) or Untested, and every
     /// classic cell to Declared.
-    fn codec_test_reset(&self, device: &str) -> ipc::DeviceScans {
+    fn codec_test_reset(&self, device: &str, targets: Option<&[ipc::CodecTestTarget]>) -> ipc::DeviceScans {
         use bluecaster_core::codec_test as ct;
         let dir = self.config_dir();
         let mut store = ct::load(&dir);
         let key = ct::identity_key(device);
         if let Some(entry) = store.devices.get_mut(&key) {
-            ct::reset_device(entry);
+            match targets {
+                Some(targets) => ct::reset_targets(entry, targets),
+                None => ct::reset_device(entry),
+            }
         }
         let out = store.devices.get(&key).cloned().unwrap_or_default();
         if let Err(e) = ct::save(&dir, &store) {
