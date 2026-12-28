@@ -9421,9 +9421,9 @@ impl CoreState {
                 self.codec_test_force(&device, &target)?;
                 Ok(Value::Null)
             }
-            Method::CodecTestMark { device, target, verdict } => {
+            Method::CodecTestMark { device, target, verdict, played } => {
                 self.developer_only()?;
-                Ok(json(&self.codec_test_mark(&device, &target, verdict)))
+                Ok(json(&self.codec_test_mark(&device, &target, verdict, played.as_deref())))
             }
             Method::CodecTestReset { device } => {
                 self.developer_only()?;
@@ -9706,6 +9706,13 @@ impl CoreState {
             le.headset_mic = HeadsetMic::On;
             le.mic_output = Some(dir.join("codec_test_mic.wav").to_string_lossy().into_owned());
         }
+        // Test exactly the forced preset: no descent to another codec, so the
+        // user hears and the tree records only the codec under test (a forced
+        // one that will not hold stays down — silence — instead of a fallback
+        // playing an unrelated codec).
+        if let Some(le) = req.le.as_mut() {
+            le.exact = true;
+        }
         tracing::info!("codec tester: force {target:?} onto {device}");
         self.begin_stream(req, None);
         Ok(())
@@ -9720,6 +9727,7 @@ impl CoreState {
         device: &str,
         target: &ipc::CodecTestTarget,
         verdict: ipc::CodecVerdict,
+        played: Option<&str>,
     ) -> ipc::DeviceScans {
         use bluecaster_core::codec_test as ct;
         let dir = self.config_dir();
@@ -9749,6 +9757,10 @@ impl CoreState {
                 ipc::CodecTestTarget::Lc3 { preset, mic, game, mic_preset } => {
                     let cell = ct::lc3_cell(scan, preset, *mic, *game, mic_preset.as_deref());
                     cell.verdict = resolved;
+                    // The codec that ran in place of the forced one: kept only on
+                    // a Failed verdict (a wrong-codec outcome), cleared otherwise
+                    // so a later result does not keep a stale "played".
+                    cell.played = (resolved == ipc::CodecVerdict::Failed).then(|| played.map(str::to_owned)).flatten();
                     // A duplex leaf's mark covers both directions: an unstable or
                     // failed duplex is unstable/failed for the microphone too, and
                     // the force path's own Unstable/Failed override reaches the

@@ -117,6 +117,28 @@ pub fn lc3_rollup(device: &DeviceScans, preset: &str, mic: bool, game: bool, mic
     t.color()
 }
 
+/// The codec that ran in place of a forced one for an LC3 cell: the most
+/// recent scan's `played` for this (preset × mic × game × mic_preset), set only
+/// when the cell failed with a different codec streaming. `None` otherwise.
+pub fn lc3_played(
+    device: &DeviceScans,
+    preset: &str,
+    mic: bool,
+    game: bool,
+    mic_preset: Option<&str>,
+) -> Option<String> {
+    device
+        .scans
+        .iter()
+        .max_by_key(|s| s.timestamp_ms)
+        .and_then(|scan| {
+            scan.lc3
+                .iter()
+                .find(|c| c.preset == preset && c.mic == mic && c.game == game && c.mic_preset.as_deref() == mic_preset)
+        })
+        .and_then(|c| c.played.clone())
+}
+
 /// The colour of the microphone (source) direction of a game-duplex cell
 /// across a device's scans: rolls up the cells' `mic_verdict` (the sink keeps
 /// its own `verdict`, read by [`lc3_rollup`]), over the duplex cells
@@ -264,6 +286,7 @@ mod tests {
                     verdict,
                     mic_verdict: None,
                     mic_preset: None,
+                    played: None,
                 })
                 .collect(),
             classic: classic
@@ -348,6 +371,25 @@ mod tests {
         let d2 = device(vec![scan("u1", vec![("48_4_gr", true, true, CodecVerdict::Negotiated)], vec![])]);
         assert_eq!(lc3_mic_rollup(&d2, "48_4_gr", true, None), RollupColor::Grey);
         assert_eq!(lc3_rollup(&d2, "48_4_gr", true, true, None), RollupColor::Green);
+    }
+
+    #[test]
+    fn played_reads_the_latest_scans_cell() {
+        // A failed cell carrying the codec that ran in its place: lc3_played
+        // returns it, from the most recent scan.
+        let mut older = scan("u1", vec![("48_5_gr", true, true, CodecVerdict::Failed)], vec![]);
+        older.timestamp_ms = 100;
+        older.lc3[0].played = Some("old_32_2_2".into());
+        let mut newer = scan("u2", vec![("48_5_gr", true, true, CodecVerdict::Failed)], vec![]);
+        newer.timestamp_ms = 200;
+        newer.lc3[0].played = Some("32_2_2".into());
+        let d = device(vec![older, newer]);
+        assert_eq!(lc3_played(&d, "48_5_gr", true, true, None).as_deref(), Some("32_2_2"));
+        // A cell without a recorded `played`, and a cell that is not present,
+        // both read None.
+        let d2 = device(vec![scan("u1", vec![("48_4_2", false, false, CodecVerdict::Failed)], vec![])]);
+        assert_eq!(lc3_played(&d2, "48_4_2", false, false, None), None);
+        assert_eq!(lc3_played(&d2, "16_2_2", false, false, None), None);
     }
 
     #[test]

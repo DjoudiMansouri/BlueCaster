@@ -416,6 +416,7 @@ mod tests {
                     verdict,
                     mic_verdict: None,
                     mic_preset: None,
+                    played: None,
                 })
                 .collect(),
             classic: classic

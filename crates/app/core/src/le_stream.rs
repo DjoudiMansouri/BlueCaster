@@ -746,6 +746,18 @@ pub(crate) fn stream_request(le: &LeRequest) -> (LeStreamRequest, bool) {
         request.source_preset_order.retain(|x| x != p);
         request.source_preset_order.insert(0, p.clone());
     }
+    // Exact (the codec tester): keep only the forced sink preset and the
+    // forced microphone preset, dropping the usual fallback order, so a codec
+    // that will not hold is not replaced by another. A preset must be set
+    // (`preset` or `preferred_preset`) for the sink to be pinned; without a
+    // microphone preset the source order is cleared (a sink-only test).
+    if le.exact {
+        if let Some(first) = request.preset_order.first().cloned() {
+            request.preset_order = vec![first];
+        }
+        request.source_preset_order = le.preferred_mic_preset.iter().cloned().collect();
+        request.source_preset_exact = true;
+    }
     request.conversational = le.headset_mic == bt_api::HeadsetMic::On;
     request.source_rate = le.mic_rate;
     request.source_side = le.mic_side;
@@ -3302,6 +3314,28 @@ mod tests {
         assert!(!r.due(t + REJOIN_EVERY) && r.due(t + 2 * REJOIN_EVERY));
         r.restored(t, false);
         assert!(r.due(t + 4 * REJOIN_EVERY));
+    }
+
+    #[test]
+    fn exact_pins_the_test_stream_to_the_forced_presets() {
+        // Without exact, the forced sink preset leads but the usual fallback
+        // order follows (so a codec that will not hold descends to another).
+        let base = LeRequest {
+            preferred_preset: Some("48_5_gr".into()),
+            preferred_mic_preset: Some("32_1_gs".into()),
+            headset_mic: bt_api::HeadsetMic::On,
+            ..LeRequest::default()
+        };
+        let (loose, _) = stream_request(&base);
+        assert_eq!(loose.preset_order.first().map(String::as_str), Some("48_5_gr"));
+        assert!(loose.preset_order.len() > 1, "fallback order kept: {:?}", loose.preset_order);
+
+        // With exact (the codec tester), only the forced sink and mic presets
+        // remain — no descent to another codec.
+        let (exact, _) = stream_request(&LeRequest { exact: true, ..base });
+        assert_eq!(exact.preset_order, vec!["48_5_gr".to_string()]);
+        assert_eq!(exact.source_preset_order, vec!["32_1_gs".to_string()]);
+        assert!(exact.source_preset_exact);
     }
 
     #[test]

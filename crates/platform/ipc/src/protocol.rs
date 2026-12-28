@@ -2865,6 +2865,13 @@ pub struct CodecMatrixCell {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub mic_verdict: Option<CodecVerdict>,
+    /// When the forced codec did not take and the device played a *different*
+    /// one instead (verdict `Failed`), the codec/preset that actually streamed
+    /// ("32_2_2", or a classic codec's name) — shown after the verdict so the
+    /// result says what ran in its place. `None` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub played: Option<String>,
 }
 
 /// One classic (A2DP) codec's verdict in a scan.
@@ -5598,7 +5605,15 @@ pub enum Method {
     /// user's own "works" / "doesn't work" judgement from the tree's right-click
     /// menu). Sets the cell in the device's most recent scan. -> DeviceScans
     #[serde(rename = "codec_test.mark")]
-    CodecTestMark { device: String, target: CodecTestTarget, verdict: CodecVerdict },
+    CodecTestMark {
+        device: String,
+        target: CodecTestTarget,
+        verdict: CodecVerdict,
+        /// The codec/preset that actually streamed when the forced one did not
+        /// take (verdict `Failed` from a wrong-codec outcome); `None` otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        played: Option<String>,
+    },
     /// Codec tester: reset `device`'s recorded verdicts before a fresh run, so
     /// the next run measures from scratch (a plain run only raises). Every LC3
     /// cell drops to `Declared` when the preset is advertised, else `Untested`;

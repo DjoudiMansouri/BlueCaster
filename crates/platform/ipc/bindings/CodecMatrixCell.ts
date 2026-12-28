@@ -35,4 +35,11 @@ verdict: CodecVerdict,
  * keeps `verdict`; this tracks whether the source-ASE actually came up and
  * carried LC3 frames, so the two directions colour independently.
  */
-mic_verdict?: CodecVerdict | null, };
+mic_verdict?: CodecVerdict | null, 
+/**
+ * When the forced codec did not take and the device played a *different*
+ * one instead (verdict `Failed`), the codec/preset that actually streamed
+ * ("32_2_2", or a classic codec's name) — shown after the verdict so the
+ * result says what ran in its place. `None` otherwise.
+ */
+played?: string | null, };

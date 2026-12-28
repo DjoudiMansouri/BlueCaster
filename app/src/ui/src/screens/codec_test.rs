@@ -454,12 +454,18 @@ impl CodecTest {
                 );
             }
             if n.color != RollupColor::Grey {
-                row = row.child(
-                    div()
-                        .text_size(theme::FS_SMALL)
-                        .text_color(palette.text_3)
-                        .child(ui::text(format!("— {}", t(color_word(n.color))))),
-                );
+                // On a failed LC3 leaf, say which codec ran in its place (the
+                // forced one never took) — e.g. "— failed → 32_2_2".
+                let mut word = format!("— {}", t(color_word(n.color)));
+                if n.color == RollupColor::Red
+                    && let Some(TestTarget::Lc3 { preset, mic, game, mic_preset }) = n.target.as_ref()
+                    && let Some(played) = self.scans().and_then(|d| {
+                        ui_model::view::codec_test::lc3_played(d, preset, *mic, *game, mic_preset.as_deref())
+                    })
+                {
+                    word = format!("{word} → {played}");
+                }
+                row = row.child(div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(word)));
             }
             // A game-duplex leaf also shows the microphone (source) direction:
             // its own dot and word beside the sink's, so a green sink next to a
@@ -544,6 +550,21 @@ impl CodecTest {
         }
     }
 
+    /// The codec/preset the stream is carrying right now, as a short label: an
+    /// LC3 preset name (the vendor game forms folded onto "game_48"), else the
+    /// classic codec's display name. `None` when nothing is streaming. Used to
+    /// say which codec ran when a forced one did not take.
+    fn live_codec_label(&self, cx: &Context<Self>) -> Option<String> {
+        let snap = self.core.read(cx).snap()?;
+        let info = snap.stream.info.as_ref()?;
+        match &info.le {
+            Some(le) if !le.preset.is_empty() => {
+                Some(if le.preset.starts_with("game_") { "game_48".to_string() } else { le.preset.clone() })
+            }
+            _ => (!info.codec.is_empty()).then(|| info.codec.clone()),
+        }
+    }
+
     /// How a forced stream is progressing. `Up` only once it is streaming the
     /// forced codec/preset (so a scan taken right after records the real
     /// result); `WrongCodec` when a stream is up but on a *different* codec — the
@@ -591,7 +612,7 @@ impl CodecTest {
         let stability = self.stability_dwell(cx);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let never = AtomicBool::new(false);
-            let outcome = force_streaming(&this, cx, &device, &target, &never, stability).await;
+            let (outcome, played) = force_streaming(&this, cx, &device, &target, &never, stability).await;
             // Record what negotiated with a Quick scan first, then — if the link
             // came up and dropped — override this target's cell to Unstable (a
             // direct set, which wins over the scan's Negotiated).
@@ -613,7 +634,11 @@ impl CodecTest {
                 let marked = this.update(cx, |this, cx| {
                     let device = this.device.clone();
                     let target = target.clone();
-                    app::run(app::request::<DeviceScans>(Method::CodecTestMark { device, target, verdict }, cx), cx)
+                    let played = played.clone();
+                    app::run(
+                        app::request::<DeviceScans>(Method::CodecTestMark { device, target, verdict, played }, cx),
+                        cx,
+                    )
                 });
                 if let Ok(marked) = marked {
                     marked.await;
@@ -650,7 +675,10 @@ impl CodecTest {
         }
         cx.notify();
         let device = self.device.clone();
-        let task = app::run(app::request::<DeviceScans>(Method::CodecTestMark { device, target, verdict }, cx), cx);
+        let task = app::run(
+            app::request::<DeviceScans>(Method::CodecTestMark { device, target, verdict, played: None }, cx),
+            cx,
+        );
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             task.await;
             let _ = this.update(cx, |this, cx| {
@@ -786,7 +814,7 @@ impl CodecTest {
                 }
                 // Force this leaf's codec/preset, retrying if it does not come
                 // up (LE Audio often needs it); Stop aborts between tries.
-                let outcome = force_streaming(&this, cx, &device, &target, &stop, stability).await;
+                let (outcome, played) = force_streaming(&this, cx, &device, &target, &stop, stability).await;
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
@@ -809,7 +837,11 @@ impl CodecTest {
                     let Ok(marked) = this.update(cx, |this, cx| {
                         let device = this.device.clone();
                         let target = target.clone();
-                        app::run(app::request::<DeviceScans>(Method::CodecTestMark { device, target, verdict }, cx), cx)
+                        let played = played.clone();
+                        app::run(
+                            app::request::<DeviceScans>(Method::CodecTestMark { device, target, verdict, played }, cx),
+                            cx,
+                        )
                     }) else {
                         return;
                     };
@@ -1038,18 +1070,21 @@ async fn force_streaming(
     target: &CodecTestTarget,
     stop: &AtomicBool,
     stability: Duration,
-) -> ForceOutcome {
+) -> (ForceOutcome, Option<String>) {
     let mut saw_wrong = false;
+    // The codec that ran instead of the forced one, captured the first time a
+    // wrong-codec stream is seen, to report with a Failed verdict.
+    let mut played: Option<String> = None;
     for attempt in 0..FORCE_ATTEMPTS {
         if stop.load(Ordering::Relaxed) {
-            return ForceOutcome::Gone;
+            return (ForceOutcome::Gone, None);
         }
         let dev = device.to_string();
         let tgt = target.clone();
         let Ok(force) = this.update(cx, |_, cx| {
             app::run(app::request::<serde_json::Value>(Method::CodecTestForce { device: dev, target: tgt }, cx), cx)
         }) else {
-            return ForceOutcome::Gone;
+            return (ForceOutcome::Gone, None);
         };
         force.await;
         // Poll until it comes up, fails, or the wait runs out. Retry only on a
@@ -1065,27 +1100,33 @@ async fn force_streaming(
             cx.background_executor().timer(FORCE_POLL).await;
             waited += FORCE_POLL;
             if stop.load(Ordering::Relaxed) {
-                return ForceOutcome::Gone;
+                return (ForceOutcome::Gone, None);
             }
-            match this.update(cx, |this, cx| this.force_progress(target, cx)) {
+            match this.update(cx, |this, cx| (this.force_progress(target, cx), this.live_codec_label(cx))) {
                 // It came up: hold a short dwell to see whether the link stays
                 // up (Stable) or drops right after (Unstable).
-                Ok(ForceProgress::Up) => return dwell(this, cx, target, stop, stability).await,
+                Ok((ForceProgress::Up, _)) => return (dwell(this, cx, target, stop, stability).await, None),
                 // A stream is up but on another codec — the device has not
-                // switched. Keep waiting (it may still renegotiate); remember it
-                // in case it never does, so the forced codec is recorded Failed.
-                Ok(ForceProgress::WrongCodec) => wrong = true,
-                Ok(ForceProgress::Failed) => {
+                // switched. Keep waiting (it may still renegotiate); remember it,
+                // and which codec is playing, in case it never does, so the
+                // forced codec is recorded Failed with what ran in its place.
+                Ok((ForceProgress::WrongCodec, live)) => {
+                    wrong = true;
+                    if played.is_none() {
+                        played = live;
+                    }
+                }
+                Ok((ForceProgress::Failed, _)) => {
                     refused = true;
                     break;
                 }
-                Ok(ForceProgress::Waiting) => {}     // give it more time
-                Err(_) => return ForceOutcome::Gone, // the screen is gone
+                Ok((ForceProgress::Waiting, _)) => {}        // give it more time
+                Err(_) => return (ForceOutcome::Gone, None), // the screen is gone
             }
         }
         saw_wrong |= wrong;
         if !refused && !wrong {
-            return ForceOutcome::Gone; // timed out mid-negotiation — a retry would not help
+            return (ForceOutcome::Gone, None); // timed out mid-negotiation — a retry would not help
         }
         if attempt + 1 < FORCE_ATTEMPTS {
             cx.background_executor().timer(FORCE_RETRY_PAUSE).await;
@@ -1094,7 +1135,7 @@ async fn force_streaming(
     // Exhausted the attempts: a wrong-codec stream throughout means the forced
     // codec never took (device kept the previous one); otherwise it just never
     // came up.
-    if saw_wrong { ForceOutcome::Wrong } else { ForceOutcome::Gone }
+    if saw_wrong { (ForceOutcome::Wrong, played) } else { (ForceOutcome::Gone, None) }
 }
 
 /// The forced stream just reached [`ForceProgress::Up`]; watch it for

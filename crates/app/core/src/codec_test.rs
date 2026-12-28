@@ -261,6 +261,7 @@ pub fn declared_scan(
             verdict: CodecVerdict::Declared,
             mic_verdict: None,
             mic_preset: None,
+            played: None,
         })
         .collect();
     let classic = classic_codecs
@@ -303,6 +304,7 @@ pub fn lc3_cell<'a>(
         verdict: CodecVerdict::Untested,
         mic_verdict: None,
         mic_preset: mic_preset.map(Into::into),
+        played: None,
     });
     scan.lc3.last_mut().expect("just pushed")
 }
