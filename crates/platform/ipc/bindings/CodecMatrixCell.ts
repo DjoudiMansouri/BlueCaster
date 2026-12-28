@@ -19,6 +19,13 @@ mic: boolean,
  */
 game: boolean, 
 /**
+ * The source (microphone) preset paired with the sink in a duplex cell of
+ * the sink×mic matrix ("32_1_gs"); `None` for a sink-only cell or when the
+ * microphone pairing was automatic. Part of the cell identity, so one sink
+ * can hold several mic pairings as distinct cells.
+ */
+mic_preset?: string | null, 
+/**
  * The verdict reached for the sink (playback) direction.
  */
 verdict: CodecVerdict, 

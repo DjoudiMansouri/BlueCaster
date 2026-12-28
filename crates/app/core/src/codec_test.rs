@@ -116,7 +116,7 @@ pub fn merge_scan(device: &mut DeviceScans, scan: CodecScan) {
         // old cell raises (or creates) its match in the merged scan.
         let old = std::mem::replace(slot, CodecScan { label, ..scan });
         for c in &old.lc3 {
-            let cell = lc3_cell(slot, &c.preset, c.mic, c.game);
+            let cell = lc3_cell(slot, &c.preset, c.mic, c.game, c.mic_preset.as_deref());
             raise(&mut cell.verdict, c.verdict);
             raise_opt(&mut cell.mic_verdict, c.mic_verdict);
         }
@@ -200,7 +200,7 @@ pub fn matrix_plan(
     sink_presets: &[String],
     has_source: bool,
     game_available: bool,
-) -> Vec<(String, bool, bool)> {
+) -> Vec<(String, bool, bool, Option<String>)> {
     if mode == CodecScanMode::Declared {
         return Vec::new();
     }
@@ -214,7 +214,10 @@ pub fn matrix_plan(
     for preset in presets {
         for &mic in &mics {
             for &game in &games {
-                out.push((preset.clone(), mic, game));
+                // The automatic layout pairs the microphone automatically
+                // (`mic_preset` None); the sink×mic matrix's explicit pairings
+                // are driven from the tree (manual force) and the live recorder.
+                out.push((preset.clone(), mic, game, None));
             }
         }
     }
@@ -257,6 +260,7 @@ pub fn declared_scan(
             game: false,
             verdict: CodecVerdict::Declared,
             mic_verdict: None,
+            mic_preset: None,
         })
         .collect();
     let classic = classic_codecs
@@ -275,9 +279,21 @@ pub fn declared_scan(
     }
 }
 
-/// Finds (or inserts, as `Declared`) an LC3 cell in a scan and returns it.
-pub fn lc3_cell<'a>(scan: &'a mut CodecScan, preset: &str, mic: bool, game: bool) -> &'a mut CodecMatrixCell {
-    if let Some(i) = scan.lc3.iter().position(|c| c.preset == preset && c.mic == mic && c.game == game) {
+/// Finds (or inserts, as `Untested`) an LC3 cell in a scan and returns it. A
+/// cell is identified by `(preset, mic, game, mic_preset)`, so one sink can hold
+/// several microphone pairings as distinct cells (the sink×mic matrix).
+pub fn lc3_cell<'a>(
+    scan: &'a mut CodecScan,
+    preset: &str,
+    mic: bool,
+    game: bool,
+    mic_preset: Option<&str>,
+) -> &'a mut CodecMatrixCell {
+    if let Some(i) = scan
+        .lc3
+        .iter()
+        .position(|c| c.preset == preset && c.mic == mic && c.game == game && c.mic_preset.as_deref() == mic_preset)
+    {
         return &mut scan.lc3[i];
     }
     scan.lc3.push(CodecMatrixCell {
@@ -286,6 +302,7 @@ pub fn lc3_cell<'a>(scan: &'a mut CodecScan, preset: &str, mic: bool, game: bool
         game,
         verdict: CodecVerdict::Untested,
         mic_verdict: None,
+        mic_preset: mic_preset.map(Into::into),
     });
     scan.lc3.last_mut().expect("just pushed")
 }
@@ -326,6 +343,9 @@ pub struct CellPlan {
     pub preset: String,
     pub mic: bool,
     pub game: bool,
+    /// The explicit microphone pairing of a sink×mic duplex cell; `None` for a
+    /// sink-only cell or an automatically-paired microphone.
+    pub mic_preset: Option<String>,
 }
 
 /// The matrix plan of a scan mode as [`CellPlan`]s (a thin wrapper over
@@ -338,7 +358,7 @@ pub fn cell_plans(
 ) -> Vec<CellPlan> {
     matrix_plan(mode, sink_presets, has_source, game_available)
         .into_iter()
-        .map(|(preset, mic, game)| CellPlan { preset, mic, game })
+        .map(|(preset, mic, game, mic_preset)| CellPlan { preset, mic, game, mic_preset })
         .collect()
 }
 
@@ -352,7 +372,7 @@ where
 {
     for cell in plan {
         let verdict = attempt(cell);
-        raise(&mut lc3_cell(scan, &cell.preset, cell.mic, cell.game).verdict, verdict);
+        raise(&mut lc3_cell(scan, &cell.preset, cell.mic, cell.game, cell.mic_preset.as_deref()).verdict, verdict);
     }
 }
 

@@ -505,7 +505,9 @@ impl CodecTest {
         .find(|n| n.id == id)?;
         match node.target? {
             TestTarget::Classic(codec) => Some(CodecTestTarget::Classic { codec }),
-            TestTarget::Lc3 { preset, mic, game } => Some(CodecTestTarget::Lc3 { preset, mic, game }),
+            TestTarget::Lc3 { preset, mic, game, mic_preset } => {
+                Some(CodecTestTarget::Lc3 { preset, mic, game, mic_preset })
+            }
             TestTarget::Voice(_) => None,
         }
     }
@@ -671,7 +673,9 @@ impl CodecTest {
             .filter_map(|n| {
                 let target = match n.target? {
                     TestTarget::Classic(codec) => CodecTestTarget::Classic { codec },
-                    TestTarget::Lc3 { preset, mic, game } => CodecTestTarget::Lc3 { preset, mic, game },
+                    TestTarget::Lc3 { preset, mic, game, mic_preset } => {
+                        CodecTestTarget::Lc3 { preset, mic, game, mic_preset }
+                    }
                     TestTarget::Voice(_) => return None,
                 };
                 Some((n.id, target, n.color))

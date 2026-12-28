@@ -103,10 +103,14 @@ impl Tally {
 
 /// The colour of one LC3 matrix cell (preset × mic × game) across a device's
 /// scans.
-pub fn lc3_rollup(device: &DeviceScans, preset: &str, mic: bool, game: bool) -> RollupColor {
+pub fn lc3_rollup(device: &DeviceScans, preset: &str, mic: bool, game: bool, mic_preset: Option<&str>) -> RollupColor {
     let mut t = Tally::default();
     for scan in &device.scans {
-        if let Some(c) = scan.lc3.iter().find(|c| c.preset == preset && c.mic == mic && c.game == game) {
+        if let Some(c) = scan
+            .lc3
+            .iter()
+            .find(|c| c.preset == preset && c.mic == mic && c.game == game && c.mic_preset.as_deref() == mic_preset)
+        {
             t.add(c.verdict);
         }
     }
@@ -119,10 +123,13 @@ pub fn lc3_rollup(device: &DeviceScans, preset: &str, mic: bool, game: bool) -> 
 /// (`mic` true) of this preset. A cell whose mic was never evaluated
 /// (`mic_verdict` `None`) does not contribute, so an un-tested mic reads grey
 /// rather than dragging the colour down.
-pub fn lc3_mic_rollup(device: &DeviceScans, preset: &str, game: bool) -> RollupColor {
+pub fn lc3_mic_rollup(device: &DeviceScans, preset: &str, game: bool, mic_preset: Option<&str>) -> RollupColor {
     let mut t = Tally::default();
     for scan in &device.scans {
-        if let Some(c) = scan.lc3.iter().find(|c| c.preset == preset && c.mic && c.game == game)
+        if let Some(c) = scan
+            .lc3
+            .iter()
+            .find(|c| c.preset == preset && c.mic && c.game == game && c.mic_preset.as_deref() == mic_preset)
             && let Some(v) = c.mic_verdict
         {
             t.add(v);
@@ -146,7 +153,7 @@ pub fn classic_rollup(device: &DeviceScans, codec: &str) -> RollupColor {
 /// the preset in its plainest form (mic off, game off) across the device's
 /// scans.
 pub fn preset_highlight(device: &DeviceScans, preset: &str) -> RollupColor {
-    lc3_rollup(device, preset, false, false)
+    lc3_rollup(device, preset, false, false, None)
 }
 
 /// Whether a picker codec name is LE Audio (LC3), whose results live in the
@@ -256,6 +263,7 @@ mod tests {
                     game,
                     verdict,
                     mic_verdict: None,
+                    mic_preset: None,
                 })
                 .collect(),
             classic: classic
@@ -277,7 +285,7 @@ mod tests {
             scan("u1", vec![("48_4_2", false, false, CodecVerdict::Negotiated)], vec![]),
             scan("u2", vec![("48_4_2", false, false, CodecVerdict::Heard)], vec![]),
         ]);
-        assert_eq!(lc3_rollup(&d, "48_4_2", false, false), RollupColor::Green);
+        assert_eq!(lc3_rollup(&d, "48_4_2", false, false, None), RollupColor::Green);
     }
 
     #[test]
@@ -286,28 +294,28 @@ mod tests {
             scan("u1", vec![("48_4_2", false, false, CodecVerdict::Negotiated)], vec![]),
             scan("u2", vec![("48_4_2", false, false, CodecVerdict::Failed)], vec![]),
         ]);
-        assert_eq!(lc3_rollup(&d, "48_4_2", false, false), RollupColor::Yellow);
+        assert_eq!(lc3_rollup(&d, "48_4_2", false, false, None), RollupColor::Yellow);
     }
 
     #[test]
     fn red_when_attempted_but_never_works() {
         let d = device(vec![scan("u1", vec![("48_4_2", false, false, CodecVerdict::Failed)], vec![])]);
-        assert_eq!(lc3_rollup(&d, "48_4_2", false, false), RollupColor::Red);
+        assert_eq!(lc3_rollup(&d, "48_4_2", false, false, None), RollupColor::Red);
     }
 
     #[test]
     fn declared_is_its_own_state_absent_is_grey() {
         let d = device(vec![scan("u1", vec![("48_4_2", false, false, CodecVerdict::Declared)], vec![])]);
         // Declared (advertised, never attempted) reads distinctly, not as grey.
-        assert_eq!(lc3_rollup(&d, "48_4_2", false, false), RollupColor::Declared);
+        assert_eq!(lc3_rollup(&d, "48_4_2", false, false, None), RollupColor::Declared);
         // A cell that appears in no scan is grey.
-        assert_eq!(lc3_rollup(&d, "16_2_2", false, false), RollupColor::Grey);
+        assert_eq!(lc3_rollup(&d, "16_2_2", false, false, None), RollupColor::Grey);
     }
 
     #[test]
     fn unstable_rolls_up_to_orange() {
         let d = device(vec![scan("u1", vec![("48_4_2", false, false, CodecVerdict::Unstable)], vec![])]);
-        assert_eq!(lc3_rollup(&d, "48_4_2", false, false), RollupColor::Orange);
+        assert_eq!(lc3_rollup(&d, "48_4_2", false, false, None), RollupColor::Orange);
     }
 
     #[test]
@@ -317,13 +325,13 @@ mod tests {
             scan("u1", vec![("48_4_2", false, false, CodecVerdict::Heard)], vec![]),
             scan("u2", vec![("48_4_2", false, false, CodecVerdict::Unstable)], vec![]),
         ]);
-        assert_eq!(lc3_rollup(&d, "48_4_2", false, false), RollupColor::Orange);
+        assert_eq!(lc3_rollup(&d, "48_4_2", false, false, None), RollupColor::Orange);
         // And over a plain Negotiated.
         let d2 = device(vec![
             scan("u1", vec![("48_4_2", false, false, CodecVerdict::Negotiated)], vec![]),
             scan("u2", vec![("48_4_2", false, false, CodecVerdict::Unstable)], vec![]),
         ]);
-        assert_eq!(lc3_rollup(&d2, "48_4_2", false, false), RollupColor::Orange);
+        assert_eq!(lc3_rollup(&d2, "48_4_2", false, false, None), RollupColor::Orange);
     }
 
     #[test]
@@ -333,13 +341,13 @@ mod tests {
         // directions colour independently.
         let mut d = device(vec![scan("u1", vec![("48_4_gr", true, true, CodecVerdict::Negotiated)], vec![])]);
         d.scans[0].lc3[0].mic_verdict = Some(CodecVerdict::Unstable);
-        assert_eq!(lc3_rollup(&d, "48_4_gr", true, true), RollupColor::Green);
-        assert_eq!(lc3_mic_rollup(&d, "48_4_gr", true), RollupColor::Orange);
+        assert_eq!(lc3_rollup(&d, "48_4_gr", true, true, None), RollupColor::Green);
+        assert_eq!(lc3_mic_rollup(&d, "48_4_gr", true, None), RollupColor::Orange);
         // A cell whose mic was never evaluated (None) reads grey, and does not
         // drag the sink's own colour.
         let d2 = device(vec![scan("u1", vec![("48_4_gr", true, true, CodecVerdict::Negotiated)], vec![])]);
-        assert_eq!(lc3_mic_rollup(&d2, "48_4_gr", true), RollupColor::Grey);
-        assert_eq!(lc3_rollup(&d2, "48_4_gr", true, true), RollupColor::Green);
+        assert_eq!(lc3_mic_rollup(&d2, "48_4_gr", true, None), RollupColor::Grey);
+        assert_eq!(lc3_rollup(&d2, "48_4_gr", true, true, None), RollupColor::Green);
     }
 
     #[test]
@@ -364,19 +372,19 @@ mod tests {
             scan("fp-gatt", vec![("48_4_2", false, false, CodecVerdict::Negotiated)], vec![]),
             scan("fp-nogatt", vec![("48_4_2", false, false, CodecVerdict::Declared)], vec![]),
         ]);
-        assert_eq!(lc3_rollup(&d, "48_4_2", false, false), RollupColor::Green);
+        assert_eq!(lc3_rollup(&d, "48_4_2", false, false, None), RollupColor::Green);
         // And a manual "works" (Heard) over a declared scan reaches green too.
         let d2 = device(vec![
             scan("fp-gatt", vec![("48_2_2", false, false, CodecVerdict::Heard)], vec![]),
             scan("fp-nogatt", vec![("48_2_2", false, false, CodecVerdict::Declared)], vec![]),
         ]);
-        assert_eq!(lc3_rollup(&d2, "48_2_2", false, false), RollupColor::Green);
+        assert_eq!(lc3_rollup(&d2, "48_2_2", false, false, None), RollupColor::Green);
         // But a genuine failure in another scan is still yellow.
         let d3 = device(vec![
             scan("a", vec![("48_2_2", false, false, CodecVerdict::Heard)], vec![]),
             scan("b", vec![("48_2_2", false, false, CodecVerdict::Failed)], vec![]),
         ]);
-        assert_eq!(lc3_rollup(&d3, "48_2_2", false, false), RollupColor::Yellow);
+        assert_eq!(lc3_rollup(&d3, "48_2_2", false, false, None), RollupColor::Yellow);
     }
 
     #[test]

@@ -21,18 +21,29 @@ pub enum TestTarget {
     /// Classic voice/call codec, by key (`cvsd`, `msbc`, `lc3_swb`).
     Voice(String),
     /// LE Audio LC3 preset, by name; `mic` marks the microphone (source) side,
-    /// `game` the GMAP game-mode branch.
-    Lc3 { preset: String, mic: bool, game: bool },
+    /// `game` the GMAP game-mode branch. `mic_preset` names the source
+    /// (microphone) preset paired with the sink in a duplex cell of the sink×mic
+    /// matrix; `None` keeps the automatic pairing.
+    Lc3 { preset: String, mic: bool, game: bool, mic_preset: Option<String> },
 }
 
 /// Decode an LC3 preset name (`rate_frame[_class]`) into a short human line,
 /// e.g. `48_6_2` -> "48 kHz · 10 ms · 124 kbps". `None` for an unknown shape.
 pub fn preset_detail(preset: &str) -> Option<String> {
-    let mut it = preset.split('_');
-    let rate: u32 = it.next()?.parse().ok()?;
-    let frame: u32 = it.next()?.parse().ok()?;
-    // Octets per frame from the BAP/GMAP preset table (by rate and frame
-    // number); the frame number's parity gives the frame duration.
+    let (rate, _) = preset_rate_frame(preset)?;
+    Some(match preset_parts(preset) {
+        Some((r, dur, kbps)) => format!("{r} kHz · {dur} ms · {kbps} kbps"),
+        // A rate that parses but no known frame shape: the rate alone.
+        None => format!("{rate} kHz"),
+    })
+}
+
+/// An LC3 preset's `(rate kHz, frame-duration label, kbps)` from the BAP/GMAP
+/// preset table (octets by rate and frame number; the frame number's parity
+/// gives the duration). `None` for an unknown shape. Shared by `preset_detail`
+/// and `duplex_detail` so a sink and its microphone format from one source.
+fn preset_parts(preset: &str) -> Option<(u32, &'static str, u32)> {
+    let (rate, frame) = preset_rate_frame(preset)?;
     let octets: u32 = match (rate, frame) {
         (16, 1) => 30,
         (16, 2) => 40,
@@ -46,12 +57,11 @@ pub fn preset_detail(preset: &str) -> Option<String> {
         (48, 4) => 120,
         (48, 5) => 117,
         (48, 6) => 155,
-        _ => return Some(format!("{rate} kHz")),
+        _ => return None,
     };
     let (dur, dur_tenths) = if frame % 2 == 1 { ("7.5", 75) } else { ("10", 100) };
     // kbps = octets * 8 bits / frame-ms; integer-exact with ms in tenths.
-    let kbps = octets * 8 * 10 / dur_tenths;
-    Some(format!("{rate} kHz · {dur} ms · {kbps} kbps"))
+    Some((rate, dur, octets * 8 * 10 / dur_tenths))
 }
 
 /// One row of the tester tree, flattened with `depth` for indentation.
@@ -123,12 +133,54 @@ const LE_GAME: &[&str] = &[
 ];
 /// LE Audio microphone (source) presets.
 const LE_MIC: &[&str] = &["32_2_1", "32_1_1", "24_2_1", "24_1_1", "16_2_1", "16_1_1"];
-/// LE Audio game sinks tested in duplex, with the game microphone active. The
-/// sink and the microphone each carry their own verdict. The `_gr` sinks only:
-/// each pairs with a frame-matched `_gs` at test time (the vendor `game_48`
-/// duplex is added separately, behind the Game Mode gate).
-const LE_GAME_DUPLEX: &[&str] =
+/// LE Audio game sinks (`_gr`) tested in duplex, with a game microphone active.
+const LE_GAME_DUPLEX_SINKS: &[&str] =
     &["48_6_gr", "48_5_gr", "48_4_gr", "48_3_gr", "48_2_gr", "48_1_gr", "32_2_gr", "32_1_gr"];
+/// GMAP game microphone (`_gs`) presets a duplex sink can be paired with.
+const LE_GAME_MICS: &[&str] = &["16_1_gs", "16_2_gs", "32_1_gs", "32_2_gs", "48_1_gs", "48_2_gs"];
+
+/// Parse an LC3 preset name into `(rate kHz, frame number)`; `None` for an
+/// unknown shape.
+fn preset_rate_frame(name: &str) -> Option<(u32, u32)> {
+    let mut it = name.split('_');
+    Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+}
+
+/// The GMAP sink×mic duplex pairs: each `_gr` sink paired with every `_gs`
+/// microphone that shares its frame duration (odd frame number = 7.5 ms = `_gs`
+/// form 1, even = 10 ms = form 2) and whose rate does not exceed the sink's.
+/// One CIG shares the SDU interval, so the frame durations must match; the rate
+/// of each direction is independent (BAP/GMAP tables), which gives the matrix
+/// 48/48, 48/32, 48/16, 32/32, 32/16, … This mirrors the engine's pairing and
+/// extends `game_mic_for` (one default mic) to the full set.
+fn game_duplex_pairs() -> Vec<(&'static str, &'static str)> {
+    let mut out = Vec::new();
+    for &sink in LE_GAME_DUPLEX_SINKS {
+        let Some((s_rate, s_frame)) = preset_rate_frame(sink) else { continue };
+        let s_short = s_frame % 2 == 1;
+        for &mic in LE_GAME_MICS {
+            let Some((m_rate, m_frame)) = preset_rate_frame(mic) else { continue };
+            if (m_frame % 2 == 1) == s_short && m_rate <= s_rate {
+                out.push((sink, mic));
+            }
+        }
+    }
+    out
+}
+
+/// The characteristics line of a duplex leaf, compact: the sink and its
+/// microphone share one CIG (so one frame duration), so the two rates and the
+/// two bitrates are shown side by side, sink first, e.g. `32_2_gr` + `16_2_gs`
+/// -> "32|16 kHz · 10 ms · 64|32 kbps". Falls back to the sink's own line when
+/// the microphone shape is unknown.
+fn duplex_detail(sink: &str, mic: &str) -> String {
+    match (preset_parts(sink), preset_parts(mic)) {
+        (Some((s_rate, dur, s_kbps)), Some((m_rate, _, m_kbps))) => {
+            format!("{s_rate}|{m_rate} kHz · {dur} ms · {s_kbps}|{m_kbps} kbps")
+        }
+        _ => preset_detail(sink).unwrap_or_default(),
+    }
+}
 
 /// The aggregate colour of a branch from its leaves' colours: green only when
 /// every known leaf is green, yellow when some work, red when some were tried
@@ -191,10 +243,12 @@ fn fold<I: IntoIterator<Item = RollupColor>>(colors: I) -> RollupColor {
 pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_mode: bool) -> Vec<CodecNode> {
     let device = store.devices.get(&identity.trim().to_uppercase());
     let classic_color = |key: &str| device.map_or(RollupColor::Grey, |d| classic_rollup(d, key));
-    let lc3_color =
-        |preset: &str, mic: bool, game: bool| device.map_or(RollupColor::Grey, |d| lc3_rollup(d, preset, mic, game));
-    let lc3_mic_color =
-        |preset: &str, game: bool| device.map_or(RollupColor::Grey, |d| lc3_mic_rollup(d, preset, game));
+    let lc3_color = |preset: &str, mic: bool, game: bool, mic_preset: Option<&str>| {
+        device.map_or(RollupColor::Grey, |d| lc3_rollup(d, preset, mic, game, mic_preset))
+    };
+    let lc3_mic_color = |preset: &str, game: bool, mic_preset: Option<&str>| {
+        device.map_or(RollupColor::Grey, |d| lc3_mic_rollup(d, preset, game, mic_preset))
+    };
 
     let mut out: Vec<CodecNode> = Vec::new();
     let leaf =
@@ -265,9 +319,9 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
                     format!("le/{sub}/{p}"),
                     (*p).into(),
                     2,
-                    lc3_color(p, mic, game),
+                    lc3_color(p, mic, game, None),
                     preset_detail(p).unwrap_or_default(),
-                    TestTarget::Lc3 { preset: (*p).into(), mic, game },
+                    TestTarget::Lc3 { preset: (*p).into(), mic, game, mic_preset: None },
                 )
             })
             .collect()
@@ -283,33 +337,46 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
             "le/game/game_48".to_string(),
             "game_48".to_string(),
             2,
-            lc3_color("game_48", false, true),
+            lc3_color("game_48", false, true, None),
             "vendor game codec".to_string(),
-            TestTarget::Lc3 { preset: "game_48".into(), mic: false, game: true },
+            TestTarget::Lc3 { preset: "game_48".into(), mic: false, game: true, mic_preset: None },
         ));
     }
     let mic = le_leaves(LE_MIC, "mic", true, false);
-    // Game sinks with the microphone active (duplex): the sink carries `color`,
-    // and the microphone (source) direction its own `mic_color` beside it, so a
-    // duplex leaf shows both — e.g. a green sink next to a red microphone.
-    let mut game_mic = le_leaves(LE_GAME_DUPLEX, "game_mic", true, true);
+    // Game sinks with the microphone active (duplex): the sink×mic matrix. Each
+    // GMAP `_gr` sink is paired with every frame-matched `_gs` microphone whose
+    // rate does not exceed the sink's ([`game_duplex_pairs`]), so one sink holds
+    // several pairings as distinct leaves (e.g. 48/48, 48/32, 48/16). The sink
+    // carries `color`, the microphone its own `mic_color` beside it.
+    let mut game_mic: Vec<CodecNode> = game_duplex_pairs()
+        .iter()
+        .map(|&(sink, mic_p)| {
+            let mut n = leaf(
+                format!("le/game_mic/{sink}__{mic_p}"),
+                format!("{sink} + {mic_p}"),
+                2,
+                lc3_color(sink, true, true, Some(mic_p)),
+                duplex_detail(sink, mic_p),
+                TestTarget::Lc3 { preset: sink.into(), mic: true, game: true, mic_preset: Some(mic_p.into()) },
+            );
+            n.mic_color = Some(lc3_mic_color(sink, true, Some(mic_p)));
+            n
+        })
+        .collect();
     // The vendor game codec in duplex: its native Game Mode with the microphone
-    // (the vendor's own game mic, not a GMAP `_gs`). Listed on the same
-    // developer + Game Mode gate as the sink-only `game_48` leaf.
+    // (the vendor's own game mic, not a GMAP `_gs`, so `mic_preset` None). Listed
+    // on the same developer + Game Mode gate as the sink-only `game_48` leaf.
     if dev_mode && game_mode {
-        game_mic.push(leaf(
+        let mut n = leaf(
             "le/game_mic/game_48".to_string(),
             "game_48".to_string(),
             2,
-            lc3_color("game_48", true, true),
+            lc3_color("game_48", true, true, None),
             "vendor game codec".to_string(),
-            TestTarget::Lc3 { preset: "game_48".into(), mic: true, game: true },
-        ));
-    }
-    for n in &mut game_mic {
-        if let Some(TestTarget::Lc3 { preset, .. }) = &n.target {
-            n.mic_color = Some(lc3_mic_color(preset, true));
-        }
+            TestTarget::Lc3 { preset: "game_48".into(), mic: true, game: true, mic_preset: None },
+        );
+        n.mic_color = Some(lc3_mic_color("game_48", true, None));
+        game_mic.push(n);
     }
     let le_color = fold(media.iter().chain(&lowlat).chain(&game).chain(&game_mic).chain(&mic).map(|n| n.color));
     out.push(branch("le", "LE Audio (LC3)", 0, le_color));
@@ -348,6 +415,7 @@ mod tests {
                     game,
                     verdict,
                     mic_verdict: None,
+                    mic_preset: None,
                 })
                 .collect(),
             classic: classic
@@ -372,11 +440,23 @@ mod tests {
         for id in ["classic", "voice", "le", "le/media", "le/lowlat", "le/game", "le/game_mic", "le/mic"] {
             assert!(find(&tree, id).branch, "{id} should be a branch");
         }
-        // The game-duplex leaves carry a with-microphone game target, and a
-        // microphone colour beside the sink's; no other leaf has a mic colour.
-        let dup = find(&tree, "le/game_mic/48_4_gr");
-        assert_eq!(dup.target, Some(TestTarget::Lc3 { preset: "48_4_gr".into(), mic: true, game: true }));
+        // The game-duplex leaves carry a with-microphone game target naming the
+        // paired `_gs` microphone, and a microphone colour beside the sink's; no
+        // other leaf has a mic colour.
+        let dup = find(&tree, "le/game_mic/48_4_gr__48_2_gs");
+        assert_eq!(
+            dup.target,
+            Some(TestTarget::Lc3 {
+                preset: "48_4_gr".into(),
+                mic: true,
+                game: true,
+                mic_preset: Some("48_2_gs".into())
+            })
+        );
         assert!(dup.mic_color.is_some());
+        // 48_4_gr (48 kHz, 10 ms) also pairs with the lower-rate microphones.
+        assert!(!find(&tree, "le/game_mic/48_4_gr__32_2_gs").branch);
+        assert!(!find(&tree, "le/game_mic/48_4_gr__16_2_gs").branch);
         assert!(find(&tree, "le/media/48_6_2").mic_color.is_none());
         assert!(find(&tree, "le/game/48_4_gr").mic_color.is_none());
         // Every leaf carries a test target; every branch carries none.
@@ -391,9 +471,14 @@ mod tests {
         // colour (sink) is green; its mic colour is orange — the two directions
         // read apart.
         let mut store = store_with(vec![("48_4_gr", true, true, CodecVerdict::Negotiated)], vec![]);
-        store.devices.get_mut("AA").unwrap().scans[0].lc3[0].mic_verdict = Some(CodecVerdict::Unstable);
+        {
+            let cell = &mut store.devices.get_mut("AA").unwrap().scans[0].lc3[0];
+            cell.mic_verdict = Some(CodecVerdict::Unstable);
+            // The cell belongs to a specific sink×mic pairing.
+            cell.mic_preset = Some("48_2_gs".into());
+        }
         let tree = codec_tree(&store, "AA", false, false);
-        let dup = find(&tree, "le/game_mic/48_4_gr");
+        let dup = find(&tree, "le/game_mic/48_4_gr__48_2_gs");
         assert_eq!(dup.color, RollupColor::Green);
         assert_eq!(dup.mic_color, Some(RollupColor::Orange));
     }
@@ -418,7 +503,10 @@ mod tests {
         assert!(find_game(true, false).is_none()); // Game Mode off
         assert!(find_game(false, true).is_none()); // developer mode off
         let leaf = find_game(true, true).expect("game_48 leaf");
-        assert_eq!(leaf.target, Some(TestTarget::Lc3 { preset: "game_48".into(), mic: false, game: true }));
+        assert_eq!(
+            leaf.target,
+            Some(TestTarget::Lc3 { preset: "game_48".into(), mic: false, game: true, mic_preset: None })
+        );
         assert!(!leaf.branch);
     }
 
@@ -434,7 +522,10 @@ mod tests {
         assert!(find_dup(true, false).is_none());
         assert!(find_dup(false, true).is_none());
         let leaf = find_dup(true, true).expect("game_48 duplex leaf");
-        assert_eq!(leaf.target, Some(TestTarget::Lc3 { preset: "game_48".into(), mic: true, game: true }));
+        assert_eq!(
+            leaf.target,
+            Some(TestTarget::Lc3 { preset: "game_48".into(), mic: true, game: true, mic_preset: None })
+        );
         assert!(leaf.mic_color.is_some());
         assert!(!leaf.branch);
     }
@@ -449,7 +540,10 @@ mod tests {
         let media = find(&tree, "le/media/48_6_2");
         assert_eq!(media.color, RollupColor::Green);
         assert!(media.known);
-        assert_eq!(media.target, Some(TestTarget::Lc3 { preset: "48_6_2".into(), mic: false, game: false }));
+        assert_eq!(
+            media.target,
+            Some(TestTarget::Lc3 { preset: "48_6_2".into(), mic: false, game: false, mic_preset: None })
+        );
         assert_eq!(media.detail, "48 kHz · 10 ms · 124 kbps");
         let ldac = find(&tree, "classic/ldac");
         assert_eq!(ldac.color, RollupColor::Declared);
@@ -492,5 +586,16 @@ mod tests {
         // An unknown shape falls back to the rate, or None when unparseable.
         assert_eq!(preset_detail("96_9_1").as_deref(), Some("96 kHz"));
         assert_eq!(preset_detail("nonsense"), None);
+    }
+
+    #[test]
+    fn duplex_detail_shows_both_rates_and_bitrates_compactly() {
+        // The sink and mic share the frame duration; rates and bitrates are
+        // shown side by side, sink first.
+        assert_eq!(duplex_detail("32_2_gr", "16_2_gs"), "32|16 kHz · 10 ms · 64|32 kbps");
+        assert_eq!(duplex_detail("48_5_gr", "16_1_gs"), "48|16 kHz · 7.5 ms · 124|32 kbps");
+        assert_eq!(duplex_detail("48_6_gr", "48_2_gs"), "48|48 kHz · 10 ms · 124|80 kbps");
+        // An unknown microphone shape falls back to the sink's own line.
+        assert_eq!(duplex_detail("48_6_gr", "nonsense"), "48 kHz · 10 ms · 124 kbps");
     }
 }

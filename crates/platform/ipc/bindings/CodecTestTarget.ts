@@ -4,4 +4,4 @@
  * What the codec tester forces for a single manual test: one classic A2DP
  * codec, or one LE Audio LC3 preset.
  */
-export type CodecTestTarget = { "kind": "classic", codec: string, } | { "kind": "lc3", preset: string, mic: boolean, game: boolean, };
+export type CodecTestTarget = { "kind": "classic", codec: string, } | { "kind": "lc3", preset: string, mic: boolean, game: boolean, mic_preset?: string | null, };

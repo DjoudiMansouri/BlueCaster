@@ -115,6 +115,8 @@ impl PresetTable {
             // presentation delay 60 ms. Written from memory of the GMAP
             // table and Zephyr's gmap_lc3_preset.h (the spec could not be
             // fetched): the 60 ms presentation delay is the least sure value.
+            make_gs("16_1_gs", 16000, 7500, 30, 15),
+            make_gs("16_2_gs", 16000, 10000, 40, 20),
             make_gs("32_1_gs", 32000, 7500, 60, 15),
             make_gs("32_2_gs", 32000, 10000, 80, 20),
             make_gs("48_1_gs", 48000, 7500, 75, 15),
@@ -207,6 +209,26 @@ pub const DEFAULT_SOURCE_PRESET_ORDER: [&str; 6] = ["32_2_1", "32_1_1", "24_2_1"
 /// sink's frame duration (odd frame number = 7.5 ms -> `_gs` form 1, even =
 /// 10 ms -> form 2), at the sink's rate where the `_gs` table has it (32 or
 /// 48 kHz), else 48 kHz. `None` when `sink` is not a `_gr` preset.
+/// The GMAP game microphone (`_gs`) preset name for a live source link's rate
+/// (Hz) and frame duration (µs): `16_2_gs` for 16 kHz / 10 ms, `48_1_gs` for
+/// 48 kHz / 7.5 ms. `None` when they do not match a `_gs` setting. The inverse
+/// of reading a `_gs` preset — used to name the microphone pairing a duplex
+/// actually negotiated, from the voice link's rate and frame.
+pub fn gs_name(rate_hz: u32, frame_us: u32) -> Option<String> {
+    let khz = match rate_hz {
+        16000 => 16,
+        32000 => 32,
+        48000 => 48,
+        _ => return None,
+    };
+    let form = match frame_us {
+        7500 => 1,
+        10000 => 2,
+        _ => return None,
+    };
+    Some(format!("{khz}_{form}_gs"))
+}
+
 pub fn game_mic_for(sink: &str) -> Option<&'static str> {
     let sink = sink.strip_suffix("_gr")?;
     let mut it = sink.split('_');
@@ -325,7 +347,9 @@ mod tests {
     const GR_EXTRA: [Row; 2] =
         [("48_5_gr", 48000, 7500, 117, 1, 0, 1, 15, 10000), ("48_6_gr", 48000, 10000, 155, 1, 0, 1, 20, 10000)];
     /// Added for the microphone (not in v1)
-    const GS: [Row; 4] = [
+    const GS: [Row; 6] = [
+        ("16_1_gs", 16000, 7500, 30, 1, 0, 1, 15, 60000),
+        ("16_2_gs", 16000, 10000, 40, 1, 0, 1, 20, 60000),
         ("32_1_gs", 32000, 7500, 60, 1, 0, 1, 15, 60000),
         ("32_2_gs", 32000, 10000, 80, 1, 0, 1, 20, 60000),
         ("48_1_gs", 48000, 7500, 75, 1, 0, 1, 15, 60000),

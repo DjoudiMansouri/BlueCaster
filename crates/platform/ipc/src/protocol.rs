@@ -2812,13 +2812,19 @@ pub enum CodecTestTarget {
     /// Classic A2DP codec, by key ("ldac", "aptxhd", ...).
     Classic { codec: String },
     /// LE Audio LC3 preset, by name ("48_6_2", ...); `mic` the microphone
-    /// (source) side, `game` the GMAP game-mode branch.
+    /// (source) side, `game` the GMAP game-mode branch. `mic_preset` names the
+    /// source (microphone) preset of a duplex cell when the sink pairs with a
+    /// specific one (the sink×mic matrix); `None` keeps the automatic pairing
+    /// ([`game_mic_for`]).
     Lc3 {
         preset: String,
         #[serde(default)]
         mic: bool,
         #[serde(default)]
         game: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        mic_preset: Option<String>,
     },
 }
 
@@ -2843,6 +2849,13 @@ pub struct CodecMatrixCell {
     pub mic: bool,
     /// Game mode (the vendor low-latency codec) was requested.
     pub game: bool,
+    /// The source (microphone) preset paired with the sink in a duplex cell of
+    /// the sink×mic matrix ("32_1_gs"); `None` for a sink-only cell or when the
+    /// microphone pairing was automatic. Part of the cell identity, so one sink
+    /// can hold several mic pairings as distinct cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub mic_preset: Option<String>,
     /// The verdict reached for the sink (playback) direction.
     pub verdict: CodecVerdict,
     /// The microphone (source) direction's own verdict, for a duplex cell

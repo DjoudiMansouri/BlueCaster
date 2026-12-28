@@ -62,7 +62,7 @@ fn merge_preserves_earlier_verdicts_and_cells() {
     let mut dev = DeviceScans { identity: "AA:BB".into(), name: "Buds".into(), scans: Vec::new() };
     let mut first = declared_scan(adapter("usb1"), "fp1".into(), vec!["48_4_2".into()], vec![], &["sbc".into()]);
     // Manual/live results on the first scan.
-    lc3_cell(&mut first, "48_4_2", false, false).verdict = CodecVerdict::Heard;
+    lc3_cell(&mut first, "48_4_2", false, false, None).verdict = CodecVerdict::Heard;
     classic_cell(&mut first, "sbc").verdict = CodecVerdict::Negotiated;
     merge_scan(&mut dev, first);
 
@@ -92,9 +92,9 @@ fn reset_device_drops_to_declared_or_untested() {
     let mut dev = DeviceScans { identity: "AA:BB".into(), name: "Buds".into(), scans: Vec::new() };
     let mut scan = declared_scan(adapter("usb1"), "fp1".into(), vec!["48_4_2".into()], vec![], &["sbc".into()]);
     // Raise cells above declared, and lay out an un-declared / mic variant.
-    lc3_cell(&mut scan, "48_4_2", false, false).verdict = CodecVerdict::Heard;
-    lc3_cell(&mut scan, "48_4_2", true, false).verdict = CodecVerdict::Negotiated;
-    lc3_cell(&mut scan, "16_2_2", false, false).verdict = CodecVerdict::Unstable;
+    lc3_cell(&mut scan, "48_4_2", false, false, None).verdict = CodecVerdict::Heard;
+    lc3_cell(&mut scan, "48_4_2", true, false, None).verdict = CodecVerdict::Negotiated;
+    lc3_cell(&mut scan, "16_2_2", false, false, None).verdict = CodecVerdict::Unstable;
     classic_cell(&mut scan, "sbc").verdict = CodecVerdict::Negotiated;
     merge_scan(&mut dev, scan);
 
@@ -142,7 +142,7 @@ fn full_mode_is_the_whole_matrix() {
     // Without a source, the mic axis collapses; without game, the game axis
     let plan = matrix_plan(CodecScanMode::Full, &presets, false, false);
     assert_eq!(plan.len(), 2);
-    assert!(plan.iter().all(|(_, mic, game)| !mic && !game));
+    assert!(plan.iter().all(|(_, mic, game, mic_preset)| !mic && !game && mic_preset.is_none()));
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn quick_mode_samples_a_few_presets() {
     // 3 representative presets (first, middle, last) × mic(off) × game(off)
     let plan = matrix_plan(CodecScanMode::Quick, &presets, false, false);
     assert_eq!(plan.len(), 3);
-    let chosen: Vec<&str> = plan.iter().map(|(p, _, _)| p.as_str()).collect();
+    let chosen: Vec<&str> = plan.iter().map(|(p, _, _, _)| p.as_str()).collect();
     assert_eq!(chosen, ["48_6_2", "48_2_2", "16_2_2"]);
 }
 
@@ -216,12 +216,15 @@ fn lay_out_plan_shows_the_grid_without_lowering() {
 fn cells_are_found_or_inserted() {
     let mut scan = declared_scan(adapter("u"), "fp".into(), vec!["48_4_2".into()], vec![], &["sbc".into()]);
     // Existing declared cell is found, not duplicated
-    raise(&mut lc3_cell(&mut scan, "48_4_2", false, false).verdict, CodecVerdict::Negotiated);
+    raise(&mut lc3_cell(&mut scan, "48_4_2", false, false, None).verdict, CodecVerdict::Negotiated);
     assert_eq!(scan.lc3.len(), 1);
     assert_eq!(scan.lc3[0].verdict, CodecVerdict::Negotiated);
     // A new axis combination is inserted
-    lc3_cell(&mut scan, "48_4_2", true, false);
+    lc3_cell(&mut scan, "48_4_2", true, false, None);
     assert_eq!(scan.lc3.len(), 2);
+    // A different microphone pairing of the same sink is a distinct cell
+    lc3_cell(&mut scan, "48_4_2", true, false, Some("16_2_gs"));
+    assert_eq!(scan.lc3.len(), 3);
     raise(&mut classic_cell(&mut scan, "sbc").verdict, CodecVerdict::Heard);
     assert_eq!(scan.classic.len(), 1);
     assert_eq!(scan.classic[0].verdict, CodecVerdict::Heard);

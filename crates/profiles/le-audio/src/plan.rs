@@ -999,8 +999,9 @@ mod tests {
         let (sinks, mics) = supported_presets(&[left.clone(), right.clone()], &table);
         assert!(sinks.contains(&"48_6_2".to_owned()) && sinks.contains(&"48_3_gr".to_owned()));
         assert!(!sinks.iter().any(|n| n.ends_with("_gs")));
-        // 16 + 32 kHz, 10 ms, 40-80 octets
-        assert_eq!(mics, ["16_2_1", "32_2_1", "32_2_gs"]);
+        // 16 + 32 kHz, 10 ms, 40-80 octets (the conversational `_1` sources and
+        // the GMAP `_gs` game microphones the device's rates allow)
+        assert_eq!(mics, ["16_2_1", "32_2_1", "16_2_gs", "32_2_gs"]);
         // A device that takes less narrows the list for the group
         left.sink_pacs[0].caps.sampling_frequencies = SF_BIT_16000 | SF_BIT_32000;
         let (sinks, _) = supported_presets(&[left, right], &table);

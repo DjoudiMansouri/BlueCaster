@@ -9546,8 +9546,17 @@ impl CoreState {
                         // the duplex cell (mic = true) and give the source its own
                         // verdict beside the sink's. Without the mic, the sink-only
                         // cell is recorded as before.
-                        let mic_up = snap.stream.voice.as_ref().is_some_and(|v| v.link == "le");
-                        let cell = ct::lc3_cell(&mut scan, preset_key, mic_up, game);
+                        let voice_le = snap.stream.voice.as_ref().filter(|v| v.link == "le");
+                        let mic_up = voice_le.is_some();
+                        // For a GMAP `_gr` sink, name the microphone (`_gs`)
+                        // pairing actually live from the voice link's rate and
+                        // frame, so the result lands on the exact sink×mic cell
+                        // of the matrix. The vendor game microphone (sink
+                        // "game_48") is not a `_gs`, so it stays unpaired (None).
+                        let mic_preset = voice_le
+                            .filter(|_| preset_key.ends_with("_gr"))
+                            .and_then(|v| le_audio::presets::gs_name(v.rate, v.frame_us));
+                        let cell = ct::lc3_cell(&mut scan, preset_key, mic_up, game, mic_preset.as_deref());
                         ct::raise(&mut cell.verdict, ipc::CodecVerdict::Negotiated);
                         if mic_up {
                             ct::raise_opt(&mut cell.mic_verdict, Some(ipc::CodecVerdict::Negotiated));
@@ -9628,7 +9637,7 @@ impl CoreState {
                     p.quality = "hq".into();
                 }
             }
-            ipc::CodecTestTarget::Lc3 { preset, mic, game } => {
+            ipc::CodecTestTarget::Lc3 { preset, mic, game, mic_preset } => {
                 p.le_audio = true;
                 p.hearing_aid = false;
                 let preset = preset.trim().to_string();
@@ -9650,9 +9659,15 @@ impl CoreState {
                     // but the sink keeps its own. The duplex is built from the
                     // call preset + call-game flag + mic preset
                     // (profile_game_duplex).
+                    // The microphone pairing: the explicit one the cell names
+                    // (the sink×mic matrix), else the automatic frame-matched
+                    // default ([`game_mic_for`]).
                     p.le_call_preset = preset.clone();
                     p.le_call_game = true;
-                    p.le_mic_preset = le_audio::presets::game_mic_for(&preset).unwrap_or_default().to_string();
+                    p.le_mic_preset = mic_preset
+                        .clone()
+                        .filter(|m| !m.trim().is_empty())
+                        .unwrap_or_else(|| le_audio::presets::game_mic_for(&preset).unwrap_or_default().to_string());
                     p.le_preset = preset;
                 } else {
                     p.le_preset = preset;
@@ -9709,7 +9724,7 @@ impl CoreState {
             // Everything else is set directly (manual marks are not monotonic).
             let resolved = if verdict == ipc::CodecVerdict::Untested {
                 let advertised = match target {
-                    ipc::CodecTestTarget::Lc3 { preset, mic, game } => {
+                    ipc::CodecTestTarget::Lc3 { preset, mic, game, .. } => {
                         !*mic && !*game && scan.declared_sink_presets.iter().any(|p| p == preset)
                     }
                     ipc::CodecTestTarget::Classic { .. } => false,
@@ -9720,8 +9735,8 @@ impl CoreState {
             };
             match target {
                 ipc::CodecTestTarget::Classic { codec } => ct::classic_cell(scan, codec).verdict = resolved,
-                ipc::CodecTestTarget::Lc3 { preset, mic, game } => {
-                    let cell = ct::lc3_cell(scan, preset, *mic, *game);
+                ipc::CodecTestTarget::Lc3 { preset, mic, game, mic_preset } => {
+                    let cell = ct::lc3_cell(scan, preset, *mic, *game, mic_preset.as_deref());
                     cell.verdict = resolved;
                     // A duplex leaf's mark covers both directions: an unstable or
                     // failed duplex is unstable/failed for the microphone too, and
