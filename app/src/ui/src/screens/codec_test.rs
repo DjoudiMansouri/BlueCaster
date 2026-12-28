@@ -89,7 +89,15 @@ enum ForceOutcome {
     /// than the one forced — the device never switched to it. The forced codec
     /// did not take (the audio stayed on the previous one): record it Failed.
     Wrong,
-    /// Never came up (refused every attempt, or timed out negotiating).
+    /// Attempted but the forced codec never came up: the stream errored or went
+    /// idle (the device refused it) on every try, with no other codec taking
+    /// its place. A real failure of this codec — record it Failed — as opposed
+    /// to `Gone`, which is an inconclusive case (a user Stop or a pure
+    /// mid-negotiation timeout) that records nothing.
+    Refused,
+    /// Did not come up, and nothing conclusive to record: a user Stop, the
+    /// screen going away, or a negotiation that only ever timed out (never a
+    /// definite refusal and never a wrong codec). Leaves the cell as it was.
     Gone,
 }
 
@@ -1072,6 +1080,10 @@ async fn force_streaming(
     stability: Duration,
 ) -> (ForceOutcome, Option<String>) {
     let mut saw_wrong = false;
+    // Any attempt the device actively refused (the stream errored or went idle),
+    // as opposed to one that only timed out mid-negotiation: a refused codec
+    // that never comes up is recorded Failed, a pure timeout is not.
+    let mut saw_refused = false;
     // The codec that ran instead of the forced one, captured the first time a
     // wrong-codec stream is seen, to report with a Failed verdict.
     let mut played: Option<String> = None;
@@ -1125,17 +1137,27 @@ async fn force_streaming(
             }
         }
         saw_wrong |= wrong;
+        saw_refused |= refused;
         if !refused && !wrong {
-            return (ForceOutcome::Gone, None); // timed out mid-negotiation — a retry would not help
+            // Timed out mid-negotiation this attempt; a retry would not help.
+            // Inconclusive (Gone) unless an earlier attempt was a real refusal.
+            return (if saw_refused { ForceOutcome::Refused } else { ForceOutcome::Gone }, None);
         }
         if attempt + 1 < FORCE_ATTEMPTS {
             cx.background_executor().timer(FORCE_RETRY_PAUSE).await;
         }
     }
     // Exhausted the attempts: a wrong-codec stream throughout means the forced
-    // codec never took (device kept the previous one); otherwise it just never
-    // came up.
-    if saw_wrong { (ForceOutcome::Wrong, played) } else { (ForceOutcome::Gone, None) }
+    // codec never took (device kept the previous one); a refusal on every try
+    // means it was attempted and would not come up (Failed); otherwise it only
+    // ever timed out, which records nothing.
+    if saw_wrong {
+        (ForceOutcome::Wrong, played)
+    } else if saw_refused {
+        (ForceOutcome::Refused, None)
+    } else {
+        (ForceOutcome::Gone, None)
+    }
 }
 
 /// The forced stream just reached [`ForceProgress::Up`]; watch it for
@@ -1172,11 +1194,13 @@ async fn dwell(
 /// The direct cell override a force outcome implies, beyond what the Quick scan
 /// already records: `Unstable` for a link that came up then dropped, `Failed`
 /// for one that stayed up on a *different* codec (the forced one never took, so
-/// the audio kept the previous codec). `Stable`/`Gone` add nothing.
+/// the audio kept the previous codec) or that the device refused outright
+/// (`Refused` — attempted but never came up). `Stable`/`Gone` add nothing (a
+/// stable link is recorded by the scan; `Gone` is inconclusive).
 fn outcome_override(outcome: ForceOutcome) -> Option<CodecVerdict> {
     match outcome {
         ForceOutcome::Unstable => Some(CodecVerdict::Unstable),
-        ForceOutcome::Wrong => Some(CodecVerdict::Failed),
+        ForceOutcome::Wrong | ForceOutcome::Refused => Some(CodecVerdict::Failed),
         ForceOutcome::Stable | ForceOutcome::Gone => None,
     }
 }
@@ -1442,5 +1466,24 @@ impl Render for CodecTest {
             );
         }
         page
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ForceOutcome, outcome_override};
+    use ipc::CodecVerdict;
+
+    #[test]
+    fn a_refused_or_wrong_codec_is_failed_an_inconclusive_one_is_not() {
+        // Attempted but never came up (device refused it), or a different codec
+        // streamed in its place: both are a real failure of the forced codec.
+        assert_eq!(outcome_override(ForceOutcome::Refused), Some(CodecVerdict::Failed));
+        assert_eq!(outcome_override(ForceOutcome::Wrong), Some(CodecVerdict::Failed));
+        // Came up then dropped: unstable.
+        assert_eq!(outcome_override(ForceOutcome::Unstable), Some(CodecVerdict::Unstable));
+        // Stable is left to the scan; Gone (Stop / pure timeout) records nothing.
+        assert_eq!(outcome_override(ForceOutcome::Stable), None);
+        assert_eq!(outcome_override(ForceOutcome::Gone), None);
     }
 }
