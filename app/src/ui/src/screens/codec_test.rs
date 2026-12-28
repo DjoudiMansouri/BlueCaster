@@ -131,6 +131,11 @@ pub struct CodecTest {
     menu_sub: Option<Subscription>,
     /// An automatic branch sweep in progress, if any.
     sweep: Option<Sweep>,
+    /// Why the last sweep stopped early, if it stopped on a problem rather than
+    /// finishing: the receiver dropped the link on a codec. Shown in the status
+    /// line and kept until the next run; `None` when the last run finished or
+    /// was stopped by hand.
+    sweep_note: Option<String>,
     /// Scrolls the codec tree's own frame, independent of the page.
     tree_scroll: ScrollHandle,
     _subs: Vec<Subscription>,
@@ -155,6 +160,7 @@ impl CodecTest {
             menu: None,
             menu_sub: None,
             sweep: None,
+            sweep_note: None,
             tree_scroll: ScrollHandle::new(),
             _subs: subs,
         };
@@ -746,6 +752,8 @@ impl CodecTest {
         let resume_tone = self.playing;
         self.playing = false;
         self.busy = true;
+        // A fresh run clears any earlier "receiver dropped" note.
+        self.sweep_note = None;
         self.sweep = Some(Sweep {
             stop: stop.clone(),
             pos: 0,
@@ -767,7 +775,7 @@ impl CodecTest {
                     .update(cx, |this, cx| {
                         if let Some(s) = &mut this.sweep {
                             s.pos = i;
-                            s.current = label;
+                            s.current = label.clone();
                             s.current_id = id.clone();
                         }
                         cx.notify();
@@ -816,6 +824,19 @@ impl CodecTest {
                         this.store = store;
                         cx.notify();
                     });
+                }
+                // The receiver dropped the link on this codec (it came up, then
+                // the device terminated it within the dwell): stop the run here
+                // — on the problematic codec, already recorded Unstable above —
+                // and say so, rather than hammering a device that is dropping
+                // through every remaining codec.
+                if outcome == ForceOutcome::Unstable {
+                    let note = t!("ui.codec_test.receiver_dropped", label.clone());
+                    let _ = this.update(cx, |this, cx| {
+                        this.sweep_note = Some(note);
+                        cx.notify();
+                    });
+                    break;
                 }
             }
             let _ = this.update(cx, |this, cx| {
@@ -1320,6 +1341,12 @@ impl Render for CodecTest {
                 )
                 .child(div().text_size(theme::FS_SMALL).text_color(palette.good).child(ui::text(line)))
         });
+        // A run that stopped because the receiver dropped the link: the reason,
+        // kept in the status line (in a warning colour) until the next run.
+        let sweep_note = self
+            .sweep_note
+            .clone()
+            .map(|note| div().text_size(theme::FS_SMALL).text_color(palette.warn).child(ui::text(note)));
 
         // Results for the chosen device: the codec tree, plus the per-scan log.
         let results: Div = if self.device.is_empty() {
@@ -1332,6 +1359,7 @@ impl Render for CodecTest {
                 .child(filter)
                 .child(test_bar)
                 .children(sweep_bar)
+                .children(sweep_note)
                 .child(now_line)
                 .child(legend)
                 .child(

@@ -1269,6 +1269,7 @@
   "ui.codec_test.menu_collapse": "Collapse",
   "ui.codec_test.sweep_of": "Sweeping %s",
   "ui.codec_test.sweep_stop": "Stop sweep",
+  "ui.codec_test.receiver_dropped": "Receiver disconnected on %s — sweep stopped there",
   "ui.codec_test.now_prefix": "Now streaming:",
   "ui.codec_test.now_idle": "Not streaming.",
   "ui.codec_test.now_connecting": "Connecting…",

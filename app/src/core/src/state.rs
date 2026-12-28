@@ -9669,6 +9669,17 @@ impl CoreState {
                         .filter(|m| !m.trim().is_empty())
                         .unwrap_or_else(|| le_audio::presets::game_mic_for(&preset).unwrap_or_default().to_string());
                     p.le_preset = preset;
+                } else if *mic {
+                    // A microphone (source) test: the device's own microphone
+                    // (source ASE) at this preset's rate. The preset stays the
+                    // sink too, so the CIS carries playback and the live
+                    // recorder keys the cell by it (mic on, game off); the
+                    // source is pinned to the same config. `headset_mic` is
+                    // turned On below — without it the stream was sink-only and
+                    // never brought the microphone up.
+                    p.le_preset = preset.clone();
+                    p.le_mic_preset = preset;
+                    p.le_call_preset = String::new();
                 } else {
                     p.le_preset = preset;
                     // A plain sink test: let the mic/call presets stay automatic.
@@ -9686,12 +9697,12 @@ impl CoreState {
         req.developer_codecs = settings.developer_codecs();
         req.source = settings.source_in_force(req.source);
         req.mute_output = settings.mutes_output();
-        // Game duplex: keep the microphone up so the sink is exercised in the
-        // real duplex. Its audio goes to a throwaway WAV — MicTarget::Wav never
-        // conflicts with the loopback source and needs no output device.
-        if let Some(le) =
-            req.le.as_mut().filter(|_| matches!(target, ipc::CodecTestTarget::Lc3 { mic: true, game: true, .. }))
-        {
+        // Keep the microphone up for any test with the microphone — a game
+        // duplex (the sink exercised in the real duplex) or a microphone
+        // (source) test (the source ASE on its own). Its audio goes to a
+        // throwaway WAV — MicTarget::Wav never conflicts with the loopback
+        // source and needs no output device.
+        if let Some(le) = req.le.as_mut().filter(|_| matches!(target, ipc::CodecTestTarget::Lc3 { mic: true, .. })) {
             le.headset_mic = HeadsetMic::On;
             le.mic_output = Some(dir.join("codec_test_mic.wav").to_string_lossy().into_owned());
         }
