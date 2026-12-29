@@ -2292,6 +2292,9 @@ fn to_ipc_le_stream(d: &LeStreamDetails) -> LeStreamInfo {
         mic_preset: d.mic_preset.clone(),
         mic_frame_us: d.mic_frame_us,
         mic_octets: d.mic_octets,
+        rate_hz: d.rate_hz,
+        transport_ms: d.transport_ms,
+        mic_rate_hz: d.mic_rate_hz,
     }
 }
 
@@ -9861,12 +9864,11 @@ impl CoreState {
         // headset streams only the LE Audio test (its on-device codec readout
         // then reflects LC3, not a parallel aptX link) — and some headphones
         // answer LE connects only once the classic link is down.
-        if test.suppress_classic {
-            if let Some(addr) = bt_api::parse_addr(device) {
-                if let Some(h) = self.service.host() {
-                    h.release_classic_link(addr);
-                }
-            }
+        if test.suppress_classic
+            && let Some(addr) = bt_api::parse_addr(device)
+            && let Some(h) = self.service.host()
+        {
+            h.release_classic_link(addr);
         }
         tracing::info!("codec tester: force custom {test:?} onto {device}");
         self.begin_stream(req, None);
@@ -12877,11 +12879,15 @@ mod tests {
             mic_preset: "16_2_1".into(),
             mic_frame_us: 10000,
             mic_octets: 40,
+            rate_hz: 48000,
+            transport_ms: 10,
+            mic_rate_hz: 16000,
         };
         let le = to_ipc_le_stream(&d);
         assert_eq!((le.presentation_delay_us, le.codec_delay_us), (10000, 11500));
         assert_eq!((le.preset.as_str(), le.frame_us, le.octets, le.cis, le.devices), ("48_3_gr", 7500, 75, 2, 2));
         assert_eq!((le.mic_preset.as_str(), le.mic_frame_us, le.mic_octets), ("16_2_1", 10000, 40));
+        assert_eq!((le.rate_hz, le.transport_ms, le.mic_rate_hz), (48000, 10, 16000));
         assert!(le.low_latency);
         assert_eq!(le.summary, d.summary);
         assert_eq!(LE_CODEC, "LC3");

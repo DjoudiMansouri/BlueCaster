@@ -149,6 +149,9 @@ impl Default for ManualTest {
 struct SavedUi {
     device: String,
     show_all: bool,
+    /// The manual panel shows latency in FlooCast/FMA120 terms
+    /// (encode + transport + decode) instead of BAP (frame / latency / PD).
+    fma_notation: bool,
     collapsed: BTreeSet<String>,
     selected: Option<String>,
     contexts: BTreeMap<String, CodecAudioContext>,
@@ -233,6 +236,9 @@ pub struct CodecTest {
     /// The tree filter: false shows only declared/known codecs, true shows the
     /// whole catalogue.
     show_all: bool,
+    /// Manual panel: show latency in FlooCast/FMA120 terms (encode + transport
+    /// + decode) instead of BAP (frame / max latency / presentation).
+    fma_notation: bool,
     /// Branch node ids the user has collapsed.
     collapsed: BTreeSet<String>,
     /// The selected leaf's node id (what Test acts on); None = nothing picked.
@@ -279,6 +285,7 @@ impl CodecTest {
             store: CodecTestStore::default(),
             device: String::new(),
             show_all: false,
+            fma_notation: false,
             collapsed: BTreeSet::new(),
             selected: None,
             contexts: BTreeMap::new(),
@@ -299,6 +306,7 @@ impl CodecTest {
         if let Some(saved) = SAVED_UI.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             this.device = saved.device;
             this.show_all = saved.show_all;
+            this.fma_notation = saved.fma_notation;
             this.collapsed = saved.collapsed;
             this.selected = saved.selected;
             this.contexts = saved.contexts;
@@ -330,6 +338,7 @@ impl CodecTest {
         *SAVED_UI.lock().unwrap_or_else(|e| e.into_inner()) = Some(SavedUi {
             device: self.device.clone(),
             show_all: self.show_all,
+            fma_notation: self.fma_notation,
             collapsed: self.collapsed.clone(),
             selected: self.selected.clone(),
             contexts: self.contexts.clone(),
@@ -468,6 +477,28 @@ impl CodecTest {
         if le.preset.is_empty() {
             return None;
         }
+        // FMA120 (FlooCast) notation: the Codec-in-Use string, then the applied
+        // preset names for our own reference.
+        if self.fma_notation {
+            let khz = |hz: u32| format!("{:.1}", hz as f32 / 1000.0);
+            let rate = if le.mic_rate_hz > 0 {
+                format!("{}|{}", khz(le.rate_hz), khz(le.mic_rate_hz))
+            } else {
+                khz(le.rate_hz)
+            };
+            // encode (frame) + transport (max latency) + decode (presentation).
+            let latency = format!(
+                "{:.1}+{:.1}+{:.1}",
+                le.frame_us as f32 / 1000.0,
+                le.transport_ms as f32,
+                le.presentation_delay_us as f32 / 1000.0,
+            );
+            let mut line = format!("LC3 @ {rate}kHz  {latency}ms   ·   {}: {}", t("ui.codec_test.m_sink"), le.preset);
+            if !le.mic_preset.is_empty() {
+                line.push_str(&format!(", {}: {}", t("ui.codec_test.m_mic"), le.mic_preset));
+            }
+            return Some(line);
+        }
         // The standard catalogue name for a custom preset, by frame + octets.
         let std = |frame_us: u32, octets: u32, applied: &str| {
             self.catalogue
@@ -508,6 +539,13 @@ impl CodecTest {
         let busy = self.busy;
         let dir = if is_mic { "mic" } else { "sink" };
         let label = |key: &str| div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(t(key)));
+        // FMA120 (FlooCast) notation relabels the three latency columns as
+        // encode (frame) + transport (max latency) + decode (presentation).
+        let (frame_key, mtl_key, pd_key) = if self.fma_notation {
+            ("ui.codec_test.m_encode", "ui.codec_test.m_transport", "ui.codec_test.m_decode")
+        } else {
+            ("ui.codec_test.m_frame", "ui.codec_test.m_mtl", "ui.codec_test.m_pd")
+        };
         let row = div()
             .flex()
             .flex_wrap()
@@ -529,7 +567,7 @@ impl CodecTest {
                     }),
                 ),
             ))
-            .child(div().flex().flex_col().gap(theme::S1).w(px(96.)).child(label("ui.codec_test.m_frame")).child(
+            .child(div().flex().flex_col().gap(theme::S1).w(px(96.)).child(label(frame_key)).child(
                 ui::select_labelled(
                     format!("manual-{dir}-frame"),
                     t("ui.codec_test.m_frame"),
@@ -577,38 +615,34 @@ impl CodecTest {
                     }),
                 ),
             ))
-            .child(div().flex().flex_col().gap(theme::S1).w(px(96.)).child(label("ui.codec_test.m_mtl")).child(
-                ui::select_labelled(
-                    format!("manual-{dir}-mtl"),
-                    t("ui.codec_test.m_mtl"),
-                    &f.mtl_ms,
-                    mtl_choices(),
-                    busy,
-                    cx.listener(move |this, v: &Option<u16>, _, cx| {
-                        let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
-                        d.mtl_ms = *v;
-                        this.revalidate_preset(is_mic);
-                        this.persist();
-                        cx.notify();
-                    }),
-                ),
-            ))
-            .child(div().flex().flex_col().gap(theme::S1).w(px(96.)).child(label("ui.codec_test.m_pd")).child(
-                ui::select_labelled(
-                    format!("manual-{dir}-pd"),
-                    t("ui.codec_test.m_pd"),
-                    &f.pd_us,
-                    pd_choices(),
-                    busy,
-                    cx.listener(move |this, v: &Option<u32>, _, cx| {
-                        let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
-                        d.pd_us = *v;
-                        this.revalidate_preset(is_mic);
-                        this.persist();
-                        cx.notify();
-                    }),
-                ),
-            ));
+            .child(div().flex().flex_col().gap(theme::S1).w(px(96.)).child(label(mtl_key)).child(ui::select_labelled(
+                format!("manual-{dir}-mtl"),
+                t("ui.codec_test.m_mtl"),
+                &f.mtl_ms,
+                mtl_choices(),
+                busy,
+                cx.listener(move |this, v: &Option<u16>, _, cx| {
+                    let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
+                    d.mtl_ms = *v;
+                    this.revalidate_preset(is_mic);
+                    this.persist();
+                    cx.notify();
+                }),
+            )))
+            .child(div().flex().flex_col().gap(theme::S1).w(px(96.)).child(label(pd_key)).child(ui::select_labelled(
+                format!("manual-{dir}-pd"),
+                t("ui.codec_test.m_pd"),
+                &f.pd_us,
+                pd_choices(),
+                busy,
+                cx.listener(move |this, v: &Option<u32>, _, cx| {
+                    let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
+                    d.pd_us = *v;
+                    this.revalidate_preset(is_mic);
+                    this.persist();
+                    cx.notify();
+                }),
+            )));
         // Fully set → the exact-custom mode (no picker); otherwise append the
         // matching-preset picker to the end of the same filter row.
         if f.all_set() {
@@ -676,6 +710,17 @@ impl CodecTest {
                 busy,
                 cx.listener(|this, v: &bool, _, cx| {
                     this.manual.suppress_classic = *v;
+                    this.persist();
+                    cx.notify();
+                }),
+            ))
+            .child(ui::check(
+                "manual-fma-notation",
+                t("ui.codec_test.m_fma"),
+                self.fma_notation,
+                busy,
+                cx.listener(|this, v: &bool, _, cx| {
+                    this.fma_notation = *v;
                     this.persist();
                     cx.notify();
                 }),

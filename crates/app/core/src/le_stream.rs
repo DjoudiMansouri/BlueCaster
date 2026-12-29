@@ -259,6 +259,12 @@ pub struct LeStreamDetails {
     pub mic_preset: String,
     pub mic_frame_us: u32,
     pub mic_octets: u32,
+    /// The sink sampling rate (Hz), the configured max transport latency (ms)
+    /// and the microphone side's rate (0 with no microphone): for the
+    /// FlooCast/FMA120 read-out (rate | encode + transport + decode).
+    pub rate_hz: u32,
+    pub transport_ms: u32,
+    pub mic_rate_hz: u32,
 }
 
 /// LC3's algorithmic delay: a frame and the look-ahead of its transform (4
@@ -297,6 +303,9 @@ impl LeStreamDetails {
             mic_preset: plan.source.as_ref().map(|s| s.preset.name.to_string()).unwrap_or_default(),
             mic_frame_us: plan.source.as_ref().map_or(0, |s| u32::from(s.preset.frame_us)),
             mic_octets: plan.source.as_ref().map_or(0, |s| u32::from(s.preset.octets)),
+            rate_hz: plan.preset.sampling_hz,
+            transport_ms: plan.preset.max_transport_latency_ms.into(),
+            mic_rate_hz: plan.source.as_ref().map_or(0, |s| s.preset.sampling_hz),
         }
     }
 }

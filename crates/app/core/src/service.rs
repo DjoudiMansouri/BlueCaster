@@ -5787,6 +5787,9 @@ mod tests {
             mic_preset: String::new(),
             mic_frame_us: 0,
             mic_octets: 0,
+            rate_hz: 0,
+            transport_ms: 0,
+            mic_rate_hz: 0,
         };
         let le = crate::le_request::LeRequest { preferred_preset: Some("game_48".into()), ..Default::default() };
         *s.last_request.lock().unwrap() = Some(StreamRequest { le: Some(le.clone()), ..request() });
@@ -5839,6 +5842,9 @@ mod tests {
             mic_preset: String::new(),
             mic_frame_us: 0,
             mic_octets: 0,
+            rate_hz: 0,
+            transport_ms: 0,
+            mic_rate_hz: 0,
         };
         // No session
         *s.last_request.lock().unwrap() = Some(StreamRequest { le: Some(mic.clone()), ..request() });

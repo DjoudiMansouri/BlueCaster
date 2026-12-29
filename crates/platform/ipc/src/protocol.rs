@@ -1085,6 +1085,16 @@ pub struct LeStreamInfo {
     pub mic_frame_us: u32,
     #[serde(default)]
     pub mic_octets: u32,
+    /// The sink sampling rate (Hz) and the configured max transport latency
+    /// (ms), for the FlooCast/FMA120 read-out (rate | encode + transport +
+    /// decode); 0 from an older core. mic_rate_hz is the microphone side's
+    /// rate (0 when there is no microphone).
+    #[serde(default)]
+    pub rate_hz: u32,
+    #[serde(default)]
+    pub transport_ms: u32,
+    #[serde(default)]
+    pub mic_rate_hz: u32,
 }
 
 /// The audio source of a stream
@@ -7468,6 +7478,9 @@ mod tests {
                 mic_preset: "16_2_1".into(),
                 mic_frame_us: 10000,
                 mic_octets: 40,
+                rate_hz: 48000,
+                transport_ms: 20,
+                mic_rate_hz: 16000,
             }),
             ..info
         };
