@@ -486,14 +486,22 @@ impl CodecTest {
             } else {
                 khz(le.rate_hz)
             };
-            // encode (frame) + transport (max latency) + decode (presentation).
+            // encode (frame) + transport (max latency) + decode: FlooCast's third
+            // number is the LC3-derived decode latency (codec_delay_us), not the
+            // presentation delay — the device never reports its decode time. The
+            // real negotiated presentation delay is shown separately after.
             let latency = format!(
                 "{:.1}+{:.1}+{:.1}",
                 le.frame_us as f32 / 1000.0,
                 le.transport_ms as f32,
-                le.presentation_delay_us as f32 / 1000.0,
+                le.codec_delay_us as f32 / 1000.0,
             );
-            let mut line = format!("LC3 @ {rate}kHz  {latency}ms   ·   {}: {}", t("ui.codec_test.m_sink"), le.preset);
+            let mut line = format!(
+                "LC3 @ {rate}kHz  {latency}ms   ·   pd {} ms   ·   {}: {}",
+                le.presentation_delay_us / 1000,
+                t("ui.codec_test.m_sink"),
+                le.preset,
+            );
             if !le.mic_preset.is_empty() {
                 line.push_str(&format!(", {}: {}", t("ui.codec_test.m_mic"), le.mic_preset));
             }
