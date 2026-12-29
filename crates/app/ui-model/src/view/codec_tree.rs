@@ -289,7 +289,20 @@ fn game_duplex_pairs() -> Vec<(&'static str, &'static str)> {
             }
         }
     }
+    sort_pairs_desc(&mut out);
     out
+}
+
+/// Order duplex `(sink, mic)` pairs biggest-first, in place: by sink rate, then
+/// sink config index, then mic rate, then mic config — all descending, so the
+/// list reads 48/48 … 16/16 and matches the best-first order of the sink-only
+/// branches. The config index is the middle number (`48_6` > `48_1`).
+fn sort_pairs_desc(pairs: &mut [(&str, &str)]) {
+    pairs.sort_by_key(|p| {
+        let (sr, sc) = preset_rate_frame(p.0).unwrap_or((0, 0));
+        let (mr, mc) = preset_rate_frame(p.1).unwrap_or((0, 0));
+        std::cmp::Reverse((sr, sc, mr, mc))
+    });
 }
 
 /// The characteristics line of a duplex leaf, compact: the sink and its
@@ -540,6 +553,8 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
     // source-only microphone leaves (mic_preset None). The sink carries
     // `color`, the microphone its own `mic_color`.
     let bap_duplex = |pairs: &[(&'static str, &'static str)], sub: &str| -> Vec<CodecNode> {
+        let mut pairs = pairs.to_vec();
+        sort_pairs_desc(&mut pairs);
         pairs
             .iter()
             .map(|&(sink, mic_p)| {
