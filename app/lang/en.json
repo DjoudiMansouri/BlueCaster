@@ -1268,6 +1268,7 @@
   "ui.codec_test.menu_reset_branch": "Reset this branch",
   "ui.codec_test.menu_expand": "Expand",
   "ui.codec_test.menu_collapse": "Collapse",
+  "ui.codec_test.menu_not_yet": "Test comes in a later stage",
   "ui.codec_test.context_auto": "Auto",
   "ui.codec_test.context_unspecified": "Unspecified",
   "ui.codec_test.context_conversational": "Conversational",

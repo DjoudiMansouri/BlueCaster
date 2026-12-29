@@ -599,7 +599,7 @@ impl CodecTest {
                 let audio_context = self.effective_context(branch);
                 Some(CodecTestTarget::Lc3 { preset, mic, game, mic_preset, audio_context })
             }
-            TestTarget::Voice(_) => None,
+            TestTarget::Voice(_) | TestTarget::Stub => None,
         }
     }
 
@@ -791,7 +791,7 @@ impl CodecTest {
                     TestTarget::Lc3 { preset, mic, game, mic_preset } => {
                         CodecTestTarget::Lc3 { preset, mic, game, mic_preset, audio_context }
                     }
-                    TestTarget::Voice(_) => return None,
+                    TestTarget::Voice(_) | TestTarget::Stub => return None,
                 };
                 Some((n.id, target, n.color))
             })
@@ -1053,7 +1053,21 @@ impl CodecTest {
     /// Build and open the right-click menu for the leaf with this id: run the
     /// test, start/stop the signal, and mark it working or not.
     fn open_leaf_menu(&mut self, id: String, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(target) = self.target_of(&id, cx) else { return };
+        let Some(target) = self.target_of(&id, cx) else {
+            // A stub leaf (no force path yet, e.g. the voice/call codecs): open a
+            // menu with one disabled note so the right-click is not silent.
+            let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+                menu.item(menu_command(t("ui.codec_test.menu_not_yet").into(), true))
+            });
+            menu.focus_handle(cx).focus(window, cx);
+            self.menu_sub = Some(cx.subscribe_in(&menu, window, |this: &mut Self, _, _: &DismissEvent, _, cx| {
+                this.menu = None;
+                cx.notify();
+            }));
+            self.menu = Some((menu, at));
+            cx.notify();
+            return;
+        };
         let playing = self.playing;
         // Test and the test tone need a free stream, so they are off while a run
         // (or any op) is busy; the manual marks below stay available so the user
