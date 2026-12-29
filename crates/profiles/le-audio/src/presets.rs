@@ -22,7 +22,7 @@ pub use le_stream::presets::{
     GAME, GAME_CODEC, GAME_CODEC_TWS, GAME_TWS, StreamPreset, VendorCodec, game_preset, game_tws_preset,
 };
 
-use crate::defs::{TARGET_LATENCY_HIGH_RELIABILITY, TARGET_LATENCY_LOW};
+use crate::defs::{TARGET_LATENCY_BALANCED, TARGET_LATENCY_HIGH_RELIABILITY, TARGET_LATENCY_LOW};
 
 /// Both forms of Game Mode, for a preset table that may plan it
 pub fn game_presets() -> [StreamPreset; 2] {
@@ -75,6 +75,7 @@ impl PresetTable {
     pub fn new() -> PresetTable {
         const LL: u8 = TARGET_LATENCY_LOW;
         const HR: u8 = TARGET_LATENCY_HIGH_RELIABILITY;
+        const BAL: u8 = TARGET_LATENCY_BALANCED;
         let presets = vec![
             // BAP 1.0 Table 5.2, low latency
             make("16_1_1", 16000, 7500, 30, 2, 8, LL),
@@ -121,6 +122,32 @@ impl PresetTable {
             make_gs("32_2_gs", 32000, 10000, 80, 20),
             make_gs("48_1_gs", 48000, 7500, 75, 15),
             make_gs("48_2_gs", 48000, 10000, 100, 20),
+            // The rest of the standard BAP catalogue, added for the codec
+            // tester (BAP 1.0 Table 5.2). 44.1 kHz ("441_*") is listed in the
+            // tester but not here yet: its 8.163 / 10.884 ms frames need the
+            // frame-duration encoding extended first.
+            // BAP low latency, 8 kHz (telephony).
+            make("8_1_1", 8000, 7500, 26, 2, 8, LL),
+            make("8_2_1", 8000, 10000, 30, 2, 10, LL),
+            // BAP high reliability, the rest of the set (its 7.5 ms frames and
+            // 8 kHz): RTN 13, max transport latency 75 ms (7.5 ms) / 95 ms
+            // (10 ms).
+            make("8_1_2", 8000, 7500, 26, 13, 75, HR),
+            make("8_2_2", 8000, 10000, 30, 13, 95, HR),
+            make("16_1_2", 16000, 7500, 30, 13, 75, HR),
+            make("24_1_2", 24000, 7500, 45, 13, 75, HR),
+            make("32_1_2", 32000, 7500, 60, 13, 75, HR),
+            make("48_1_2", 48000, 7500, 75, 13, 75, HR),
+            make("48_3_2", 48000, 7500, 90, 13, 75, HR),
+            make("48_5_2", 48000, 7500, 117, 13, 75, HR),
+            // BAP Balanced ("_3", BAP Table 5.2): RTN 3, max transport latency
+            // 15 ms (7.5 ms) / 20 ms (10 ms), CIS only.
+            make("16_1_3", 16000, 7500, 30, 3, 15, BAL),
+            make("16_2_3", 16000, 10000, 40, 3, 20, BAL),
+            make("24_1_3", 24000, 7500, 45, 3, 15, BAL),
+            make("24_2_3", 24000, 10000, 60, 3, 20, BAL),
+            make("32_1_3", 32000, 7500, 60, 3, 15, BAL),
+            make("32_2_3", 32000, 10000, 80, 3, 20, BAL),
         ];
         PresetTable { presets }
     }
@@ -355,13 +382,40 @@ mod tests {
         ("48_1_gs", 48000, 7500, 75, 1, 0, 1, 15, 60000),
         ("48_2_gs", 48000, 10000, 100, 1, 0, 1, 20, 60000),
     ];
+    /// BAP low latency 8 kHz, added for the codec tester (not in v1).
+    const LL_EXTRA: [Row; 2] =
+        [("8_1_1", 8000, 7500, 26, 1, 0, 2, 8, 40000), ("8_2_1", 8000, 10000, 30, 1, 0, 2, 10, 40000)];
+    /// BAP high reliability, the rest of the set, added for the tester.
+    const HR_EXTRA: [Row; 8] = [
+        ("8_1_2", 8000, 7500, 26, 3, 0, 13, 75, 40000),
+        ("8_2_2", 8000, 10000, 30, 3, 0, 13, 95, 40000),
+        ("16_1_2", 16000, 7500, 30, 3, 0, 13, 75, 40000),
+        ("24_1_2", 24000, 7500, 45, 3, 0, 13, 75, 40000),
+        ("32_1_2", 32000, 7500, 60, 3, 0, 13, 75, 40000),
+        ("48_1_2", 48000, 7500, 75, 3, 0, 13, 75, 40000),
+        ("48_3_2", 48000, 7500, 90, 3, 0, 13, 75, 40000),
+        ("48_5_2", 48000, 7500, 117, 3, 0, 13, 75, 40000),
+    ];
+    /// BAP Balanced ("_3"), added for the tester.
+    const BALANCED: [Row; 6] = [
+        ("16_1_3", 16000, 7500, 30, 2, 0, 3, 15, 40000),
+        ("16_2_3", 16000, 10000, 40, 2, 0, 3, 20, 40000),
+        ("24_1_3", 24000, 7500, 45, 2, 0, 3, 15, 40000),
+        ("24_2_3", 24000, 10000, 60, 2, 0, 3, 20, 40000),
+        ("32_1_3", 32000, 7500, 60, 2, 0, 3, 15, 40000),
+        ("32_2_3", 32000, 10000, 80, 2, 0, 3, 20, 40000),
+    ];
 
     #[test]
     fn table_equals_v1() {
         let t = PresetTable::new();
-        assert_eq!(t.presets().len(), V1.len() + GR_EXTRA.len() + GS.len());
-        for (p, &(name, hz, frame_us, octets, tl, framing, rtn, latency, pd)) in
-            t.presets()[V1.len()..].iter().zip(GR_EXTRA.iter().chain(GS.iter()))
+        assert_eq!(
+            t.presets().len(),
+            V1.len() + GR_EXTRA.len() + GS.len() + LL_EXTRA.len() + HR_EXTRA.len() + BALANCED.len()
+        );
+        for (p, &(name, hz, frame_us, octets, tl, framing, rtn, latency, pd)) in t.presets()[V1.len()..]
+            .iter()
+            .zip(GR_EXTRA.iter().chain(GS.iter()).chain(LL_EXTRA.iter()).chain(HR_EXTRA.iter()).chain(BALANCED.iter()))
         {
             assert_eq!(
                 (p.name.as_str(), p.sampling_hz, p.frame_us, p.octets, p.target_latency, p.framing, p.rtn),

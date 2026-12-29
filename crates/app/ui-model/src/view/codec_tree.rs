@@ -45,6 +45,8 @@ pub fn preset_detail(preset: &str) -> Option<String> {
 fn preset_parts(preset: &str) -> Option<(u32, &'static str, u32)> {
     let (rate, frame) = preset_rate_frame(preset)?;
     let octets: u32 = match (rate, frame) {
+        (8, 1) => 26,
+        (8, 2) => 30,
         (16, 1) => 30,
         (16, 2) => 40,
         (24, 1) => 45,
@@ -119,13 +121,19 @@ pub fn classic_codec_name(key: &str) -> Option<&'static str> {
 /// Classic voice/call codecs: (key, display name). No tunable options.
 const VOICE: &[(&str, &str)] = &[("cvsd", "CVSD"), ("msbc", "mSBC"), ("lc3_swb", "LC3-SWB")];
 
-/// LE Audio LC3 media presets (high reliability), best first.
-const LE_MEDIA: &[&str] = &["48_6_2", "48_4_2", "48_2_2", "32_2_2", "24_2_2", "16_2_2"];
-/// LE Audio LC3 low-latency presets.
+/// LE Audio LC3 high-reliability presets (BAP "_2"), best first. The full
+/// BAP Table 5.2 HR set: 48/32/24/16/8 kHz at 10 ms and 7.5 ms.
+const LE_MEDIA: &[&str] = &[
+    "48_6_2", "48_5_2", "48_4_2", "48_3_2", "48_2_2", "48_1_2", "32_2_2", "32_1_2", "24_2_2", "24_1_2", "16_2_2",
+    "16_1_2", "8_2_2", "8_1_2",
+];
+/// LE Audio LC3 low-latency presets (BAP "_1"), best first.
 const LE_LOWLAT: &[&str] = &[
     "48_6_1", "48_5_1", "48_4_1", "48_3_1", "48_2_1", "48_1_1", "32_2_1", "32_1_1", "24_2_1", "24_1_1", "16_2_1",
-    "16_1_1",
+    "16_1_1", "8_2_1", "8_1_1",
 ];
+/// LE Audio LC3 Balanced presets (BAP "_3": RTN 3, CIS only), best first.
+const LE_BALANCED: &[&str] = &["32_2_3", "32_1_3", "24_2_3", "24_1_3", "16_2_3", "16_1_3"];
 /// LE Audio game-mode presets (GMAP): to the headset (`_gr`) and its mic (`_gs`).
 const LE_GAME: &[&str] = &[
     "48_6_gr", "48_5_gr", "48_4_gr", "48_3_gr", "48_2_gr", "48_1_gr", "32_2_gr", "32_1_gr", "48_2_gs", "48_1_gs",
@@ -328,6 +336,7 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
     };
     let media = le_leaves(LE_MEDIA, "media", false, false);
     let lowlat = le_leaves(LE_LOWLAT, "lowlat", false, false);
+    let balanced = le_leaves(LE_BALANCED, "balanced", false, false);
     let mut game = le_leaves(LE_GAME, "game", false, true);
     // The vendor game codec (experimental): its own preset "game_48", not a GMAP
     // cell. Its encoder is active only while Developer > LC3 > Game Mode is on,
@@ -378,14 +387,18 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
         n.mic_color = Some(lc3_mic_color("game_48", true, None));
         game_mic.push(n);
     }
-    let le_color = fold(media.iter().chain(&lowlat).chain(&game).chain(&game_mic).chain(&mic).map(|n| n.color));
+    let le_color =
+        fold(lowlat.iter().chain(&media).chain(&balanced).chain(&game).chain(&game_mic).chain(&mic).map(|n| n.color));
     out.push(branch("le", "LE Audio (LC3)", 0, le_color));
 
+    // One branch per profile (BAP Low Latency / High Reliability / Balanced,
+    // then GMAP), kept separate; the duplex and microphone branches follow.
     for (id, label, leaves) in [
-        ("le/media", "Media", media),
-        ("le/lowlat", "Low latency", lowlat),
-        ("le/game", "Game (GMAP)", game),
-        ("le/game_mic", "Game + mic (duplex)", game_mic),
+        ("le/lowlat", "BAP Low Latency", lowlat),
+        ("le/media", "BAP High Reliability", media),
+        ("le/balanced", "BAP Balanced", balanced),
+        ("le/game", "GMAP", game),
+        ("le/game_mic", "GMAP + mic (duplex)", game_mic),
         ("le/mic", "Microphone (source)", mic),
     ] {
         out.push(branch(id, label, 1, fold(leaves.iter().map(|n| n.color))));
@@ -438,8 +451,14 @@ mod tests {
     #[test]
     fn has_the_three_type_branches_and_le_subbranches() {
         let tree = codec_tree(&CodecTestStore::default(), "AA", false, false);
-        for id in ["classic", "voice", "le", "le/media", "le/lowlat", "le/game", "le/game_mic", "le/mic"] {
+        for id in ["classic", "voice", "le", "le/lowlat", "le/media", "le/balanced", "le/game", "le/game_mic", "le/mic"]
+        {
             assert!(find(&tree, id).branch, "{id} should be a branch");
+        }
+        // The added catalogue: BAP Balanced, the full HR set (its 7.5 ms and
+        // 8 kHz members), and 8 kHz low latency — each an actionable leaf.
+        for id in ["le/balanced/16_1_3", "le/media/16_1_2", "le/media/8_2_2", "le/lowlat/8_1_1"] {
+            assert!(!find(&tree, id).branch, "{id} should be a leaf");
         }
         // The game-duplex leaves carry a with-microphone game target naming the
         // paired `_gs` microphone, and a microphone colour beside the sink's; no
