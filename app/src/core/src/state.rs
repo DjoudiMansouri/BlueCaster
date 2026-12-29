@@ -9685,15 +9685,18 @@ impl CoreState {
                         .unwrap_or_else(|| le_audio::presets::game_mic_for(&preset).unwrap_or_default().to_string());
                     p.le_preset = preset;
                 } else if *mic {
-                    // A microphone (source) test: the device's own microphone
-                    // (source ASE) at this preset's rate. The preset stays the
-                    // sink too, so the CIS carries playback and the live
-                    // recorder keys the cell by it (mic on, game off); the
-                    // source is pinned to the same config. `headset_mic` is
-                    // turned On below — without it the stream was sink-only and
-                    // never brought the microphone up.
+                    // Microphone (source), or a BAP conversational duplex when
+                    // the cell names a separate mic preset. The sink preset is
+                    // rendered while a source ASE captures: `mic_preset` when the
+                    // cell carries one (duplex — e.g. sink 48_1_1 + mic 16_1_1),
+                    // else the sink preset itself (a plain source test). Not
+                    // game — plain bidirectional LC3; `headset_mic` is turned On
+                    // below (without it the stream was sink-only and never
+                    // brought the microphone up) and `exact` + the Conversational
+                    // context pin both directions. The live recorder keys the
+                    // cell by (preset, mic, game, mic_preset).
                     p.le_preset = preset.clone();
-                    p.le_mic_preset = preset;
+                    p.le_mic_preset = mic_preset.clone().filter(|m| !m.trim().is_empty()).unwrap_or(preset);
                     p.le_call_preset = String::new();
                 } else {
                     p.le_preset = preset;

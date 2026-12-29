@@ -209,7 +209,7 @@ impl CodecTest {
     /// GMAP (and its duplex) is game, the rest media.
     fn typical_context(branch_id: &str) -> CodecAudioContext {
         match branch_id {
-            "le/balanced" | "le/mic" => CodecAudioContext::Conversational,
+            "le/balanced" | "le/mic" | "le/lowlat_mic" | "le/balanced_mic" => CodecAudioContext::Conversational,
             "le/game" | "le/game_mic" => CodecAudioContext::Game,
             _ => CodecAudioContext::Media,
         }

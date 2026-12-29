@@ -201,6 +201,67 @@ const LE_GAME_DUPLEX_SINKS: &[&str] =
     &["48_6_gr", "48_5_gr", "48_4_gr", "48_3_gr", "48_2_gr", "48_1_gr", "32_2_gr", "32_1_gr"];
 /// GMAP game microphone (`_gs`) presets a duplex sink can be paired with.
 const LE_GAME_MICS: &[&str] = &["16_1_gs", "16_2_gs", "32_1_gs", "32_2_gs", "48_1_gs", "48_2_gs"];
+/// BAP Low Latency (`_1`) conversational duplex pairs `(sink, mic)`, taken
+/// verbatim from the reference (not a frame rule — the set is irregular, e.g.
+/// the 16 kHz sink with a 32 kHz microphone). The 48 kHz sinks render Media
+/// alongside the Conversational call; the rest are Conversational.
+const LE_LOWLAT_DUPLEX: &[(&str, &str)] = &[
+    ("16_1_1", "16_1_1"),
+    ("16_2_1", "16_2_1"),
+    ("16_1_1", "32_1_1"),
+    ("16_2_1", "32_2_1"),
+    ("24_1_1", "16_1_1"),
+    ("24_2_1", "16_2_1"),
+    ("24_1_1", "24_1_1"),
+    ("24_2_1", "24_2_1"),
+    ("32_1_1", "16_1_1"),
+    ("32_2_1", "16_2_1"),
+    ("32_1_1", "24_1_1"),
+    ("32_2_1", "24_2_1"),
+    ("32_1_1", "32_1_1"),
+    ("32_2_1", "32_2_1"),
+    ("48_1_1", "16_1_1"),
+    ("48_2_1", "16_2_1"),
+    ("48_1_1", "24_1_1"),
+    ("48_2_1", "24_2_1"),
+    ("48_1_1", "32_1_1"),
+    ("48_2_1", "32_2_1"),
+    ("48_1_1", "48_1_1"),
+    ("48_2_1", "48_2_1"),
+    ("48_3_1", "16_1_1"),
+    ("48_4_1", "16_2_1"),
+    ("48_3_1", "24_1_1"),
+    ("48_4_1", "24_2_1"),
+    ("48_3_1", "32_1_1"),
+    ("48_4_1", "32_2_1"),
+    ("48_3_1", "48_1_1"),
+    ("48_4_1", "48_2_1"),
+    ("48_5_1", "16_1_1"),
+    ("48_6_1", "16_2_1"),
+    ("48_5_1", "24_1_1"),
+    ("48_6_1", "24_2_1"),
+    ("48_5_1", "32_1_1"),
+    ("48_6_1", "32_2_1"),
+    ("48_5_1", "48_1_1"),
+    ("48_6_1", "48_2_1"),
+];
+/// BAP Balanced (`_3`) conversational duplex pairs `(sink, mic)`, verbatim from
+/// the reference: each `_3` sink with every same-frame `_3` microphone of no
+/// higher rate. Conversational.
+const LE_BALANCED_DUPLEX: &[(&str, &str)] = &[
+    ("16_1_3", "16_1_3"),
+    ("16_2_3", "16_2_3"),
+    ("24_1_3", "16_1_3"),
+    ("24_2_3", "16_2_3"),
+    ("24_1_3", "24_1_3"),
+    ("24_2_3", "24_2_3"),
+    ("32_1_3", "16_1_3"),
+    ("32_2_3", "16_2_3"),
+    ("32_1_3", "24_1_3"),
+    ("32_2_3", "24_2_3"),
+    ("32_1_3", "32_1_3"),
+    ("32_2_3", "32_2_3"),
+];
 
 /// Parse an LC3 preset name into `(rate kHz, frame number)`; `None` for an
 /// unknown shape.
@@ -471,16 +532,55 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
         n.mic_color = Some(lc3_mic_color("game_48", true, None));
         game_mic.push(n);
     }
-    let le_color =
-        fold(lowlat.iter().chain(&media).chain(&balanced).chain(&game).chain(&game_mic).chain(&mic).map(|n| n.color));
+    // BAP conversational duplex: a sink preset rendered while a separate
+    // microphone (source) preset captures — plain bidirectional LC3, not game.
+    // The pairs are the reference's own ([`LE_LOWLAT_DUPLEX`] /
+    // [`LE_BALANCED_DUPLEX`]); each leaf is a distinct cell keyed by
+    // (sink, mic:true, game:false, mic_preset), so it never collides with the
+    // source-only microphone leaves (mic_preset None). The sink carries
+    // `color`, the microphone its own `mic_color`.
+    let bap_duplex = |pairs: &[(&'static str, &'static str)], sub: &str| -> Vec<CodecNode> {
+        pairs
+            .iter()
+            .map(|&(sink, mic_p)| {
+                let mut n = leaf(
+                    format!("le/{sub}/{sink}__{mic_p}"),
+                    format!("{sink} + {mic_p}"),
+                    2,
+                    lc3_color(sink, true, false, Some(mic_p)),
+                    duplex_detail(sink, mic_p),
+                    TestTarget::Lc3 { preset: sink.into(), mic: true, game: false, mic_preset: Some(mic_p.into()) },
+                );
+                n.mic_color = Some(lc3_mic_color(sink, false, Some(mic_p)));
+                n
+            })
+            .collect()
+    };
+    let lowlat_mic = bap_duplex(LE_LOWLAT_DUPLEX, "lowlat_mic");
+    let balanced_mic = bap_duplex(LE_BALANCED_DUPLEX, "balanced_mic");
+    let le_color = fold(
+        lowlat
+            .iter()
+            .chain(&media)
+            .chain(&balanced)
+            .chain(&lowlat_mic)
+            .chain(&balanced_mic)
+            .chain(&game)
+            .chain(&game_mic)
+            .chain(&mic)
+            .map(|n| n.color),
+    );
     out.push(branch("le", "LE Audio (LC3)", 0, le_color));
 
     // One branch per profile (BAP Low Latency / High Reliability / Balanced,
-    // then GMAP), kept separate; the duplex and microphone branches follow.
+    // then the BAP conversational duplex, then GMAP), kept separate; the GMAP
+    // duplex and microphone (source) branches follow.
     for (id, label, leaves) in [
         ("le/lowlat", "BAP Low Latency", lowlat),
         ("le/media", "BAP High Reliability", media),
         ("le/balanced", "BAP Balanced", balanced),
+        ("le/lowlat_mic", "BAP Low Latency + mic (duplex)", lowlat_mic),
+        ("le/balanced_mic", "BAP Balanced + mic (duplex)", balanced_mic),
         ("le/game", "GMAP", game),
         ("le/game_mic", "GMAP + mic (duplex)", game_mic),
         ("le/mic", "Microphone (source)", mic),
@@ -535,9 +635,38 @@ mod tests {
     #[test]
     fn has_the_three_type_branches_and_le_subbranches() {
         let tree = codec_tree(&CodecTestStore::default(), "AA", false, false);
-        for id in ["classic", "voice", "le", "le/lowlat", "le/media", "le/balanced", "le/game", "le/game_mic", "le/mic"]
-        {
+        for id in [
+            "classic",
+            "voice",
+            "le",
+            "le/lowlat",
+            "le/media",
+            "le/balanced",
+            "le/lowlat_mic",
+            "le/balanced_mic",
+            "le/game",
+            "le/game_mic",
+            "le/mic",
+        ] {
             assert!(find(&tree, id).branch, "{id} should be a branch");
+        }
+        // BAP conversational duplex leaves: a sink preset paired with a separate
+        // microphone preset, game off, keyed by mic_preset so they never clash
+        // with the source-only microphone leaves. Includes the irregular
+        // 16 kHz-sink / 32 kHz-mic low-latency pair from the reference.
+        for (id, sink, mic_p) in [
+            ("le/lowlat_mic/48_1_1__16_1_1", "48_1_1", "16_1_1"),
+            ("le/lowlat_mic/16_1_1__32_1_1", "16_1_1", "32_1_1"),
+            ("le/balanced_mic/32_2_3__24_2_3", "32_2_3", "24_2_3"),
+        ] {
+            let n = find(&tree, id);
+            assert!(!n.branch, "{id} should be a leaf");
+            assert_eq!(
+                n.target,
+                Some(TestTarget::Lc3 { preset: sink.into(), mic: true, game: false, mic_preset: Some(mic_p.into()) }),
+                "{id} target"
+            );
+            assert!(n.mic_color.is_some(), "{id} should carry a mic colour");
         }
         // The added catalogue: BAP Balanced, the full HR set (its 7.5 ms and
         // 8 kHz members), and 8 kHz low latency — each an actionable leaf.
