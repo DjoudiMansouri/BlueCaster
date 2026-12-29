@@ -61,6 +61,25 @@ pub fn game_mic_presets(octets: u16) -> [StreamPreset; 2] {
     })
 }
 
+/// A manual LC3 preset built field by field (the codec tester's "build any
+/// variant" panel): the full QoS under a reserved name, unframed LC3, with the
+/// given presentation delay. Added to a plan's table from
+/// `bt_api::tuning::custom_presets`.
+pub fn custom(
+    name: &str,
+    rate_hz: u32,
+    frame_us: u16,
+    octets: u16,
+    rtn: u8,
+    max_latency_ms: u16,
+    presentation_delay_us: u32,
+) -> StreamPreset {
+    StreamPreset {
+        presentation_delay_us,
+        ..make(name, rate_hz, frame_us, octets, rtn, max_latency_ms, TARGET_LATENCY_LOW)
+    }
+}
+
 /// The presets the stream may use, by name: the built-in ones, plus what
 /// modules add (v1 stream_presets() / add_stream_preset() /
 /// find_stream_preset(), a process-wide table there; one per LE core

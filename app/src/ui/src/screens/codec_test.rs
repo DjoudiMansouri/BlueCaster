@@ -34,6 +34,50 @@ use crate::core::Core;
 use crate::theme::{self, ActivePalette as _};
 use crate::ui::{self, BannerKind, ButtonKind, Choice, menu_command};
 
+/// One direction's full LC3 QoS in the manual panel (the "build any variant"
+/// test): every value the stream plan would otherwise take from a named preset.
+#[derive(Clone, Copy, PartialEq)]
+struct ManualQos {
+    rate_hz: u32,
+    frame_us: u16,
+    octets: u16,
+    rtn: u8,
+    mtl_ms: u16,
+    pd_us: u32,
+}
+
+impl Default for ManualQos {
+    fn default() -> Self {
+        // A plain 48 kHz / 10 ms music-ish LC3 to start from (≈ 48_4 music).
+        ManualQos { rate_hz: 48_000, frame_us: 10_000, octets: 120, rtn: 5, mtl_ms: 20, pd_us: 40_000 }
+    }
+}
+
+/// The manual codec test built field by field (outside the preset tree): a sink
+/// (render) direction, a microphone (source) direction, or both (a duplex), each
+/// with its full QoS, under one Audio Context. Kept in the tab state.
+#[derive(Clone, Copy, PartialEq)]
+struct ManualTest {
+    sink_on: bool,
+    sink: ManualQos,
+    mic_on: bool,
+    mic: ManualQos,
+    context: CodecAudioContext,
+}
+
+impl Default for ManualTest {
+    fn default() -> Self {
+        ManualTest {
+            sink_on: true,
+            sink: ManualQos::default(),
+            mic_on: false,
+            // A 16 kHz voice-ish microphone to start from.
+            mic: ManualQos { rate_hz: 16_000, frame_us: 10_000, octets: 40, rtn: 5, mtl_ms: 20, pd_us: 40_000 },
+            context: CodecAudioContext::Auto,
+        }
+    }
+}
+
 /// The tester's tab state, kept for the life of the process so it survives the
 /// screen being torn down and rebuilt — leaving Developer for Home and coming
 /// back builds a fresh `CodecTest`, which restores from here. (Staying on the
@@ -46,6 +90,7 @@ struct SavedUi {
     collapsed: BTreeSet<String>,
     selected: Option<String>,
     contexts: BTreeMap<String, CodecAudioContext>,
+    manual: ManualTest,
 }
 
 static SAVED_UI: Mutex<Option<SavedUi>> = Mutex::new(None);
@@ -134,6 +179,9 @@ pub struct CodecTest {
     /// absent (or `Auto`) keeps the context typical for that profile. Stamped
     /// onto each forced LC3 target so the sink streams under it.
     contexts: BTreeMap<String, CodecAudioContext>,
+    /// The manual QoS panel's current configuration (the "build any variant"
+    /// test outside the tree): what Run forces.
+    manual: ManualTest,
     /// A scan or a playback request is under way.
     busy: bool,
     /// The L3 test signal is playing.
@@ -169,6 +217,7 @@ impl CodecTest {
             collapsed: BTreeSet::new(),
             selected: None,
             contexts: BTreeMap::new(),
+            manual: ManualTest::default(),
             busy: false,
             playing: false,
             menu: None,
@@ -187,6 +236,7 @@ impl CodecTest {
             this.collapsed = saved.collapsed;
             this.selected = saved.selected;
             this.contexts = saved.contexts;
+            this.manual = saved.manual;
         }
         this.pick_default_device(cx);
         this.reload_store(cx);
@@ -201,6 +251,7 @@ impl CodecTest {
             collapsed: self.collapsed.clone(),
             selected: self.selected.clone(),
             contexts: self.contexts.clone(),
+            manual: self.manual,
         });
     }
 
@@ -232,6 +283,293 @@ impl CodecTest {
             self.contexts.insert(branch_id.to_string(), ctx);
         }
         self.persist();
+    }
+
+    /// Run the manual panel's test: force the hand-built LC3 QoS onto the chosen
+    /// device as a transient stream (like [`Self::test_leaf`], but with a custom
+    /// QoS and no verdict recorded — this is for listening and A/B comparison),
+    /// then refresh the live readout with a Quick scan.
+    fn run_custom(&mut self, cx: &mut Context<Self>) {
+        if self.device.is_empty() || self.busy {
+            return;
+        }
+        let m = self.manual;
+        if !m.sink_on && !m.mic_on {
+            return;
+        }
+        let qos = |q: &ManualQos| ipc::CustomLc3Qos {
+            rate_hz: q.rate_hz,
+            frame_us: q.frame_us,
+            octets: q.octets,
+            rtn: q.rtn,
+            max_transport_latency_ms: q.mtl_ms,
+            presentation_delay_us: q.pd_us,
+        };
+        let test = ipc::CustomLc3Test {
+            sink: m.sink_on.then(|| qos(&m.sink)),
+            mic: m.mic_on.then(|| qos(&m.mic)),
+            audio_context: m.context,
+        };
+        let resume_tone = self.playing;
+        self.busy = true;
+        // The stream restart clears the tone; reflect that until it is resumed.
+        self.playing = false;
+        cx.notify();
+        let device = self.device.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let Ok(force) = this.update(cx, |_, cx| {
+                let (device, test) = (device.clone(), test);
+                app::run(app::request::<serde_json::Value>(Method::CodecTestForceCustom { device, test }, cx), cx)
+            }) else {
+                return;
+            };
+            force.await;
+            // Refresh the live readout with whatever actually negotiated.
+            let Ok(scan) = this.update(cx, |this, cx| {
+                let device = this.device.clone();
+                app::run(
+                    app::request::<DeviceScans>(Method::CodecTestScan { device, mode: CodecScanMode::Quick }, cx),
+                    cx,
+                )
+            }) else {
+                return;
+            };
+            scan.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                if resume_tone {
+                    this.play(true, cx);
+                }
+                this.reload_store(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// A compact one-line summary of a manual direction's QoS, for the Run hint.
+    fn manual_qos_summary(q: &ManualQos) -> String {
+        format!(
+            "{} · {} ms · {} B · rtn {} · {} ms · pd {} ms",
+            khz_label(q.rate_hz),
+            q.frame_us / 1000,
+            q.octets,
+            q.rtn,
+            q.mtl_ms,
+            q.pd_us / 1000,
+        )
+    }
+
+    /// The six QoS dropdowns of one manual direction (sink or microphone),
+    /// laid out in a wrapping row. Each writes straight back into `self.manual`.
+    fn manual_qos_row(&self, is_mic: bool, palette: theme::Palette, cx: &mut Context<Self>) -> Div {
+        let q = if is_mic { self.manual.mic } else { self.manual.sink };
+        let busy = self.busy;
+        let dir = if is_mic { "mic" } else { "sink" };
+        let label = |key: &str| div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(t(key)));
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_x(theme::S3)
+            .gap_y(theme::S2)
+            .child(div().flex().flex_col().gap(theme::S1).w(px(108.)).child(label("ui.codec_test.m_rate")).child(
+                ui::select_labelled(
+                    format!("manual-{dir}-rate"),
+                    t("ui.codec_test.m_rate"),
+                    &q.rate_hz,
+                    rate_choices(),
+                    busy,
+                    cx.listener(move |this, v: &u32, _, cx| {
+                        let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
+                        d.rate_hz = *v;
+                        this.persist();
+                        cx.notify();
+                    }),
+                ),
+            ))
+            .child(div().flex().flex_col().gap(theme::S1).w(px(96.)).child(label("ui.codec_test.m_frame")).child(
+                ui::select_labelled(
+                    format!("manual-{dir}-frame"),
+                    t("ui.codec_test.m_frame"),
+                    &q.frame_us,
+                    frame_choices(),
+                    busy,
+                    cx.listener(move |this, v: &u16, _, cx| {
+                        let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
+                        d.frame_us = *v;
+                        this.persist();
+                        cx.notify();
+                    }),
+                ),
+            ))
+            .child(div().flex().flex_col().gap(theme::S1).w(px(96.)).child(label("ui.codec_test.m_octets")).child(
+                ui::select_labelled(
+                    format!("manual-{dir}-octets"),
+                    t("ui.codec_test.m_octets"),
+                    &q.octets,
+                    octets_choices(),
+                    busy,
+                    cx.listener(move |this, v: &u16, _, cx| {
+                        let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
+                        d.octets = *v;
+                        this.persist();
+                        cx.notify();
+                    }),
+                ),
+            ))
+            .child(div().flex().flex_col().gap(theme::S1).w(px(80.)).child(label("ui.codec_test.m_rtn")).child(
+                ui::select_labelled(
+                    format!("manual-{dir}-rtn"),
+                    t("ui.codec_test.m_rtn"),
+                    &q.rtn,
+                    rtn_choices(),
+                    busy,
+                    cx.listener(move |this, v: &u8, _, cx| {
+                        let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
+                        d.rtn = *v;
+                        this.persist();
+                        cx.notify();
+                    }),
+                ),
+            ))
+            .child(div().flex().flex_col().gap(theme::S1).w(px(96.)).child(label("ui.codec_test.m_mtl")).child(
+                ui::select_labelled(
+                    format!("manual-{dir}-mtl"),
+                    t("ui.codec_test.m_mtl"),
+                    &q.mtl_ms,
+                    mtl_choices(),
+                    busy,
+                    cx.listener(move |this, v: &u16, _, cx| {
+                        let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
+                        d.mtl_ms = *v;
+                        this.persist();
+                        cx.notify();
+                    }),
+                ),
+            ))
+            .child(div().flex().flex_col().gap(theme::S1).w(px(96.)).child(label("ui.codec_test.m_pd")).child(
+                ui::select_labelled(
+                    format!("manual-{dir}-pd"),
+                    t("ui.codec_test.m_pd"),
+                    &q.pd_us,
+                    pd_choices(),
+                    busy,
+                    cx.listener(move |this, v: &u32, _, cx| {
+                        let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
+                        d.pd_us = *v;
+                        this.persist();
+                        cx.notify();
+                    }),
+                ),
+            ))
+    }
+
+    /// The manual QoS panel shown above the tree: direction toggles, the sink
+    /// and microphone QoS rows, the Audio Context, and Run. Lets the user force
+    /// exactly a reference device's negotiated LC3 settings for an A/B listen.
+    fn manual_panel(&self, palette: theme::Palette, cx: &mut Context<Self>) -> Div {
+        let m = self.manual;
+        let busy = self.busy;
+        let can_run = (m.sink_on || m.mic_on) && !self.device.is_empty();
+        let toggles = ui::inline()
+            .child(ui::toggle(
+                "manual-sink-on",
+                t("ui.codec_test.m_sink"),
+                None,
+                m.sink_on,
+                busy,
+                cx.listener(|this, v: &bool, _, cx| {
+                    this.manual.sink_on = *v;
+                    this.persist();
+                    cx.notify();
+                }),
+                cx,
+            ))
+            .child(ui::toggle(
+                "manual-mic-on",
+                t("ui.codec_test.m_mic"),
+                None,
+                m.mic_on,
+                busy,
+                cx.listener(|this, v: &bool, _, cx| {
+                    this.manual.mic_on = *v;
+                    this.persist();
+                    cx.notify();
+                }),
+                cx,
+            ));
+        let context = div()
+            .flex()
+            .flex_col()
+            .gap(theme::S1)
+            .w(px(168.))
+            .child(
+                div()
+                    .text_size(theme::FS_SMALL)
+                    .text_color(palette.text_3)
+                    .child(ui::text(t("ui.codec_test.m_context"))),
+            )
+            .child(ui::select_labelled(
+                "manual-context",
+                t("ui.codec_test.m_context"),
+                &m.context,
+                manual_context_choices(),
+                busy,
+                cx.listener(|this, v: &CodecAudioContext, _, cx| {
+                    this.manual.context = *v;
+                    this.persist();
+                    cx.notify();
+                }),
+            ));
+        // A compact read of what Run will force.
+        let mut parts = Vec::new();
+        if m.sink_on {
+            parts.push(format!("{}: {}", t("ui.codec_test.m_sink"), Self::manual_qos_summary(&m.sink)));
+        }
+        if m.mic_on {
+            parts.push(format!("{}: {}", t("ui.codec_test.m_mic"), Self::manual_qos_summary(&m.mic)));
+        }
+        let summary = parts.join("  +  ");
+        let run = ui::inline()
+            .child(
+                ui::button("manual-run", t("ui.codec_test.m_run"), ButtonKind::Default)
+                    .loading(busy)
+                    .disabled(busy || !can_run)
+                    .on_click(cx.listener(|this, _, _, cx| this.run_custom(cx))),
+            )
+            .child(div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(summary)));
+        let mut body =
+            div().flex().flex_col().gap(theme::S3).child(ui::hint(t("ui.codec_test.m_hint"), cx)).child(toggles);
+        if m.sink_on {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::S2)
+                    .child(
+                        div()
+                            .text_size(theme::FS_SMALL)
+                            .text_color(palette.text_2)
+                            .child(ui::text(t("ui.codec_test.m_sink"))),
+                    )
+                    .child(self.manual_qos_row(false, palette, cx)),
+            );
+        }
+        if m.mic_on {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::S2)
+                    .child(
+                        div()
+                            .text_size(theme::FS_SMALL)
+                            .text_color(palette.text_2)
+                            .child(ui::text(t("ui.codec_test.m_mic"))),
+                    )
+                    .child(self.manual_qos_row(true, palette, cx)),
+            );
+        }
+        body.child(context).child(run)
     }
 
     /// The headphones offered in the picker, as `(address, name)`: exactly the
@@ -429,6 +767,50 @@ fn context_key(ctx: CodecAudioContext) -> &'static str {
         CodecAudioContext::Media => "ui.codec_test.context_media",
         CodecAudioContext::Game => "ui.codec_test.context_game",
     }
+}
+
+/// A sampling rate as "48 kHz" / "44.1 kHz" (the manual panel's rate dropdown).
+fn khz_label(hz: u32) -> String {
+    if hz.is_multiple_of(1000) { format!("{} kHz", hz / 1000) } else { format!("{:.1} kHz", hz as f32 / 1000.0) }
+}
+
+/// The manual panel's dropdown value lists: wide enough to reproduce any
+/// standard LC3 / GMAP config (and a reference device's readouts).
+fn rate_choices() -> Vec<Choice<u32>> {
+    [8_000u32, 16_000, 24_000, 32_000, 44_100, 48_000].into_iter().map(|r| Choice::new(r, khz_label(r))).collect()
+}
+fn frame_choices() -> Vec<Choice<u16>> {
+    vec![Choice::new(7_500u16, "7.5 ms".to_string()), Choice::new(10_000u16, "10 ms".to_string())]
+}
+fn octets_choices() -> Vec<Choice<u16>> {
+    [26u16, 30, 40, 45, 60, 75, 80, 90, 98, 100, 117, 120, 130, 155]
+        .into_iter()
+        .map(|o| Choice::new(o, o.to_string()))
+        .collect()
+}
+fn rtn_choices() -> Vec<Choice<u8>> {
+    (1u8..=13).map(|n| Choice::new(n, n.to_string())).collect()
+}
+fn mtl_choices() -> Vec<Choice<u16>> {
+    [5u16, 8, 10, 15, 20, 40, 75, 95, 100].into_iter().map(|n| Choice::new(n, format!("{n} ms"))).collect()
+}
+fn pd_choices() -> Vec<Choice<u32>> {
+    [10_000u32, 15_000, 20_000, 40_000, 60_000]
+        .into_iter()
+        .map(|us| Choice::new(us, format!("{} ms", us / 1000)))
+        .collect()
+}
+fn manual_context_choices() -> Vec<Choice<CodecAudioContext>> {
+    [
+        CodecAudioContext::Auto,
+        CodecAudioContext::Unspecified,
+        CodecAudioContext::Conversational,
+        CodecAudioContext::Media,
+        CodecAudioContext::Game,
+    ]
+    .into_iter()
+    .map(|c| Choice::new(c, t(context_key(c))))
+    .collect()
 }
 
 impl CodecTest {
@@ -1581,6 +1963,11 @@ impl Render for CodecTest {
             }
             section
         };
+        // The manual QoS panel ("build any variant"), above the results tree:
+        // force a reference device's exact LC3 settings for an A/B listen.
+        if !self.device.is_empty() {
+            page = page.child(ui::section(t("ui.codec_test.m_title"), None, cx).child(self.manual_panel(palette, cx)));
+        }
         page = page.child(ui::section(t!("ui.codec_test.results", self.device_name(cx)), None, cx).child(results));
         if let Some((menu, at)) = self.menu.as_ref() {
             page = page.child(

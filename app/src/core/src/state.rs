@@ -9421,6 +9421,11 @@ impl CoreState {
                 self.codec_test_force(&device, &target)?;
                 Ok(Value::Null)
             }
+            Method::CodecTestForceCustom { device, test } => {
+                self.developer_only()?;
+                self.codec_test_force_custom(&device, &test)?;
+                Ok(Value::Null)
+            }
             Method::CodecTestMark { device, target, verdict, played } => {
                 self.developer_only()?;
                 Ok(json(&self.codec_test_mark(&device, &target, verdict, played.as_deref())))
@@ -9734,6 +9739,99 @@ impl CoreState {
             le.audio_context = codec_test_context(target);
         }
         tracing::info!("codec tester: force {target:?} onto {device}");
+        self.begin_stream(req, None);
+        Ok(())
+    }
+
+    /// Codec tester, manual panel ("build any variant"): force a fully
+    /// hand-built LC3 QoS. The sink and/or microphone direction streams at
+    /// exactly the given rate, frame, octets, RTN, transport latency and
+    /// presentation delay — injected as reserved custom presets
+    /// (`lc3_custom` / `lc3_custom_mic`) the plan's table picks up
+    /// (`bt_api::tuning::set_custom_presets`). Two directions make a
+    /// conversational duplex; a microphone alone still renders its own config so
+    /// there is a sink ASE to carry it. Transient, exact (no fallback), like
+    /// [`Self::codec_test_force`].
+    fn codec_test_force_custom(&self, device: &str, test: &ipc::CustomLc3Test) -> Result<(), ErrorInfo> {
+        const SINK_NAME: &str = "lc3_custom";
+        const MIC_NAME: &str = "lc3_custom_mic";
+        if test.sink.is_none() && test.mic.is_none() {
+            return Ok(());
+        }
+        let spec = |name: &str, q: &ipc::CustomLc3Qos| bt_api::tuning::CustomPreset {
+            name: name.to_string(),
+            rate_hz: q.rate_hz,
+            frame_us: q.frame_us,
+            octets: q.octets,
+            rtn: q.rtn,
+            max_transport_latency_ms: q.max_transport_latency_ms,
+            presentation_delay_us: q.presentation_delay_us,
+        };
+        let mut customs = Vec::new();
+        if let Some(q) = &test.sink {
+            customs.push(spec(SINK_NAME, q));
+        }
+        if let Some(q) = &test.mic {
+            customs.push(spec(MIC_NAME, q));
+        }
+        bt_api::tuning::set_custom_presets(customs);
+
+        let settings = self.service.settings();
+        let dir = self.config_dir();
+        let name = self
+            .snapshot()
+            .1
+            .devices
+            .iter()
+            .find(|d| d.address.eq_ignore_ascii_case(device))
+            .map(|d| d.name.clone())
+            .unwrap_or_default();
+        let mut p = profiles::load(&dir)
+            .into_iter()
+            .find(|p| p.device_address.eq_ignore_ascii_case(device))
+            .unwrap_or_else(|| CoreProfile {
+                device_address: device.trim().to_uppercase(),
+                device_name: name,
+                capture_mode: "loopback".into(),
+                ..CoreProfile::default()
+            });
+        p.name = String::new();
+        p.auto_switch_device = false;
+        p.volume_sync = "off".into();
+        p.le_audio = true;
+        p.hearing_aid = false;
+        p.le_call_preset = String::new();
+        // The render (sink) preset: the custom sink, or the custom microphone
+        // when only a microphone direction is built (so a render ASE carries it).
+        p.le_preset = if test.sink.is_some() { SINK_NAME.into() } else { MIC_NAME.into() };
+        p.le_mic_preset = if test.mic.is_some() { MIC_NAME.into() } else { String::new() };
+        if p.capture_mode.trim().is_empty() {
+            p.capture_mode = "loopback".into();
+        }
+        let mut req = p
+            .to_request(settings.legacy_max_media_payload())
+            .map_err(|_| err("profile.invalid_address", "error.invalid_address"))?;
+        req.developer_codecs = settings.developer_codecs();
+        req.source = settings.source_in_force(req.source);
+        req.mute_output = settings.mutes_output();
+        if let Some(le) = req.le.as_mut().filter(|_| test.mic.is_some()) {
+            le.headset_mic = HeadsetMic::On;
+            le.mic_output = Some(dir.join("codec_test_mic.wav").to_string_lossy().into_owned());
+        }
+        if let Some(le) = req.le.as_mut() {
+            le.exact = true;
+            le.audio_context = {
+                use le_audio::defs::{CONTEXT_CONVERSATIONAL, CONTEXT_GAME, CONTEXT_MEDIA, CONTEXT_UNSPECIFIED};
+                match test.audio_context {
+                    ipc::CodecAudioContext::Auto => None,
+                    ipc::CodecAudioContext::Unspecified => Some(CONTEXT_UNSPECIFIED),
+                    ipc::CodecAudioContext::Conversational => Some(CONTEXT_CONVERSATIONAL),
+                    ipc::CodecAudioContext::Media => Some(CONTEXT_MEDIA),
+                    ipc::CodecAudioContext::Game => Some(CONTEXT_GAME),
+                }
+            };
+        }
+        tracing::info!("codec tester: force custom {test:?} onto {device}");
         self.begin_stream(req, None);
         Ok(())
     }

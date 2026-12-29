@@ -2848,6 +2848,41 @@ pub enum CodecTestTarget {
     },
 }
 
+/// One direction's full LC3 QoS for a manual ("build any variant") codec test:
+/// every value the stream plan would otherwise take from a named preset, so the
+/// tester can reproduce a reference device's negotiated settings exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CustomLc3Qos {
+    /// Sampling frequency in Hz (8000, 16000, 24000, 32000, 44100, 48000).
+    pub rate_hz: u32,
+    /// Frame duration in microseconds (7500 or 10000).
+    pub frame_us: u16,
+    /// Octets per codec frame and channel (sets the bitrate).
+    pub octets: u16,
+    /// Retransmission number.
+    pub rtn: u8,
+    /// Max transport latency in milliseconds.
+    pub max_transport_latency_ms: u16,
+    /// Presentation delay in microseconds.
+    pub presentation_delay_us: u32,
+}
+
+/// A manual codec test built field by field, outside the preset tree: a sink
+/// (render) direction, a microphone (source) direction, or both (a duplex), each
+/// with its full QoS, under one Audio Context. At least one direction is set; two
+/// make a conversational duplex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CustomLc3Test {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub sink: Option<CustomLc3Qos>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub mic: Option<CustomLc3Qos>,
+    #[serde(default)]
+    pub audio_context: CodecAudioContext,
+}
+
 /// The adapter a scan ran on: VID:PID, the chip's name and the Windows
 /// instance id (so two of the same model are told apart).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -5621,6 +5656,12 @@ pub enum Method {
     /// alone), so a following scan records whether it negotiated. -> null
     #[serde(rename = "codec_test.force")]
     CodecTestForce { device: String, target: CodecTestTarget },
+    /// Codec tester: like `codec_test.force`, but with a fully hand-built LC3 QoS
+    /// (the manual panel, outside the preset tree) instead of a named preset, so
+    /// a sink and/or microphone direction streams at exactly the given rate,
+    /// frame, octets, RTN, transport latency and presentation delay. -> null
+    #[serde(rename = "codec_test.force_custom")]
+    CodecTestForceCustom { device: String, test: CustomLc3Test },
     /// Codec tester: record a manual verdict for one target of `device` (the
     /// user's own "works" / "doesn't work" judgement from the tree's right-click
     /// menu). Sets the cell in the device's most recent scan. -> DeviceScans

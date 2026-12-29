@@ -263,6 +263,7 @@ pub fn access(m: &Method) -> Access {
         Method::CodecTestStore
         | Method::CodecTestScan { .. }
         | Method::CodecTestForce { .. }
+        | Method::CodecTestForceCustom { .. }
         | Method::CodecTestMark { .. }
         | Method::CodecTestReset { .. }
         | Method::CodecTestHeard { .. }

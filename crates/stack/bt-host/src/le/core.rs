@@ -2596,6 +2596,19 @@ impl<'a> LeCtx<'a> {
                 }
             }
         }
+        // Manual LC3 presets of the codec tester's "build any variant" panel:
+        // the full QoS by hand, under reserved names a custom force references.
+        for c in bt_api::tuning::custom_presets() {
+            presets.add(le_audio::presets::custom(
+                &c.name,
+                c.rate_hz,
+                c.frame_us,
+                c.octets,
+                c.rtn,
+                c.max_transport_latency_ms,
+                c.presentation_delay_us,
+            ));
+        }
         *self.core.shared.supported_presets.lock().unwrap_or_else(|e| e.into_inner()) =
             le_audio::plan::supported_presets(&devs, &presets);
         let plan = plan_stream(&devs, request, &presets, IsoLimits { packet_length, packet_count });
