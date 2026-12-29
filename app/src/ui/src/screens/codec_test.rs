@@ -486,19 +486,21 @@ impl CodecTest {
             } else {
                 khz(le.rate_hz)
             };
-            // encode (frame) + transport (max latency) + decode: FlooCast's third
-            // number is the LC3-derived decode latency (codec_delay_us), not the
-            // presentation delay — the device never reports its decode time. The
-            // real negotiated presentation delay is shown separately after.
-            let latency = format!(
-                "{:.1}+{:.1}+{:.1}",
-                le.frame_us as f32 / 1000.0,
-                le.transport_ms as f32,
-                le.codec_delay_us as f32 / 1000.0,
-            );
+            // The same end-to-end latency read two ways. FMA120's breakdown is the
+            // optimistic signal path: encode (frame) + transport (max latency) +
+            // decode (codec_delay_us, the LC3-derived decode latency — the device
+            // never reports its decode time, FlooCast derives it the same way).
+            // The guaranteed render bound is encode + presentation delay, where PD
+            // already subsumes transport + decode + the jitter/sync margin, so the
+            // two sums describe one interval, not additive parts.
+            let enc = le.frame_us as f32 / 1000.0;
+            let tr = le.transport_ms as f32;
+            let dec = le.codec_delay_us as f32 / 1000.0;
+            let pd = le.presentation_delay_us as f32 / 1000.0;
+            let path = format!("{enc:.1}+{tr:.1}+{dec:.1} = {:.1}", enc + tr + dec);
+            let bound = format!("{enc:.1}+{pd:.1} = {:.1}", enc + pd);
             let mut line = format!(
-                "LC3 @ {rate}kHz  {latency}ms   ·   pd {} ms   ·   {}: {}",
-                le.presentation_delay_us / 1000,
+                "LC3 @ {rate}kHz   ·   FMA120 {path} ms   ·   real ≤ {bound} ms   ·   {}: {}",
                 t("ui.codec_test.m_sink"),
                 le.preset,
             );
