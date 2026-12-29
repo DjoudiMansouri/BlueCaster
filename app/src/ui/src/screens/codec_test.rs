@@ -609,32 +609,30 @@ impl CodecTest {
                     }),
                 ),
             ));
-        // Fully set → the exact-custom mode (no picker); otherwise the set fields
-        // filter the catalogue and the user picks one of the matching presets.
+        // Fully set → the exact-custom mode (no picker); otherwise append the
+        // matching-preset picker to the end of the same filter row.
         if f.all_set() {
             return row;
         }
         let choices = preset_choices(&self.catalogue, &f);
-        div().flex().flex_col().gap(theme::S2).child(row).child(
-            div().flex().flex_col().gap(theme::S1).max_w(px(560.)).child(label("ui.codec_test.m_preset")).child(
-                ui::select_labelled(
-                    format!("manual-{dir}-preset"),
-                    t("ui.codec_test.m_preset"),
-                    &preset,
-                    choices,
-                    busy,
-                    cx.listener(move |this, v: &String, _, cx| {
-                        if is_mic {
-                            this.manual.mic_preset = v.clone();
-                        } else {
-                            this.manual.sink_preset = v.clone();
-                        }
-                        this.persist();
-                        cx.notify();
-                    }),
-                ),
+        row.child(div().flex().flex_col().gap(theme::S1).w(px(240.)).child(label("ui.codec_test.m_preset")).child(
+            ui::select_labelled(
+                format!("manual-{dir}-preset"),
+                t("ui.codec_test.m_preset"),
+                &preset,
+                choices,
+                busy,
+                cx.listener(move |this, v: &String, _, cx| {
+                    if is_mic {
+                        this.manual.mic_preset = v.clone();
+                    } else {
+                        this.manual.sink_preset = v.clone();
+                    }
+                    this.persist();
+                    cx.notify();
+                }),
             ),
-        )
+        ))
     }
 
     /// The manual QoS panel shown above the tree: direction toggles, the sink
@@ -672,11 +670,17 @@ impl CodecTest {
                     cx.notify();
                 }),
                 cx,
-            ))
-            .child(ui::toggle(
+            ));
+        // The classic-A2DP option is run-wide, not a direction, so it sits on its
+        // own row: a small switch with its short label right beside it, the
+        // explanation as muted text below.
+        let suppress = div()
+            .flex()
+            .flex_col()
+            .gap(theme::S1)
+            .child(ui::check(
                 "manual-suppress-classic",
                 t("ui.codec_test.m_suppress"),
-                Some(t("ui.codec_test.m_suppress_hint").into()),
                 m.suppress_classic,
                 busy,
                 cx.listener(|this, v: &bool, _, cx| {
@@ -684,8 +688,13 @@ impl CodecTest {
                     this.persist();
                     cx.notify();
                 }),
-                cx,
-            ));
+            ))
+            .child(
+                div()
+                    .text_size(theme::FS_SMALL)
+                    .text_color(palette.text_3)
+                    .child(ui::text(t("ui.codec_test.m_suppress_hint"))),
+            );
         let context = div()
             .flex()
             .flex_col()
@@ -726,8 +735,13 @@ impl CodecTest {
                     .on_click(cx.listener(|this, _, _, cx| this.run_custom(cx))),
             )
             .child(div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(summary)));
-        let mut body =
-            div().flex().flex_col().gap(theme::S3).child(ui::hint(t("ui.codec_test.m_hint"), cx)).child(toggles);
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap(theme::S3)
+            .child(ui::hint(t("ui.codec_test.m_hint"), cx))
+            .child(toggles)
+            .child(suppress);
         if m.sink_on {
             body = body.child(
                 div()
