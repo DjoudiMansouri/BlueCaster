@@ -1114,8 +1114,11 @@ fn preset_opt_label(p: &ipc::CodecPresetQos) -> String {
 /// catalogue preset matching the direction's filter (all presets when the
 /// filter is empty).
 fn preset_choices(cat: &[ipc::CodecPresetQos], f: &QosFilter) -> Vec<Choice<String>> {
+    // Largest first: by rate, then octets (bitrate), then name.
+    let mut matched: Vec<&ipc::CodecPresetQos> = cat.iter().filter(|p| f.matches(p)).collect();
+    matched.sort_by(|a, b| b.rate_hz.cmp(&a.rate_hz).then(b.octets.cmp(&a.octets)).then(a.name.cmp(&b.name)));
     std::iter::once(Choice::new(String::new(), t("ui.codec_test.m_pick")))
-        .chain(cat.iter().filter(|p| f.matches(p)).map(|p| Choice::new(p.name.clone(), preset_opt_label(p))))
+        .chain(matched.into_iter().map(|p| Choice::new(p.name.clone(), preset_opt_label(p))))
         .collect()
 }
 

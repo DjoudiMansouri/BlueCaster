@@ -103,8 +103,15 @@ pub fn game_tws_preset() -> StreamPreset {
 }
 
 impl StreamPreset {
-    /// One frame per SDU: the SDU interval is the frame duration
+    /// One frame per SDU: the SDU interval is the frame duration — except at
+    /// 44.1 kHz, where the 7.5 / 10 ms frame *classes* carry 8.163 / 10.884 ms
+    /// of audio (the LC3 frame has the 48 kHz sample count clocked at 44.1 kHz),
+    /// so the ISO SDU interval is stretched accordingly while the codec's
+    /// Frame_Duration stays the nominal 7.5 / 10 ms.
     pub fn sdu_interval_us(&self) -> u32 {
+        if self.sampling_hz == 44100 {
+            return if self.frame_us == 7500 { 8163 } else { 10884 };
+        }
         self.frame_us as u32
     }
 

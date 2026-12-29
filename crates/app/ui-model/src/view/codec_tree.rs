@@ -25,9 +25,9 @@ pub enum TestTarget {
     /// (microphone) preset paired with the sink in a duplex cell of the sink×mic
     /// matrix; `None` keeps the automatic pairing.
     Lc3 { preset: String, mic: bool, game: bool, mic_preset: Option<String> },
-    /// A profile listed for completeness but not testable yet (no force path):
-    /// e.g. the 44.1 kHz BAP presets, whose 8.163 / 10.884 ms frames the stream
-    /// plan cannot encode yet. The leaf shows but cannot be forced.
+    /// A profile listed for completeness but not testable (no force path): the
+    /// leaf shows but cannot be forced. Kept for future not-yet-wired entries.
+    #[allow(dead_code)]
     Stub,
 }
 
@@ -472,28 +472,13 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
             })
             .collect()
     };
-    // 44.1 kHz BAP presets: listed for completeness but not testable yet — the
-    // stream plan cannot encode their 8.163 / 10.884 ms frames. Display-only
-    // stubs (grey, marked not-working, never forced), appended after the real
-    // presets of their profile.
-    let le_stub = |ids: &[&str], sub: &str| -> Vec<CodecNode> {
-        ids.iter()
-            .map(|p| {
-                leaf(
-                    format!("le/{sub}/{p}"),
-                    (*p).into(),
-                    2,
-                    RollupColor::Grey,
-                    "44.1 kHz — not working yet".into(),
-                    TestTarget::Stub,
-                )
-            })
-            .collect()
-    };
+    // 44.1 kHz BAP presets: now testable (their 8.163 / 10.884 ms SDU interval
+    // is handled in `sdu_interval_us`), appended after the real presets of their
+    // profile.
     let mut media = le_leaves(LE_MEDIA, "media", false, false);
-    media.extend(le_stub(&["441_1_2", "441_2_2"], "media"));
+    media.extend(le_leaves(&["441_1_2", "441_2_2"], "media", false, false));
     let mut lowlat = le_leaves(LE_LOWLAT, "lowlat", false, false);
-    lowlat.extend(le_stub(&["441_1_1", "441_2_1"], "lowlat"));
+    lowlat.extend(le_leaves(&["441_1_1", "441_2_1"], "lowlat", false, false));
     let balanced = le_leaves(LE_BALANCED, "balanced", false, false);
     let mut game = le_leaves(LE_GAME, "game", false, true);
     // The vendor game codec (experimental): its own preset "game_48", not a GMAP
@@ -688,12 +673,21 @@ mod tests {
         for id in ["le/balanced/16_1_3", "le/media/16_1_2", "le/media/8_2_2", "le/lowlat/8_1_1"] {
             assert!(!find(&tree, id).branch, "{id} should be a leaf");
         }
-        // 44.1 kHz presets are listed for completeness as not-yet-testable
-        // stubs under BAP Low Latency / High Reliability.
-        for id in ["le/lowlat/441_1_1", "le/lowlat/441_2_1", "le/media/441_1_2", "le/media/441_2_2"] {
+        // 44.1 kHz presets are now testable LC3 leaves under BAP Low Latency /
+        // High Reliability (their stretched SDU interval is handled downstream).
+        for (id, preset) in [
+            ("le/lowlat/441_1_1", "441_1_1"),
+            ("le/lowlat/441_2_1", "441_2_1"),
+            ("le/media/441_1_2", "441_1_2"),
+            ("le/media/441_2_2", "441_2_2"),
+        ] {
             let n = find(&tree, id);
             assert!(!n.branch, "{id} should be a leaf");
-            assert_eq!(n.target, Some(TestTarget::Stub), "{id} should be a stub");
+            assert_eq!(
+                n.target,
+                Some(TestTarget::Lc3 { preset: preset.into(), mic: false, game: false, mic_preset: None }),
+                "{id} should be testable",
+            );
         }
         // The game-duplex leaves carry a with-microphone game target naming the
         // paired `_gs` microphone, and a microphone colour beside the sink's; no
