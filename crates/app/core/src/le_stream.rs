@@ -253,6 +253,12 @@ pub struct LeStreamDetails {
     pub presentation_delay_us: u32,
     /// LC3's algorithmic delay, us ([`lc3_delay_us`])
     pub codec_delay_us: u32,
+    /// The microphone (source) preset in a duplex, "" with no microphone side,
+    /// and its frame / octets (0 then). The codec tester shows it next to the
+    /// sink preset so both applied directions are explicit.
+    pub mic_preset: String,
+    pub mic_frame_us: u32,
+    pub mic_octets: u32,
 }
 
 /// LC3's algorithmic delay: a frame and the look-ahead of its transform (4
@@ -288,6 +294,9 @@ impl LeStreamDetails {
             } else {
                 lc3_delay_us(plan.preset.frame_us.into())
             },
+            mic_preset: plan.source.as_ref().map(|s| s.preset.name.to_string()).unwrap_or_default(),
+            mic_frame_us: plan.source.as_ref().map_or(0, |s| u32::from(s.preset.frame_us)),
+            mic_octets: plan.source.as_ref().map_or(0, |s| u32::from(s.preset.octets)),
         }
     }
 }

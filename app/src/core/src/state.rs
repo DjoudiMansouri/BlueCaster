@@ -2289,7 +2289,29 @@ fn to_ipc_le_stream(d: &LeStreamDetails) -> LeStreamInfo {
         channel_shift_us: pipeline::le::channel_shift(),
         channel_balance_mdb: pipeline::le::channel_balance(),
         mono: pipeline::le::mono(),
+        mic_preset: d.mic_preset.clone(),
+        mic_frame_us: d.mic_frame_us,
+        mic_octets: d.mic_octets,
     }
+}
+
+/// The built-in LC3 preset catalogue with full QoS, for the codec tester's
+/// manual panel (its filters and preset picker). Built from the real engine
+/// table, so it never drifts from what actually streams.
+fn codec_preset_catalogue() -> Vec<ipc::CodecPresetQos> {
+    le_audio::presets::PresetTable::new()
+        .presets()
+        .iter()
+        .map(|p| ipc::CodecPresetQos {
+            name: p.name.to_string(),
+            rate_hz: p.sampling_hz,
+            frame_us: p.frame_us,
+            octets: p.octets,
+            rtn: p.rtn,
+            max_transport_latency_ms: p.max_transport_latency_ms,
+            presentation_delay_us: p.presentation_delay_us,
+        })
+        .collect()
 }
 
 /// The stream info with what an ABR encoder runs at now (the encode
@@ -9426,6 +9448,10 @@ impl CoreState {
                 self.codec_test_force_custom(&device, &test)?;
                 Ok(Value::Null)
             }
+            Method::CodecPresetCatalogue => {
+                self.developer_only()?;
+                Ok(json(&codec_preset_catalogue()))
+            }
             Method::CodecTestMark { device, target, verdict, played } => {
                 self.developer_only()?;
                 Ok(json(&self.codec_test_mark(&device, &target, verdict, played.as_deref())))
@@ -9830,6 +9856,17 @@ impl CoreState {
                     ipc::CodecAudioContext::Game => Some(CONTEXT_GAME),
                 }
             };
+        }
+        // Optionally drop the device's classic A2DP link first, so a dual-mode
+        // headset streams only the LE Audio test (its on-device codec readout
+        // then reflects LC3, not a parallel aptX link) — and some headphones
+        // answer LE connects only once the classic link is down.
+        if test.suppress_classic {
+            if let Some(addr) = bt_api::parse_addr(device) {
+                if let Some(h) = self.service.host() {
+                    h.release_classic_link(addr);
+                }
+            }
         }
         tracing::info!("codec tester: force custom {test:?} onto {device}");
         self.begin_stream(req, None);
@@ -12837,10 +12874,14 @@ mod tests {
             summary: "LC3 48 kHz 7.5 ms 75 octets (80 kbps/ch), 2 ch over 2 CIS, 48_3_gr".into(),
             presentation_delay_us: 10000,
             codec_delay_us: 11500,
+            mic_preset: "16_2_1".into(),
+            mic_frame_us: 10000,
+            mic_octets: 40,
         };
         let le = to_ipc_le_stream(&d);
         assert_eq!((le.presentation_delay_us, le.codec_delay_us), (10000, 11500));
         assert_eq!((le.preset.as_str(), le.frame_us, le.octets, le.cis, le.devices), ("48_3_gr", 7500, 75, 2, 2));
+        assert_eq!((le.mic_preset.as_str(), le.mic_frame_us, le.mic_octets), ("16_2_1", 10000, 40));
         assert!(le.low_latency);
         assert_eq!(le.summary, d.summary);
         assert_eq!(LE_CODEC, "LC3");

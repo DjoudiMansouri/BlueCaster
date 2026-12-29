@@ -57,4 +57,9 @@ channel_balance_mdb: number,
 /**
  * Both channels play the mix of the two (stream.set_mono)
  */
-mono: boolean, };
+mono: boolean, 
+/**
+ * The microphone (source) preset applied in a duplex, "" when there is no
+ * microphone side; its frame and octets below. 0 / "" from an older core.
+ */
+mic_preset: string, mic_frame_us: number, mic_octets: number, };

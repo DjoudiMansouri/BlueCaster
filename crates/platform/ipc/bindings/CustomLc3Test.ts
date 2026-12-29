@@ -6,6 +6,7 @@ import type { CustomLc3Qos } from "./CustomLc3Qos";
  * A manual codec test built field by field, outside the preset tree: a sink
  * (render) direction, a microphone (source) direction, or both (a duplex), each
  * with its full QoS, under one Audio Context. At least one direction is set; two
- * make a conversational duplex.
+ * make a conversational duplex. `suppress_classic` drops the device's classic
+ * A2DP link first, so a dual-mode headset streams only the LE Audio test.
  */
-export type CustomLc3Test = { sink?: CustomLc3Qos | null, mic?: CustomLc3Qos | null, audio_context: CodecAudioContext, };
+export type CustomLc3Test = { sink?: CustomLc3Qos | null, mic?: CustomLc3Qos | null, audio_context: CodecAudioContext, suppress_classic: boolean, };

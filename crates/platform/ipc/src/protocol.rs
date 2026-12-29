@@ -1077,6 +1077,14 @@ pub struct LeStreamInfo {
     /// Both channels play the mix of the two (stream.set_mono)
     #[serde(default)]
     pub mono: bool,
+    /// The microphone (source) preset applied in a duplex, "" when there is no
+    /// microphone side; its frame and octets below. 0 / "" from an older core.
+    #[serde(default)]
+    pub mic_preset: String,
+    #[serde(default)]
+    pub mic_frame_us: u32,
+    #[serde(default)]
+    pub mic_octets: u32,
 }
 
 /// The audio source of a stream
@@ -2870,7 +2878,8 @@ pub struct CustomLc3Qos {
 /// A manual codec test built field by field, outside the preset tree: a sink
 /// (render) direction, a microphone (source) direction, or both (a duplex), each
 /// with its full QoS, under one Audio Context. At least one direction is set; two
-/// make a conversational duplex.
+/// make a conversational duplex. `suppress_classic` drops the device's classic
+/// A2DP link first, so a dual-mode headset streams only the LE Audio test.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct CustomLc3Test {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2881,6 +2890,23 @@ pub struct CustomLc3Test {
     pub mic: Option<CustomLc3Qos>,
     #[serde(default)]
     pub audio_context: CodecAudioContext,
+    #[serde(default)]
+    pub suppress_classic: bool,
+}
+
+/// One LC3 preset of the built-in catalogue with its full QoS, for the codec
+/// tester's manual panel: the filters narrow this list down to the matching
+/// ready-made presets, and the chosen one fills the QoS fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CodecPresetQos {
+    /// The BAP / GMAP name ("24_2_1", "48_4_gr", ...).
+    pub name: String,
+    pub rate_hz: u32,
+    pub frame_us: u16,
+    pub octets: u16,
+    pub rtn: u8,
+    pub max_transport_latency_ms: u16,
+    pub presentation_delay_us: u32,
 }
 
 /// The adapter a scan ran on: VID:PID, the chip's name and the Windows
@@ -5662,6 +5688,10 @@ pub enum Method {
     /// frame, octets, RTN, transport latency and presentation delay. -> null
     #[serde(rename = "codec_test.force_custom")]
     CodecTestForceCustom { device: String, test: CustomLc3Test },
+    /// Codec tester: the built-in LC3 preset catalogue with full QoS, for the
+    /// manual panel's filters and preset picker. -> Vec<CodecPresetQos>
+    #[serde(rename = "codec_test.preset_catalogue")]
+    CodecPresetCatalogue,
     /// Codec tester: record a manual verdict for one target of `device` (the
     /// user's own "works" / "doesn't work" judgement from the tree's right-click
     /// menu). Sets the cell in the device's most recent scan. -> DeviceScans
@@ -7435,6 +7465,9 @@ mod tests {
                 channel_shift_us: -300,
                 channel_balance_mdb: 1500,
                 mono: true,
+                mic_preset: "16_2_1".into(),
+                mic_frame_us: 10000,
+                mic_octets: 40,
             }),
             ..info
         };
