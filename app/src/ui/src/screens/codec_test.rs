@@ -672,29 +672,18 @@ impl CodecTest {
                 cx,
             ));
         // The classic-A2DP option is run-wide, not a direction, so it sits on its
-        // own row: a small switch with its short label right beside it, the
-        // explanation as muted text below.
-        let suppress = div()
-            .flex()
-            .flex_col()
-            .gap(theme::S1)
-            .child(ui::check(
-                "manual-suppress-classic",
-                t("ui.codec_test.m_suppress"),
-                m.suppress_classic,
-                busy,
-                cx.listener(|this, v: &bool, _, cx| {
-                    this.manual.suppress_classic = *v;
-                    this.persist();
-                    cx.notify();
-                }),
-            ))
-            .child(
-                div()
-                    .text_size(theme::FS_SMALL)
-                    .text_color(palette.text_3)
-                    .child(ui::text(t("ui.codec_test.m_suppress_hint"))),
-            );
+        // own row: a small switch with its short label right beside it.
+        let suppress = ui::check(
+            "manual-suppress-classic",
+            t("ui.codec_test.m_suppress"),
+            m.suppress_classic,
+            busy,
+            cx.listener(|this, v: &bool, _, cx| {
+                this.manual.suppress_classic = *v;
+                this.persist();
+                cx.notify();
+            }),
+        );
         let context = div()
             .flex()
             .flex_col()

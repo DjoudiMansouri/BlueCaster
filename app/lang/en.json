@@ -1281,7 +1281,6 @@
   "ui.codec_test.m_pick": "Pick a preset …",
   "ui.codec_test.m_applied": "Applied presets",
   "ui.codec_test.m_suppress": "Drop A2DP",
-  "ui.codec_test.m_suppress_hint": "Close the device's classic link first so a dual-mode headset streams only this LE Audio test (its on-device codec readout then reflects LC3, not a parallel classic link).",
   "ui.codec_test.m_sink": "Sink (render)",
   "ui.codec_test.m_mic": "Microphone (source)",
   "ui.codec_test.m_rate": "Rate",
