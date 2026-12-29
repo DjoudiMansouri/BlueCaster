@@ -9606,6 +9606,15 @@ impl CoreState {
                         }
                     }
                 }
+                // Voice / call link live: the call codec (CVSD / mSBC over HFP,
+                // LC3-SWB over LE) is negotiated by definition — raise its own
+                // voice cell so a successful call test lights up, the parallel of
+                // the sink/classic records above.
+                if let Some(v) = &snap.stream.voice
+                    && ct::VOICE_CODECS.contains(&v.codec.as_str())
+                {
+                    ct::raise(&mut ct::voice_cell(&mut scan, &v.codec).verdict, ipc::CodecVerdict::Negotiated);
+                }
             }
         }
 
@@ -9794,6 +9803,21 @@ impl CoreState {
             if let Some(le) = req.le.as_mut() {
                 le.headset_mic = HeadsetMic::On;
                 le.mic_output = Some(wav);
+            }
+        }
+        // A forced classic voice codec is pinned on the request so it holds even
+        // when Auto-select is on: to_request leaves voice_codec None, and without
+        // this the AG renegotiates (a forced CVSD came up mSBC). LC3-SWB is an LE
+        // telephony codec, not an HFP one, so it is left to the LE path above.
+        if let ipc::CodecTestTarget::Voice { codec } = target {
+            let key = codec.trim().to_ascii_lowercase();
+            if key != "lc3_swb" {
+                req.voice_codec = bluecaster_core::VoiceCodec::from_name(&key);
+                // Present a virtual active call so the headset enters call mode
+                // and plays the forced codec on its speaker (opening the SCO
+                // alone leaves the call indicator at 0 — the headset stays idle
+                // and silent, only its microphone streams).
+                req.voice_as_call = true;
             }
         }
         // Test exactly the forced preset: no descent to another codec, so the

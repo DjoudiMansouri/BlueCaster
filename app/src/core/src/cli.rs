@@ -1722,6 +1722,9 @@ fn run_command(args: &[String]) -> i32 {
         headset_mic: if a.headset_mic_toggle.is_empty() { a.headset_mic } else { HeadsetMic::Off },
         mic_output: a.mic_output.clone(),
         voice_codec: a.voice_codec,
+        // The virtual active call is the codec tester's doing; the command line
+        // uses the real headset-mic path (no simulated call).
+        voice_as_call: false,
         mic_processing: a.mic_processing,
     };
     request.set_sbc_frame(a.sbc);

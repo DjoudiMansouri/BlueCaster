@@ -452,6 +452,25 @@ impl Stack {
         status
     }
 
+    /// Presents a virtual active call on the AG (network registered, an
+    /// outgoing call driven to established), setting the "call" indicator to
+    /// one. A headset routes the SCO downlink to its speaker and shows a call
+    /// only in call mode; opening the audio connection alone leaves it idle.
+    /// Paired with [`Stack::hfp_ag_call_end`]. Used by the codec tester's
+    /// voice test so the forced call codec is actually heard.
+    pub fn hfp_ag_call_start(&self) {
+        // SAFETY: on the BTstack thread after hfp_ag_init.
+        unsafe { ffi::bluecaster_hfp_ag_call_start() };
+        tracing::debug!(target: "btstack", "hfp_ag_call_start (virtual active call)");
+    }
+
+    /// Ends the virtual call from [`Stack::hfp_ag_call_start`] ("call" -> 0).
+    pub fn hfp_ag_call_end(&self) {
+        // SAFETY: on the BTstack thread after hfp_ag_init.
+        unsafe { ffi::bluecaster_hfp_ag_call_end() };
+        tracing::debug!(target: "btstack", "hfp_ag_call_end");
+    }
+
     /// Why the HFP AG on `acl` sends nothing, for the log: its state,
     /// codecs state, command, OK pending, audio connection asked for,
     /// RFCOMM / ACL can send, HCI packet buffer taken, response pending.

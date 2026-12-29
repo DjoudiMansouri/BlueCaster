@@ -1026,6 +1026,7 @@ impl Profile {
             headset_mic: HeadsetMic::Off,
             mic_output: None,
             voice_codec: None,
+            voice_as_call: false,
             mic_processing: self.mic_processing,
         })
     }

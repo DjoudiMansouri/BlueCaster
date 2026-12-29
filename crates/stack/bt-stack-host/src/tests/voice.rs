@@ -41,7 +41,7 @@ fn every_call_says_why_there_is_no_voice_link() {
         let (_fake, host) = start_voice(voice, sco);
         host.voice_codec(Some(2));
         assert_eq!((host.voice_enabled(), host.voice_check()), (voice, Err(why)));
-        assert_eq!(host.voice_start(Box::new(Silence), Box::new(Silence)), Err(why));
+        assert_eq!(host.voice_start(Box::new(Silence), Box::new(Silence), false), Err(why));
         let none_open = if voice { HostError::NotConnected } else { why };
         assert_eq!(host.voice_attach(Box::new(Silence), Box::new(Silence)), Err(none_open));
         assert_eq!(host.voice_stop(), if voice { Ok(()) } else { Err(why) });
@@ -97,7 +97,7 @@ impl Session {
     /// The headphones need a moment before
     fn asks(&self) {
         until("ready for a voice link", || self.host.voice_check().is_ok());
-        assert_eq!(self.host.voice_start(Box::new(self.call.clone()), Box::new(self.call.clone())), Ok(()));
+        assert_eq!(self.host.voice_start(Box::new(self.call.clone()), Box::new(self.call.clone()), false), Ok(()));
     }
 
     fn next(&self) -> VoiceEvent {

@@ -2118,11 +2118,11 @@ impl BtHost {
     /// [`VoiceEvent::Established`] until [`VoiceEvent::Released`] or
     /// [`BtHost::voice_stop`]. The result of the connection comes as
     /// [`HostEvent::Voice`].
-    pub fn voice_start(&self, tx: Box<dyn VoiceTx>, rx: Box<dyn VoiceRx>) -> Result<(), HostError> {
+    pub fn voice_start(&self, tx: Box<dyn VoiceTx>, rx: Box<dyn VoiceRx>, as_call: bool) -> Result<(), HostError> {
         self.call(JOB_TIMEOUT, move |app, s| {
             let enabled = app.setup.voice;
             let acl = app.hfp_acl;
-            app.voice.start(s, enabled, acl, tx, rx)
+            app.voice.start(s, enabled, acl, tx, rx, as_call)
         })
         .unwrap_or(Err(HostError::NoAnswer))
     }
