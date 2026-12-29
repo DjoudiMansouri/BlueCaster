@@ -123,6 +123,9 @@ pub fn merge_scan(device: &mut DeviceScans, scan: CodecScan) {
         for c in &old.classic {
             raise(&mut classic_cell(slot, &c.codec).verdict, c.verdict);
         }
+        for c in &old.voice {
+            raise(&mut voice_cell(slot, &c.codec).verdict, c.verdict);
+        }
     } else {
         device.scans.push(scan);
     }
@@ -142,6 +145,9 @@ pub fn reset_device(device: &mut DeviceScans) {
         }
         for c in &mut scan.classic {
             c.verdict = CodecVerdict::Declared;
+        }
+        for c in &mut scan.voice {
+            c.verdict = CodecVerdict::Untested;
         }
     }
 }
@@ -181,6 +187,11 @@ pub fn reset_targets(device: &mut DeviceScans, targets: &[CodecTestTarget]) {
         for c in &mut scan.classic {
             if targets.iter().any(|t| matches!(t, CodecTestTarget::Classic { codec } if *codec == c.codec)) {
                 c.verdict = CodecVerdict::Declared;
+            }
+        }
+        for c in &mut scan.voice {
+            if targets.iter().any(|t| matches!(t, CodecTestTarget::Voice { codec } if *codec == c.codec)) {
+                c.verdict = CodecVerdict::Untested;
             }
         }
     }
@@ -300,6 +311,12 @@ pub fn declared_scan(
         .iter()
         .map(|codec| CodecClassicCell { codec: codec.clone(), verdict: CodecVerdict::Declared })
         .collect();
+    // Voice/call codecs are not advertised in PACS/GATT, so there is no
+    // declared baseline — the catalogue is fixed and starts Untested.
+    let voice = VOICE_CODECS
+        .iter()
+        .map(|codec| CodecClassicCell { codec: (*codec).into(), verdict: CodecVerdict::Untested })
+        .collect();
     CodecScan {
         adapter,
         fingerprint,
@@ -307,10 +324,15 @@ pub fn declared_scan(
         timestamp_ms: now_ms(),
         lc3,
         classic,
+        voice,
         declared_sink_presets: sink_presets,
         declared_source_presets: source_presets,
     }
 }
+
+/// The voice/call codecs the tester lists, by key (CVSD, mSBC classic HFP and
+/// LC3-SWB LE telephony).
+pub const VOICE_CODECS: [&str; 3] = ["cvsd", "msbc", "lc3_swb"];
 
 /// Finds (or inserts, as `Untested`) an LC3 cell in a scan and returns it. A
 /// cell is identified by `(preset, mic, game, mic_preset)`, so one sink can hold
@@ -348,6 +370,15 @@ pub fn classic_cell<'a>(scan: &'a mut CodecScan, codec: &str) -> &'a mut CodecCl
     }
     scan.classic.push(CodecClassicCell { codec: codec.into(), verdict: CodecVerdict::Untested });
     scan.classic.last_mut().expect("just pushed")
+}
+
+/// Finds (or inserts, as `Untested`) a voice/call-codec cell in a scan.
+pub fn voice_cell<'a>(scan: &'a mut CodecScan, codec: &str) -> &'a mut CodecClassicCell {
+    if let Some(i) = scan.voice.iter().position(|c| c.codec == codec) {
+        return &mut scan.voice[i];
+    }
+    scan.voice.push(CodecClassicCell { codec: codec.into(), verdict: CodecVerdict::Untested });
+    scan.voice.last_mut().expect("just pushed")
 }
 
 // ---- L2 negotiation (milestone 3) --------------------------------------

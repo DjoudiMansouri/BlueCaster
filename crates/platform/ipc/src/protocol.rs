@@ -2864,6 +2864,10 @@ pub enum CodecTestTarget {
         #[serde(default)]
         audio_context: CodecAudioContext,
     },
+    /// Classic/LE voice (call) codec, by key ("cvsd", "msbc", "lc3_swb"). The
+    /// test brings up the call link with the codec and plays the signal on the
+    /// downlink; the microphone (uplink) is opened but not judged.
+    Voice { codec: String },
 }
 
 /// One direction's full LC3 QoS for a manual ("build any variant") codec test:
@@ -2991,6 +2995,9 @@ pub struct CodecScan {
     /// The classic A2DP codecs.
     #[serde(default)]
     pub classic: Vec<CodecClassicCell>,
+    /// The voice/call codecs ("cvsd", "msbc", "lc3_swb").
+    #[serde(default)]
+    pub voice: Vec<CodecClassicCell>,
     /// The sink LC3 presets the device declared (L1).
     #[serde(default)]
     pub declared_sink_presets: Vec<String>,

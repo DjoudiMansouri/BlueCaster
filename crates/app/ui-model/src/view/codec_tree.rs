@@ -11,7 +11,7 @@
 
 use ipc::CodecTestStore;
 
-use crate::view::codec_test::{RollupColor, classic_rollup, lc3_mic_rollup, lc3_rollup};
+use crate::view::codec_test::{RollupColor, classic_rollup, lc3_mic_rollup, lc3_rollup, voice_rollup};
 
 /// What a leaf tests: a specific classic codec, voice codec, or LC3 preset.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -387,6 +387,7 @@ fn fold<I: IntoIterator<Item = RollupColor>>(colors: I) -> RollupColor {
 pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_mode: bool) -> Vec<CodecNode> {
     let device = store.devices.get(&identity.trim().to_uppercase());
     let classic_color = |key: &str| device.map_or(RollupColor::Grey, |d| classic_rollup(d, key));
+    let voice_color = |key: &str| device.map_or(RollupColor::Grey, |d| voice_rollup(d, key));
     let lc3_color = |preset: &str, mic: bool, game: bool, mic_preset: Option<&str>| {
         device.map_or(RollupColor::Grey, |d| lc3_rollup(d, preset, mic, game, mic_preset))
     };
@@ -437,10 +438,9 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
     out.push(branch("classic", "Classic (A2DP)", 0, fold(classic.iter().map(|n| n.color))));
     out.extend(classic);
 
-    // Voice / call (classic). These are the microphone (call) codecs; the
-    // tester has no force path for the SCO/HFP side yet, so the leaves are
-    // present (the list stays complete) but mark themselves not-yet-testable
-    // and read grey. The call/mic test is a later stage.
+    // Voice / call codecs (classic HFP CVSD / mSBC, LE telephony LC3-SWB). The
+    // test brings up the call link with the codec and plays the signal on the
+    // downlink; the microphone is opened but not judged.
     let voice: Vec<CodecNode> = VOICE
         .iter()
         .map(|(key, name)| {
@@ -448,8 +448,8 @@ pub fn codec_tree(store: &CodecTestStore, identity: &str, dev_mode: bool, game_m
                 format!("voice/{key}"),
                 (*name).into(),
                 1,
-                RollupColor::Grey,
-                "call / mic codec — test not wired yet".into(),
+                voice_color(key),
+                "call codec — downlink only".into(),
                 TestTarget::Voice((*key).into()),
             )
         })
@@ -620,6 +620,7 @@ mod tests {
                 .into_iter()
                 .map(|(codec, verdict)| CodecClassicCell { codec: codec.into(), verdict })
                 .collect(),
+            voice: Vec::new(),
             declared_sink_presets: Vec::new(),
             declared_source_presets: Vec::new(),
         };

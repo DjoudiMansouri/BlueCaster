@@ -9647,6 +9647,11 @@ impl CoreState {
                     ipc::CodecAudioContext::Game => Some(CONTEXT_GAME),
                 },
                 ipc::CodecTestTarget::Classic { .. } => None,
+                // LC3-SWB is an LE telephony codec: Conversational. Classic
+                // voice codecs (CVSD / mSBC) have no LE context.
+                ipc::CodecTestTarget::Voice { codec } => {
+                    codec.trim().eq_ignore_ascii_case("lc3_swb").then_some(CONTEXT_CONVERSATIONAL)
+                }
             }
         }
         let settings = self.service.settings();
@@ -9739,6 +9744,28 @@ impl CoreState {
                     p.le_call_preset = String::new();
                 }
             }
+            ipc::CodecTestTarget::Voice { codec } => {
+                let key = codec.trim().to_ascii_lowercase();
+                p.hearing_aid = false;
+                if key == "lc3_swb" {
+                    // LE Audio super-wideband telephony: a 32 kHz LC3 duplex in
+                    // the Conversational context (the sink rendered while the
+                    // source ASE — the call microphone — captures).
+                    p.le_audio = true;
+                    p.le_preset = "32_2_1".into();
+                    p.le_mic_preset = "32_2_1".into();
+                    p.le_call_preset = String::new();
+                } else {
+                    // Classic HFP: force the SCO voice codec (CVSD / mSBC). The
+                    // call link comes up when the microphone opens below.
+                    p.le_audio = false;
+                    p.voice_codec = key;
+                }
+                // Open the headset microphone so the call link is established;
+                // its audio goes to a throwaway WAV (never judged — the test
+                // checks only that the call codec plays on the downlink).
+                p.headset_mic = "on".into();
+            }
         }
         if p.capture_mode.trim().is_empty() {
             p.capture_mode = "loopback".into();
@@ -9749,14 +9776,25 @@ impl CoreState {
         req.developer_codecs = settings.developer_codecs();
         req.source = settings.source_in_force(req.source);
         req.mute_output = settings.mutes_output();
-        // Keep the microphone up for any test with the microphone — a game
-        // duplex (the sink exercised in the real duplex) or a microphone
-        // (source) test (the source ASE on its own). Its audio goes to a
-        // throwaway WAV — MicTarget::Wav never conflicts with the loopback
-        // source and needs no output device.
-        if let Some(le) = req.le.as_mut().filter(|_| matches!(target, ipc::CodecTestTarget::Lc3 { mic: true, .. })) {
-            le.headset_mic = HeadsetMic::On;
-            le.mic_output = Some(dir.join("codec_test_mic.wav").to_string_lossy().into_owned());
+        // Keep the microphone up for any test that needs the call/source link —
+        // an LC3 microphone/game duplex, or a voice (call) codec test, which
+        // brings up the HFP SCO / LE call link by opening the microphone. Its
+        // audio goes to a throwaway WAV — MicTarget::Wav never conflicts with
+        // the loopback source and needs no output device, and the voice test
+        // never judges it (downlink-only).
+        let wants_mic =
+            matches!(target, ipc::CodecTestTarget::Lc3 { mic: true, .. } | ipc::CodecTestTarget::Voice { .. });
+        if wants_mic {
+            let wav = dir.join("codec_test_mic.wav").to_string_lossy().into_owned();
+            // Classic (HFP) path: the request's own headset mode drives the SCO
+            // voice link with the forced voice_codec.
+            req.headset_mic = HeadsetMic::On;
+            req.mic_output = Some(wav.clone());
+            // LE path: the microphone is on the LeRequest instead.
+            if let Some(le) = req.le.as_mut() {
+                le.headset_mic = HeadsetMic::On;
+                le.mic_output = Some(wav);
+            }
         }
         // Test exactly the forced preset: no descent to another codec, so the
         // user hears and the tree records only the codec under test (a forced
@@ -9903,7 +9941,7 @@ impl CoreState {
                     ipc::CodecTestTarget::Lc3 { preset, mic, game, .. } => {
                         !*mic && !*game && scan.declared_sink_presets.iter().any(|p| p == preset)
                     }
-                    ipc::CodecTestTarget::Classic { .. } => false,
+                    ipc::CodecTestTarget::Classic { .. } | ipc::CodecTestTarget::Voice { .. } => false,
                 };
                 if advertised { ipc::CodecVerdict::Declared } else { verdict }
             } else {
@@ -9911,6 +9949,7 @@ impl CoreState {
             };
             match target {
                 ipc::CodecTestTarget::Classic { codec } => ct::classic_cell(scan, codec).verdict = resolved,
+                ipc::CodecTestTarget::Voice { codec } => ct::voice_cell(scan, codec).verdict = resolved,
                 ipc::CodecTestTarget::Lc3 { preset, mic, game, mic_preset, .. } => {
                     let cell = ct::lc3_cell(scan, preset, *mic, *game, mic_preset.as_deref());
                     cell.verdict = resolved;

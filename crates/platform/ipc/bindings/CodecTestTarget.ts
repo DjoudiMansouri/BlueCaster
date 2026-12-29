@@ -5,4 +5,4 @@ import type { CodecAudioContext } from "./CodecAudioContext";
  * What the codec tester forces for a single manual test: one classic A2DP
  * codec, or one LE Audio LC3 preset.
  */
-export type CodecTestTarget = { "kind": "classic", codec: string, } | { "kind": "lc3", preset: string, mic: boolean, game: boolean, mic_preset?: string | null, audio_context: CodecAudioContext, };
+export type CodecTestTarget = { "kind": "classic", codec: string, } | { "kind": "lc3", preset: string, mic: boolean, game: boolean, mic_preset?: string | null, audio_context: CodecAudioContext, } | { "kind": "voice", codec: string, };

@@ -1315,7 +1315,8 @@ impl CodecTest {
                 let audio_context = self.effective_context(branch);
                 Some(CodecTestTarget::Lc3 { preset, mic, game, mic_preset, audio_context })
             }
-            TestTarget::Voice(_) | TestTarget::Stub => None,
+            TestTarget::Voice(codec) => Some(CodecTestTarget::Voice { codec }),
+            TestTarget::Stub => None,
         }
     }
 
@@ -1341,6 +1342,11 @@ impl CodecTest {
             CodecTestTarget::Classic { codec } => {
                 info.le.is_none()
                     && ui_model::view::codec_tree::classic_codec_name(codec).is_some_and(|name| info.codec == name)
+            }
+            // Voice: the call link reports its codec key ("cvsd" / "msbc" /
+            // "lc3_swb") in VoiceStatus once the SCO / LE call link is up.
+            CodecTestTarget::Voice { codec } => {
+                snap.stream.voice.as_ref().is_some_and(|v| v.codec.eq_ignore_ascii_case(codec))
             }
         }
     }
@@ -1507,7 +1513,8 @@ impl CodecTest {
                     TestTarget::Lc3 { preset, mic, game, mic_preset } => {
                         CodecTestTarget::Lc3 { preset, mic, game, mic_preset, audio_context }
                     }
-                    TestTarget::Voice(_) | TestTarget::Stub => return None,
+                    TestTarget::Voice(codec) => CodecTestTarget::Voice { codec },
+                    TestTarget::Stub => return None,
                 };
                 Some((n.id, target, n.color))
             })

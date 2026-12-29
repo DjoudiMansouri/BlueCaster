@@ -171,6 +171,17 @@ pub fn classic_rollup(device: &DeviceScans, codec: &str) -> RollupColor {
     t.color()
 }
 
+/// The rollup colour of a voice/call codec across a device's scans.
+pub fn voice_rollup(device: &DeviceScans, codec: &str) -> RollupColor {
+    let mut t = Tally::default();
+    for scan in &device.scans {
+        if let Some(c) = scan.voice.iter().find(|c| c.codec == codec) {
+            t.add(c.verdict);
+        }
+    }
+    t.color()
+}
+
 /// The rollup colour of an LC3 preset for the TWS/Measure codec highlight:
 /// the preset in its plainest form (mic off, game off) across the device's
 /// scans.
@@ -293,6 +304,7 @@ mod tests {
                 .into_iter()
                 .map(|(codec, verdict)| CodecClassicCell { codec: codec.into(), verdict })
                 .collect(),
+            voice: Vec::new(),
             declared_sink_presets: Vec::new(),
             declared_source_presets: Vec::new(),
         }

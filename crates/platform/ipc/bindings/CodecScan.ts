@@ -29,6 +29,10 @@ lc3: Array<CodecMatrixCell>,
  */
 classic: Array<CodecClassicCell>, 
 /**
+ * The voice/call codecs ("cvsd", "msbc", "lc3_swb").
+ */
+voice: Array<CodecClassicCell>, 
+/**
  * The sink LC3 presets the device declared (L1).
  */
 declared_sink_presets: Array<string>, 
