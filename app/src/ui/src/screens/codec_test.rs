@@ -34,46 +34,108 @@ use crate::core::Core;
 use crate::theme::{self, ActivePalette as _};
 use crate::ui::{self, BannerKind, ButtonKind, Choice, menu_command};
 
-/// One direction's full LC3 QoS in the manual panel (the "build any variant"
-/// test): every value the stream plan would otherwise take from a named preset.
+/// One direction's QoS in the manual panel: each value is `Some` (a concrete
+/// setting / filter) or `None` ("Any"). When every field is `Some` the panel
+/// forces that exact custom QoS (the "build any variant" mode); otherwise the
+/// set fields filter the built-in catalogue down to the matching ready-made
+/// presets ("24_2_1" ...), and the chosen one is forced.
 #[derive(Clone, Copy, PartialEq)]
-struct ManualQos {
-    rate_hz: u32,
-    frame_us: u16,
-    octets: u16,
-    rtn: u8,
-    mtl_ms: u16,
-    pd_us: u32,
+struct QosFilter {
+    rate_hz: Option<u32>,
+    frame_us: Option<u16>,
+    octets: Option<u16>,
+    rtn: Option<u8>,
+    mtl_ms: Option<u16>,
+    pd_us: Option<u32>,
 }
 
-impl Default for ManualQos {
-    fn default() -> Self {
-        // A plain 48 kHz / 10 ms music-ish LC3 to start from (≈ 48_4 music).
-        ManualQos { rate_hz: 48_000, frame_us: 10_000, octets: 120, rtn: 5, mtl_ms: 20, pd_us: 40_000 }
+impl QosFilter {
+    /// Every field set: force this exact QoS (the custom mode).
+    fn all_set(&self) -> bool {
+        self.rate_hz.is_some()
+            && self.frame_us.is_some()
+            && self.octets.is_some()
+            && self.rtn.is_some()
+            && self.mtl_ms.is_some()
+            && self.pd_us.is_some()
+    }
+
+    /// A catalogue preset matches when every set (non-`None`) field equals the
+    /// preset's.
+    fn matches(&self, p: &ipc::CodecPresetQos) -> bool {
+        self.rate_hz.is_none_or(|v| v == p.rate_hz)
+            && self.frame_us.is_none_or(|v| v == p.frame_us)
+            && self.octets.is_none_or(|v| v == p.octets)
+            && self.rtn.is_none_or(|v| v == p.rtn)
+            && self.mtl_ms.is_none_or(|v| v == p.max_transport_latency_ms)
+            && self.pd_us.is_none_or(|v| v == p.presentation_delay_us)
+    }
+
+    /// The exact QoS when every field is set (the custom mode).
+    fn to_qos(self) -> Option<ipc::CustomLc3Qos> {
+        Some(ipc::CustomLc3Qos {
+            rate_hz: self.rate_hz?,
+            frame_us: self.frame_us?,
+            octets: self.octets?,
+            rtn: self.rtn?,
+            max_transport_latency_ms: self.mtl_ms?,
+            presentation_delay_us: self.pd_us?,
+        })
     }
 }
 
-/// The manual codec test built field by field (outside the preset tree): a sink
-/// (render) direction, a microphone (source) direction, or both (a duplex), each
-/// with its full QoS, under one Audio Context. Kept in the tab state.
-#[derive(Clone, Copy, PartialEq)]
+impl Default for QosFilter {
+    fn default() -> Self {
+        // Fully concrete by default (a plain 48 kHz / 10 ms music LC3), so the
+        // panel starts in the exact-custom mode; set a field to "Any" to pick a
+        // ready-made preset by filter instead.
+        QosFilter {
+            rate_hz: Some(48_000),
+            frame_us: Some(10_000),
+            octets: Some(120),
+            rtn: Some(5),
+            mtl_ms: Some(20),
+            pd_us: Some(40_000),
+        }
+    }
+}
+
+/// The manual codec test: a sink (render) direction, a microphone (source)
+/// direction, or both (a duplex), each a [`QosFilter`] plus the ready-made
+/// preset chosen when its filter is not fully set; under one Audio Context, and
+/// optionally with the device's classic A2DP link dropped first. Kept in the tab
+/// state.
+#[derive(Clone, PartialEq)]
 struct ManualTest {
     sink_on: bool,
-    sink: ManualQos,
+    sink: QosFilter,
+    sink_preset: String,
     mic_on: bool,
-    mic: ManualQos,
+    mic: QosFilter,
+    mic_preset: String,
     context: CodecAudioContext,
+    suppress_classic: bool,
 }
 
 impl Default for ManualTest {
     fn default() -> Self {
         ManualTest {
             sink_on: true,
-            sink: ManualQos::default(),
+            sink: QosFilter::default(),
+            sink_preset: String::new(),
             mic_on: false,
             // A 16 kHz voice-ish microphone to start from.
-            mic: ManualQos { rate_hz: 16_000, frame_us: 10_000, octets: 40, rtn: 5, mtl_ms: 20, pd_us: 40_000 },
+            mic: QosFilter {
+                rate_hz: Some(16_000),
+                frame_us: Some(10_000),
+                octets: Some(40),
+                rtn: Some(5),
+                mtl_ms: Some(20),
+                pd_us: Some(40_000),
+            },
+            mic_preset: String::new(),
             context: CodecAudioContext::Auto,
+            suppress_classic: false,
         }
     }
 }
@@ -179,9 +241,12 @@ pub struct CodecTest {
     /// absent (or `Auto`) keeps the context typical for that profile. Stamped
     /// onto each forced LC3 target so the sink streams under it.
     contexts: BTreeMap<String, CodecAudioContext>,
-    /// The manual QoS panel's current configuration (the "build any variant"
-    /// test outside the tree): what Run forces.
+    /// The manual QoS panel's current configuration (the filters, chosen
+    /// presets, Audio Context and A2DP option): what Run forces.
     manual: ManualTest,
+    /// The built-in LC3 preset catalogue with full QoS, fetched once: the manual
+    /// panel's filters narrow it to the matching ready-made presets.
+    catalogue: Vec<ipc::CodecPresetQos>,
     /// A scan or a playback request is under way.
     busy: bool,
     /// The L3 test signal is playing.
@@ -218,6 +283,7 @@ impl CodecTest {
             selected: None,
             contexts: BTreeMap::new(),
             manual: ManualTest::default(),
+            catalogue: Vec::new(),
             busy: false,
             playing: false,
             menu: None,
@@ -240,7 +306,23 @@ impl CodecTest {
         }
         this.pick_default_device(cx);
         this.reload_store(cx);
+        this.load_catalogue(cx);
         this
+    }
+
+    /// Fetch the built-in LC3 preset catalogue once (the manual panel's filters
+    /// narrow it to the matching ready-made presets).
+    fn load_catalogue(&self, cx: &mut Context<Self>) {
+        let task = app::run(app::request::<Vec<ipc::CodecPresetQos>>(Method::CodecPresetCatalogue, cx), cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            if let Some(cat) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.catalogue = cat;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Keep the tab state for the next instance (see [`SavedUi`]).
@@ -251,7 +333,7 @@ impl CodecTest {
             collapsed: self.collapsed.clone(),
             selected: self.selected.clone(),
             contexts: self.contexts.clone(),
-            manual: self.manual,
+            manual: self.manual.clone(),
         });
     }
 
@@ -293,32 +375,21 @@ impl CodecTest {
         if self.device.is_empty() || self.busy {
             return;
         }
-        let m = self.manual;
-        if !m.sink_on && !m.mic_on {
+        let m = self.manual.clone();
+        let sink = self.dir_qos(m.sink_on, &m.sink, &m.sink_preset);
+        let mic = self.dir_qos(m.mic_on, &m.mic, &m.mic_preset);
+        if sink.is_none() && mic.is_none() {
             return;
         }
-        let qos = |q: &ManualQos| ipc::CustomLc3Qos {
-            rate_hz: q.rate_hz,
-            frame_us: q.frame_us,
-            octets: q.octets,
-            rtn: q.rtn,
-            max_transport_latency_ms: q.mtl_ms,
-            presentation_delay_us: q.pd_us,
-        };
-        let test = ipc::CustomLc3Test {
-            sink: m.sink_on.then(|| qos(&m.sink)),
-            mic: m.mic_on.then(|| qos(&m.mic)),
-            audio_context: m.context,
-        };
+        let test = ipc::CustomLc3Test { sink, mic, audio_context: m.context, suppress_classic: m.suppress_classic };
         let resume_tone = self.playing;
         self.busy = true;
         // The stream restart clears the tone; reflect that until it is resumed.
         self.playing = false;
         cx.notify();
-        let device = self.device.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let Ok(force) = this.update(cx, |_, cx| {
-                let (device, test) = (device.clone(), test);
+            let Ok(force) = this.update(cx, |this, cx| {
+                let device = this.device.clone();
                 app::run(app::request::<serde_json::Value>(Method::CodecTestForceCustom { device, test }, cx), cx)
             }) else {
                 return;
@@ -346,27 +417,98 @@ impl CodecTest {
         .detach();
     }
 
-    /// A compact one-line summary of a manual direction's QoS, for the Run hint.
-    fn manual_qos_summary(q: &ManualQos) -> String {
-        format!(
-            "{} · {} ms · {} B · rtn {} · {} ms · pd {} ms",
-            khz_label(q.rate_hz),
-            q.frame_us / 1000,
-            q.octets,
-            q.rtn,
-            q.mtl_ms,
-            q.pd_us / 1000,
-        )
+    /// The QoS to force for one direction: the exact filter when every field is
+    /// set (the custom mode), else the chosen catalogue preset while it still
+    /// matches the filter. `None` when the direction is off or underspecified
+    /// (some field "Any" and no matching preset picked).
+    fn dir_qos(&self, on: bool, f: &QosFilter, preset: &str) -> Option<ipc::CustomLc3Qos> {
+        if !on {
+            return None;
+        }
+        if f.all_set() {
+            return f.to_qos();
+        }
+        self.catalogue.iter().find(|p| p.name == preset && f.matches(p)).map(|p| ipc::CustomLc3Qos {
+            rate_hz: p.rate_hz,
+            frame_us: p.frame_us,
+            octets: p.octets,
+            rtn: p.rtn,
+            max_transport_latency_ms: p.max_transport_latency_ms,
+            presentation_delay_us: p.presentation_delay_us,
+        })
     }
 
-    /// The six QoS dropdowns of one manual direction (sink or microphone),
-    /// laid out in a wrapping row. Each writes straight back into `self.manual`.
+    /// After a filter field changes, drop a chosen preset that no longer matches
+    /// it (so the picker and the force stay consistent).
+    fn revalidate_preset(&mut self, is_mic: bool) {
+        let (f, preset) = if is_mic {
+            (self.manual.mic, self.manual.mic_preset.clone())
+        } else {
+            (self.manual.sink, self.manual.sink_preset.clone())
+        };
+        if !preset.is_empty() && !self.catalogue.iter().any(|p| p.name == preset && f.matches(p)) {
+            if is_mic {
+                self.manual.mic_preset.clear();
+            } else {
+                self.manual.sink_preset.clear();
+            }
+        }
+    }
+
+    /// The applied sink and microphone presets of the current LE stream, for the
+    /// panel's explicit read-out: each with the standard catalogue name it maps
+    /// to (when a custom one streamed) and its frame / octets / presentation
+    /// delay. `None` when nothing LE is streaming.
+    fn applied_presets(&self, cx: &Context<Self>) -> Option<String> {
+        let snap = self.core.read(cx).snap()?;
+        if snap.stream.state != ipc::StreamState::Streaming {
+            return None;
+        }
+        let le = snap.stream.info.as_ref()?.le.as_ref()?;
+        if le.preset.is_empty() {
+            return None;
+        }
+        // The standard catalogue name for a custom preset, by frame + octets.
+        let std = |frame_us: u32, octets: u32, applied: &str| {
+            self.catalogue
+                .iter()
+                .find(|p| u32::from(p.frame_us) == frame_us && u32::from(p.octets) == octets && p.name != applied)
+                .map(|p| format!(" (≈ {})", p.name))
+                .unwrap_or_default()
+        };
+        let mut line = format!(
+            "{}: {}{} · {} · {} B · pd {} ms",
+            t("ui.codec_test.m_sink"),
+            le.preset,
+            std(le.frame_us, le.octets, &le.preset),
+            frame_ms_label(le.frame_us as u16),
+            le.octets,
+            le.presentation_delay_us / 1000,
+        );
+        if !le.mic_preset.is_empty() {
+            line.push_str(&format!(
+                "    +    {}: {}{} · {} · {} B",
+                t("ui.codec_test.m_mic"),
+                le.mic_preset,
+                std(le.mic_frame_us, le.mic_octets, &le.mic_preset),
+                frame_ms_label(le.mic_frame_us as u16),
+                le.mic_octets,
+            ));
+        }
+        Some(line)
+    }
+
+    /// One manual direction (sink or microphone): the six QoS filter dropdowns
+    /// (each "Any" or a concrete value) laid out in a wrapping row and, when the
+    /// filter is not fully set, the matching ready-made preset picker below. Each
+    /// control writes straight back into `self.manual`.
     fn manual_qos_row(&self, is_mic: bool, palette: theme::Palette, cx: &mut Context<Self>) -> Div {
-        let q = if is_mic { self.manual.mic } else { self.manual.sink };
+        let f = if is_mic { self.manual.mic } else { self.manual.sink };
+        let preset = if is_mic { self.manual.mic_preset.clone() } else { self.manual.sink_preset.clone() };
         let busy = self.busy;
         let dir = if is_mic { "mic" } else { "sink" };
         let label = |key: &str| div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(t(key)));
-        div()
+        let row = div()
             .flex()
             .flex_wrap()
             .gap_x(theme::S3)
@@ -375,12 +517,13 @@ impl CodecTest {
                 ui::select_labelled(
                     format!("manual-{dir}-rate"),
                     t("ui.codec_test.m_rate"),
-                    &q.rate_hz,
+                    &f.rate_hz,
                     rate_choices(),
                     busy,
-                    cx.listener(move |this, v: &u32, _, cx| {
+                    cx.listener(move |this, v: &Option<u32>, _, cx| {
                         let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
                         d.rate_hz = *v;
+                        this.revalidate_preset(is_mic);
                         this.persist();
                         cx.notify();
                     }),
@@ -390,12 +533,13 @@ impl CodecTest {
                 ui::select_labelled(
                     format!("manual-{dir}-frame"),
                     t("ui.codec_test.m_frame"),
-                    &q.frame_us,
+                    &f.frame_us,
                     frame_choices(),
                     busy,
-                    cx.listener(move |this, v: &u16, _, cx| {
+                    cx.listener(move |this, v: &Option<u16>, _, cx| {
                         let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
                         d.frame_us = *v;
+                        this.revalidate_preset(is_mic);
                         this.persist();
                         cx.notify();
                     }),
@@ -405,12 +549,13 @@ impl CodecTest {
                 ui::select_labelled(
                     format!("manual-{dir}-octets"),
                     t("ui.codec_test.m_octets"),
-                    &q.octets,
+                    &f.octets,
                     octets_choices(),
                     busy,
-                    cx.listener(move |this, v: &u16, _, cx| {
+                    cx.listener(move |this, v: &Option<u16>, _, cx| {
                         let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
                         d.octets = *v;
+                        this.revalidate_preset(is_mic);
                         this.persist();
                         cx.notify();
                     }),
@@ -420,12 +565,13 @@ impl CodecTest {
                 ui::select_labelled(
                     format!("manual-{dir}-rtn"),
                     t("ui.codec_test.m_rtn"),
-                    &q.rtn,
+                    &f.rtn,
                     rtn_choices(),
                     busy,
-                    cx.listener(move |this, v: &u8, _, cx| {
+                    cx.listener(move |this, v: &Option<u8>, _, cx| {
                         let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
                         d.rtn = *v;
+                        this.revalidate_preset(is_mic);
                         this.persist();
                         cx.notify();
                     }),
@@ -435,12 +581,13 @@ impl CodecTest {
                 ui::select_labelled(
                     format!("manual-{dir}-mtl"),
                     t("ui.codec_test.m_mtl"),
-                    &q.mtl_ms,
+                    &f.mtl_ms,
                     mtl_choices(),
                     busy,
-                    cx.listener(move |this, v: &u16, _, cx| {
+                    cx.listener(move |this, v: &Option<u16>, _, cx| {
                         let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
                         d.mtl_ms = *v;
+                        this.revalidate_preset(is_mic);
                         this.persist();
                         cx.notify();
                     }),
@@ -450,26 +597,55 @@ impl CodecTest {
                 ui::select_labelled(
                     format!("manual-{dir}-pd"),
                     t("ui.codec_test.m_pd"),
-                    &q.pd_us,
+                    &f.pd_us,
                     pd_choices(),
                     busy,
-                    cx.listener(move |this, v: &u32, _, cx| {
+                    cx.listener(move |this, v: &Option<u32>, _, cx| {
                         let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
                         d.pd_us = *v;
+                        this.revalidate_preset(is_mic);
                         this.persist();
                         cx.notify();
                     }),
                 ),
-            ))
+            ));
+        // Fully set → the exact-custom mode (no picker); otherwise the set fields
+        // filter the catalogue and the user picks one of the matching presets.
+        if f.all_set() {
+            return row;
+        }
+        let choices = preset_choices(&self.catalogue, &f);
+        div().flex().flex_col().gap(theme::S2).child(row).child(
+            div().flex().flex_col().gap(theme::S1).max_w(px(560.)).child(label("ui.codec_test.m_preset")).child(
+                ui::select_labelled(
+                    format!("manual-{dir}-preset"),
+                    t("ui.codec_test.m_preset"),
+                    &preset,
+                    choices,
+                    busy,
+                    cx.listener(move |this, v: &String, _, cx| {
+                        if is_mic {
+                            this.manual.mic_preset = v.clone();
+                        } else {
+                            this.manual.sink_preset = v.clone();
+                        }
+                        this.persist();
+                        cx.notify();
+                    }),
+                ),
+            ),
+        )
     }
 
     /// The manual QoS panel shown above the tree: direction toggles, the sink
     /// and microphone QoS rows, the Audio Context, and Run. Lets the user force
     /// exactly a reference device's negotiated LC3 settings for an A/B listen.
     fn manual_panel(&self, palette: theme::Palette, cx: &mut Context<Self>) -> Div {
-        let m = self.manual;
+        let m = self.manual.clone();
         let busy = self.busy;
-        let can_run = (m.sink_on || m.mic_on) && !self.device.is_empty();
+        let sink_qos = self.dir_qos(m.sink_on, &m.sink, &m.sink_preset);
+        let mic_qos = self.dir_qos(m.mic_on, &m.mic, &m.mic_preset);
+        let can_run = (sink_qos.is_some() || mic_qos.is_some()) && !self.device.is_empty();
         let toggles = ui::inline()
             .child(ui::toggle(
                 "manual-sink-on",
@@ -492,6 +668,19 @@ impl CodecTest {
                 busy,
                 cx.listener(|this, v: &bool, _, cx| {
                     this.manual.mic_on = *v;
+                    this.persist();
+                    cx.notify();
+                }),
+                cx,
+            ))
+            .child(ui::toggle(
+                "manual-suppress-classic",
+                t("ui.codec_test.m_suppress"),
+                Some(t("ui.codec_test.m_suppress_hint").into()),
+                m.suppress_classic,
+                busy,
+                cx.listener(|this, v: &bool, _, cx| {
+                    this.manual.suppress_classic = *v;
                     this.persist();
                     cx.notify();
                 }),
@@ -520,13 +709,13 @@ impl CodecTest {
                     cx.notify();
                 }),
             ));
-        // A compact read of what Run will force.
+        // A compact read of what Run will force (the resolved QoS per direction).
         let mut parts = Vec::new();
-        if m.sink_on {
-            parts.push(format!("{}: {}", t("ui.codec_test.m_sink"), Self::manual_qos_summary(&m.sink)));
+        if let Some(q) = &sink_qos {
+            parts.push(format!("{}: {}", t("ui.codec_test.m_sink"), qos_line(q)));
         }
-        if m.mic_on {
-            parts.push(format!("{}: {}", t("ui.codec_test.m_mic"), Self::manual_qos_summary(&m.mic)));
+        if let Some(q) = &mic_qos {
+            parts.push(format!("{}: {}", t("ui.codec_test.m_mic"), qos_line(q)));
         }
         let summary = parts.join("  +  ");
         let run = ui::inline()
@@ -569,7 +758,24 @@ impl CodecTest {
                     .child(self.manual_qos_row(true, palette, cx)),
             );
         }
-        body.child(context).child(run)
+        body = body.child(context).child(run);
+        // The presets that actually took, explicitly, for sink and microphone.
+        if let Some(applied) = self.applied_presets(cx) {
+            body = body.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::S1)
+                    .child(
+                        div()
+                            .text_size(theme::FS_SMALL)
+                            .text_color(palette.text_2)
+                            .child(ui::text(t("ui.codec_test.m_applied"))),
+                    )
+                    .child(div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(applied))),
+            );
+        }
+        body
     }
 
     /// The headphones offered in the picker, as `(address, name)`: exactly the
@@ -774,31 +980,89 @@ fn khz_label(hz: u32) -> String {
     if hz.is_multiple_of(1000) { format!("{} kHz", hz / 1000) } else { format!("{:.1} kHz", hz as f32 / 1000.0) }
 }
 
-/// The manual panel's dropdown value lists: wide enough to reproduce any
-/// standard LC3 / GMAP config (and a reference device's readouts).
-fn rate_choices() -> Vec<Choice<u32>> {
-    [8_000u32, 16_000, 24_000, 32_000, 44_100, 48_000].into_iter().map(|r| Choice::new(r, khz_label(r))).collect()
+/// A frame duration as "7.5 ms" / "10 ms".
+fn frame_ms_label(frame_us: u16) -> String {
+    if frame_us == 7_500 { "7.5 ms".to_string() } else { format!("{} ms", frame_us / 1000) }
 }
-fn frame_choices() -> Vec<Choice<u16>> {
-    vec![Choice::new(7_500u16, "7.5 ms".to_string()), Choice::new(10_000u16, "10 ms".to_string())]
-}
-fn octets_choices() -> Vec<Choice<u16>> {
-    [26u16, 30, 40, 45, 60, 75, 80, 90, 98, 100, 117, 120, 130, 155]
-        .into_iter()
-        .map(|o| Choice::new(o, o.to_string()))
+
+/// The manual panel's filter dropdown value lists: "Any" (no filter) first, then
+/// values wide enough to reproduce any standard LC3 / GMAP config (and a
+/// reference device's readouts).
+fn rate_choices() -> Vec<Choice<Option<u32>>> {
+    std::iter::once(Choice::new(None, t("ui.codec_test.m_any")))
+        .chain(
+            [8_000u32, 16_000, 24_000, 32_000, 44_100, 48_000].into_iter().map(|r| Choice::new(Some(r), khz_label(r))),
+        )
         .collect()
 }
-fn rtn_choices() -> Vec<Choice<u8>> {
-    (1u8..=13).map(|n| Choice::new(n, n.to_string())).collect()
-}
-fn mtl_choices() -> Vec<Choice<u16>> {
-    [5u16, 8, 10, 15, 20, 40, 75, 95, 100].into_iter().map(|n| Choice::new(n, format!("{n} ms"))).collect()
-}
-fn pd_choices() -> Vec<Choice<u32>> {
-    [10_000u32, 15_000, 20_000, 40_000, 60_000]
-        .into_iter()
-        .map(|us| Choice::new(us, format!("{} ms", us / 1000)))
+fn frame_choices() -> Vec<Choice<Option<u16>>> {
+    std::iter::once(Choice::new(None, t("ui.codec_test.m_any")))
+        .chain([7_500u16, 10_000].into_iter().map(|f| Choice::new(Some(f), frame_ms_label(f))))
         .collect()
+}
+fn octets_choices() -> Vec<Choice<Option<u16>>> {
+    std::iter::once(Choice::new(None, t("ui.codec_test.m_any")))
+        .chain(
+            [26u16, 30, 40, 45, 60, 75, 80, 90, 98, 100, 117, 120, 130, 155]
+                .into_iter()
+                .map(|o| Choice::new(Some(o), o.to_string())),
+        )
+        .collect()
+}
+fn rtn_choices() -> Vec<Choice<Option<u8>>> {
+    std::iter::once(Choice::new(None, t("ui.codec_test.m_any")))
+        .chain((1u8..=13).map(|n| Choice::new(Some(n), n.to_string())))
+        .collect()
+}
+fn mtl_choices() -> Vec<Choice<Option<u16>>> {
+    std::iter::once(Choice::new(None, t("ui.codec_test.m_any")))
+        .chain([5u16, 8, 10, 15, 20, 40, 75, 95, 100].into_iter().map(|n| Choice::new(Some(n), format!("{n} ms"))))
+        .collect()
+}
+fn pd_choices() -> Vec<Choice<Option<u32>>> {
+    std::iter::once(Choice::new(None, t("ui.codec_test.m_any")))
+        .chain(
+            [10_000u32, 15_000, 20_000, 40_000, 60_000]
+                .into_iter()
+                .map(|us| Choice::new(Some(us), format!("{} ms", us / 1000))),
+        )
+        .collect()
+}
+
+/// A catalogue preset's label for the picker: name and full QoS.
+fn preset_opt_label(p: &ipc::CodecPresetQos) -> String {
+    format!(
+        "{} · {} · {} · {} B · rtn {} · {} ms · pd {} ms",
+        p.name,
+        khz_label(p.rate_hz),
+        frame_ms_label(p.frame_us),
+        p.octets,
+        p.rtn,
+        p.max_transport_latency_ms,
+        p.presentation_delay_us / 1000,
+    )
+}
+
+/// The preset-picker choices: an empty "pick one" entry first, then every
+/// catalogue preset matching the direction's filter (all presets when the
+/// filter is empty).
+fn preset_choices(cat: &[ipc::CodecPresetQos], f: &QosFilter) -> Vec<Choice<String>> {
+    std::iter::once(Choice::new(String::new(), t("ui.codec_test.m_pick")))
+        .chain(cat.iter().filter(|p| f.matches(p)).map(|p| Choice::new(p.name.clone(), preset_opt_label(p))))
+        .collect()
+}
+
+/// A compact one-line QoS summary for the Run read-out.
+fn qos_line(q: &ipc::CustomLc3Qos) -> String {
+    format!(
+        "{} · {} · {} B · rtn {} · {} ms · pd {} ms",
+        khz_label(q.rate_hz),
+        frame_ms_label(q.frame_us),
+        q.octets,
+        q.rtn,
+        q.max_transport_latency_ms,
+        q.presentation_delay_us / 1000,
+    )
 }
 fn manual_context_choices() -> Vec<Choice<CodecAudioContext>> {
     [
