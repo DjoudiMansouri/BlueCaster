@@ -27,14 +27,21 @@ pub enum TestTarget {
     Lc3 { preset: String, mic: bool, game: bool, mic_preset: Option<String> },
 }
 
-/// Decode an LC3 preset name (`rate_frame[_class]`) into a short human line,
-/// e.g. `48_6_2` -> "48 kHz · 10 ms · 124 kbps". `None` for an unknown shape.
+/// Decode an LC3 preset name (`rate_frame[_class]`) into a short human line
+/// with the latency broken into its three parts and their sum, e.g. `48_6_2`
+/// -> "48 kHz · 10 ms · 124 kbps · 150 ms (10+100+40)": the codec frame, the
+/// max transport latency and the presentation delay add up to the figure
+/// before the brackets. `None` for an unknown shape.
 pub fn preset_detail(preset: &str) -> Option<String> {
     let (rate, _) = preset_rate_frame(preset)?;
-    Some(match preset_parts(preset) {
-        Some((r, dur, kbps)) => format!("{r} kHz · {dur} ms · {kbps} kbps"),
+    Some(match (preset_parts(preset), preset_qos(preset)) {
+        (Some((r, dur, kbps)), Some((mtl, pd))) => {
+            let total = dur.parse::<f64>().unwrap_or(0.0) + f64::from(mtl + pd);
+            format!("{r} kHz · {dur} ms · {kbps} kbps · {} ms ({dur}+{mtl}+{pd})", fmt_ms(total))
+        }
+        (Some((r, dur, kbps)), None) => format!("{r} kHz · {dur} ms · {kbps} kbps"),
         // A rate that parses but no known frame shape: the rate alone.
-        None => format!("{rate} kHz"),
+        _ => format!("{rate} kHz"),
     })
 }
 
@@ -64,6 +71,41 @@ fn preset_parts(preset: &str) -> Option<(u32, &'static str, u32)> {
     let (dur, dur_tenths) = if frame % 2 == 1 { ("7.5", 75) } else { ("10", 100) };
     // kbps = octets * 8 bits / frame-ms; integer-exact with ms in tenths.
     Some((rate, dur, octets * 8 * 10 / dur_tenths))
+}
+
+/// A preset's QoS latency in ms: `(max transport latency, presentation delay)`,
+/// hand-mirrored from the BAP/GMAP tables (like the octet map above). With the
+/// codec frame duration these are the three parts of the latency shown in a
+/// preset's detail. `None` for an unknown shape. CIS values are used (the
+/// tester streams unicast).
+fn preset_qos(preset: &str) -> Option<(u32, u32)> {
+    let (rate, frame) = preset_rate_frame(preset)?;
+    let short = frame % 2 == 1; // odd frame number = 7.5 ms, even = 10 ms
+    let (mtl, pd) = match preset.rsplit('_').next()? {
+        // BAP low latency: 8 / 10 ms below 48 kHz, 15 / 20 ms at 48 kHz.
+        "1" => (if rate >= 48 { max_tl(short, 15, 20) } else { max_tl(short, 8, 10) }, 40),
+        // BAP high reliability (RTN 13): 75 ms at 7.5 ms; 95 ms at 10 ms, but
+        // 100 ms for the 48 kHz high-octet members (48_4 / 48_6).
+        "2" => (if short { 75 } else if rate >= 48 && frame != 2 { 100 } else { 95 }, 40),
+        // BAP Balanced: 15 / 20 ms, presentation delay 40 ms.
+        "3" => (max_tl(short, 15, 20), 40),
+        // GMAP render (_gr): 15 / 20 ms, presentation delay 10 ms.
+        "gr" => (max_tl(short, 15, 20), 10),
+        // GMAP microphone (_gs): 15 / 20 ms, presentation delay 60 ms.
+        "gs" => (max_tl(short, 15, 20), 60),
+        _ => return None,
+    };
+    Some((mtl, pd))
+}
+
+/// `short_ms` for a 7.5 ms frame, `long_ms` for a 10 ms frame.
+fn max_tl(short: bool, short_ms: u32, long_ms: u32) -> u32 {
+    if short { short_ms } else { long_ms }
+}
+
+/// A millisecond count without a trailing `.0` ("40", "62.5").
+fn fmt_ms(x: f64) -> String {
+    if x.fract() == 0.0 { format!("{}", x as u64) } else { format!("{x}") }
 }
 
 /// One row of the tester tree, flattened with `depth` for indentation.
@@ -184,7 +226,14 @@ fn game_duplex_pairs() -> Vec<(&'static str, &'static str)> {
 fn duplex_detail(sink: &str, mic: &str) -> String {
     match (preset_parts(sink), preset_parts(mic)) {
         (Some((s_rate, dur, s_kbps)), Some((m_rate, _, m_kbps))) => {
-            format!("{s_rate}|{m_rate} kHz · {dur} ms · {s_kbps}|{m_kbps} kbps")
+            let mut line = format!("{s_rate}|{m_rate} kHz · {dur} ms · {s_kbps}|{m_kbps} kbps");
+            // The sink (playback, ↓) direction's own latency, as the reference
+            // tables give MTL + PD for the headphones' direction.
+            if let Some((mtl, pd)) = preset_qos(sink) {
+                let total = dur.parse::<f64>().unwrap_or(0.0) + f64::from(mtl + pd);
+                line.push_str(&format!(" · {} ms ({dur}+{mtl}+{pd})", fmt_ms(total)));
+            }
+            line
         }
         _ => preset_detail(sink).unwrap_or_default(),
     }
@@ -564,7 +613,7 @@ mod tests {
             media.target,
             Some(TestTarget::Lc3 { preset: "48_6_2".into(), mic: false, game: false, mic_preset: None })
         );
-        assert_eq!(media.detail, "48 kHz · 10 ms · 124 kbps");
+        assert_eq!(media.detail, "48 kHz · 10 ms · 124 kbps · 150 ms (10+100+40)");
         let ldac = find(&tree, "classic/ldac");
         assert_eq!(ldac.color, RollupColor::Declared);
         assert!(ldac.known);
@@ -597,12 +646,14 @@ mod tests {
 
     #[test]
     fn preset_detail_decodes_rate_duration_bitrate() {
-        // 10 ms (even frame) and 7.5 ms (odd frame).
-        assert_eq!(preset_detail("48_6_2").as_deref(), Some("48 kHz · 10 ms · 124 kbps"));
-        assert_eq!(preset_detail("48_1_1").as_deref(), Some("48 kHz · 7.5 ms · 80 kbps"));
-        assert_eq!(preset_detail("16_2_2").as_deref(), Some("16 kHz · 10 ms · 32 kbps"));
-        // Game presets carry the class suffix after the frame number.
-        assert_eq!(preset_detail("32_2_gs").as_deref(), Some("32 kHz · 10 ms · 64 kbps"));
+        // 10 ms (even frame) and 7.5 ms (odd frame), with the three-part
+        // latency (frame + max transport latency + presentation delay = sum).
+        assert_eq!(preset_detail("48_6_2").as_deref(), Some("48 kHz · 10 ms · 124 kbps · 150 ms (10+100+40)"));
+        assert_eq!(preset_detail("48_1_1").as_deref(), Some("48 kHz · 7.5 ms · 80 kbps · 62.5 ms (7.5+15+40)"));
+        assert_eq!(preset_detail("16_2_2").as_deref(), Some("16 kHz · 10 ms · 32 kbps · 145 ms (10+95+40)"));
+        // Game presets carry the class suffix after the frame number; the
+        // microphone (_gs) direction's presentation delay is 60 ms.
+        assert_eq!(preset_detail("32_2_gs").as_deref(), Some("32 kHz · 10 ms · 64 kbps · 90 ms (10+20+60)"));
         // An unknown shape falls back to the rate, or None when unparseable.
         assert_eq!(preset_detail("96_9_1").as_deref(), Some("96 kHz"));
         assert_eq!(preset_detail("nonsense"), None);
@@ -612,10 +663,11 @@ mod tests {
     fn duplex_detail_shows_both_rates_and_bitrates_compactly() {
         // The sink and mic share the frame duration; rates and bitrates are
         // shown side by side, sink first.
-        assert_eq!(duplex_detail("32_2_gr", "16_2_gs"), "32|16 kHz · 10 ms · 64|32 kbps");
-        assert_eq!(duplex_detail("48_5_gr", "16_1_gs"), "48|16 kHz · 7.5 ms · 124|32 kbps");
-        assert_eq!(duplex_detail("48_6_gr", "48_2_gs"), "48|48 kHz · 10 ms · 124|80 kbps");
+        // The sink (↓) latency follows: frame + MTL + PD (GMAP render PD 10 ms).
+        assert_eq!(duplex_detail("32_2_gr", "16_2_gs"), "32|16 kHz · 10 ms · 64|32 kbps · 40 ms (10+20+10)");
+        assert_eq!(duplex_detail("48_5_gr", "16_1_gs"), "48|16 kHz · 7.5 ms · 124|32 kbps · 32.5 ms (7.5+15+10)");
+        assert_eq!(duplex_detail("48_6_gr", "48_2_gs"), "48|48 kHz · 10 ms · 124|80 kbps · 40 ms (10+20+10)");
         // An unknown microphone shape falls back to the sink's own line.
-        assert_eq!(duplex_detail("48_6_gr", "nonsense"), "48 kHz · 10 ms · 124 kbps");
+        assert_eq!(duplex_detail("48_6_gr", "nonsense"), "48 kHz · 10 ms · 124 kbps · 40 ms (10+20+10)");
     }
 }
