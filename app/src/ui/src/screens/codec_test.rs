@@ -644,11 +644,12 @@ impl CodecTest {
         let sink_qos = self.dir_qos(m.sink_on, &m.sink, &m.sink_preset);
         let mic_qos = self.dir_qos(m.mic_on, &m.mic, &m.mic_preset);
         let can_run = (sink_qos.is_some() || mic_qos.is_some()) && !self.device.is_empty();
+        // All three options on one row, each a small switch with its label right
+        // beside it: the two directions and the run-wide classic-A2DP drop.
         let toggles = ui::inline()
-            .child(ui::toggle(
+            .child(ui::check(
                 "manual-sink-on",
                 t("ui.codec_test.m_sink"),
-                None,
                 m.sink_on,
                 busy,
                 cx.listener(|this, v: &bool, _, cx| {
@@ -656,12 +657,10 @@ impl CodecTest {
                     this.persist();
                     cx.notify();
                 }),
-                cx,
             ))
-            .child(ui::toggle(
+            .child(ui::check(
                 "manual-mic-on",
                 t("ui.codec_test.m_mic"),
-                None,
                 m.mic_on,
                 busy,
                 cx.listener(|this, v: &bool, _, cx| {
@@ -669,21 +668,18 @@ impl CodecTest {
                     this.persist();
                     cx.notify();
                 }),
-                cx,
+            ))
+            .child(ui::check(
+                "manual-suppress-classic",
+                t("ui.codec_test.m_suppress"),
+                m.suppress_classic,
+                busy,
+                cx.listener(|this, v: &bool, _, cx| {
+                    this.manual.suppress_classic = *v;
+                    this.persist();
+                    cx.notify();
+                }),
             ));
-        // The classic-A2DP option is run-wide, not a direction, so it sits on its
-        // own row: a small switch with its short label right beside it.
-        let suppress = ui::check(
-            "manual-suppress-classic",
-            t("ui.codec_test.m_suppress"),
-            m.suppress_classic,
-            busy,
-            cx.listener(|this, v: &bool, _, cx| {
-                this.manual.suppress_classic = *v;
-                this.persist();
-                cx.notify();
-            }),
-        );
         let context = div()
             .flex()
             .flex_col()
@@ -724,13 +720,8 @@ impl CodecTest {
                     .on_click(cx.listener(|this, _, _, cx| this.run_custom(cx))),
             )
             .child(div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(summary)));
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap(theme::S3)
-            .child(ui::hint(t("ui.codec_test.m_hint"), cx))
-            .child(toggles)
-            .child(suppress);
+        let mut body =
+            div().flex().flex_col().gap(theme::S3).child(ui::hint(t("ui.codec_test.m_hint"), cx)).child(toggles);
         if m.sink_on {
             body = body.child(
                 div()
