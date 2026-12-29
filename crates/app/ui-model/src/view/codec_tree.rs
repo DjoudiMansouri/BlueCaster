@@ -86,7 +86,16 @@ fn preset_qos(preset: &str) -> Option<(u32, u32)> {
         "1" => (if rate >= 48 { max_tl(short, 15, 20) } else { max_tl(short, 8, 10) }, 40),
         // BAP high reliability (RTN 13): 75 ms at 7.5 ms; 95 ms at 10 ms, but
         // 100 ms for the 48 kHz high-octet members (48_4 / 48_6).
-        "2" => (if short { 75 } else if rate >= 48 && frame != 2 { 100 } else { 95 }, 40),
+        "2" => (
+            if short {
+                75
+            } else if rate >= 48 && frame != 2 {
+                100
+            } else {
+                95
+            },
+            40,
+        ),
         // BAP Balanced: 15 / 20 ms, presentation delay 40 ms.
         "3" => (max_tl(short, 15, 20), 40),
         // GMAP render (_gr): 15 / 20 ms, presentation delay 10 ms.

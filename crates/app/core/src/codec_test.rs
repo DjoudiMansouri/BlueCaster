@@ -170,7 +170,7 @@ pub fn reset_targets(device: &mut DeviceScans, targets: &[CodecTestTarget]) {
         for c in &mut scan.lc3 {
             let hit = targets.iter().any(|t| {
                 matches!(t,
-                    CodecTestTarget::Lc3 { preset, mic, game, mic_preset }
+                    CodecTestTarget::Lc3 { preset, mic, game, mic_preset, .. }
                     if *preset == c.preset && *mic == c.mic && *game == c.game
                         && mic_preset.as_deref() == c.mic_preset.as_deref())
             });

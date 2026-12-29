@@ -746,6 +746,12 @@ pub(crate) fn stream_request(le: &LeRequest) -> (LeStreamRequest, bool) {
         request.source_preset_order.retain(|x| x != p);
         request.source_preset_order.insert(0, p.clone());
     }
+    // The codec tester's per-branch Audio Context selector forces the sink's
+    // Streaming Audio Context, overriding the context the preset implies, so a
+    // preset can be tested the way a real application would ask for it.
+    if let Some(ctx) = le.audio_context {
+        request.contexts = ctx;
+    }
     // Exact (the codec tester): keep only the forced sink preset and the
     // forced microphone preset, dropping the usual fallback order, so a codec
     // that will not hold is not replaced by another. A preset must be set

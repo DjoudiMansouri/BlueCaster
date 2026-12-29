@@ -9600,6 +9600,21 @@ impl CoreState {
     /// in the user's configuration changes. A short while later the screen runs
     /// a Quick scan, which records the live codec/preset as negotiated.
     fn codec_test_force(&self, device: &str, target: &ipc::CodecTestTarget) -> Result<(), ErrorInfo> {
+        /// The forced Streaming Audio Context (raw `CONTEXT_*` bitmask) a codec
+        /// test target asks for, or None to keep the context the preset implies.
+        fn codec_test_context(target: &ipc::CodecTestTarget) -> Option<u16> {
+            use le_audio::defs::{CONTEXT_CONVERSATIONAL, CONTEXT_GAME, CONTEXT_MEDIA, CONTEXT_UNSPECIFIED};
+            match target {
+                ipc::CodecTestTarget::Lc3 { audio_context, .. } => match audio_context {
+                    ipc::CodecAudioContext::Auto => None,
+                    ipc::CodecAudioContext::Unspecified => Some(CONTEXT_UNSPECIFIED),
+                    ipc::CodecAudioContext::Conversational => Some(CONTEXT_CONVERSATIONAL),
+                    ipc::CodecAudioContext::Media => Some(CONTEXT_MEDIA),
+                    ipc::CodecAudioContext::Game => Some(CONTEXT_GAME),
+                },
+                ipc::CodecTestTarget::Classic { .. } => None,
+            }
+        }
         let settings = self.service.settings();
         let dir = self.config_dir();
         let name = self
@@ -9637,7 +9652,7 @@ impl CoreState {
                     p.quality = "hq".into();
                 }
             }
-            ipc::CodecTestTarget::Lc3 { preset, mic, game, mic_preset } => {
+            ipc::CodecTestTarget::Lc3 { preset, mic, game, mic_preset, .. } => {
                 p.le_audio = true;
                 p.hearing_aid = false;
                 let preset = preset.trim().to_string();
@@ -9709,9 +9724,11 @@ impl CoreState {
         // Test exactly the forced preset: no descent to another codec, so the
         // user hears and the tree records only the codec under test (a forced
         // one that will not hold stays down — silence — instead of a fallback
-        // playing an unrelated codec).
+        // playing an unrelated codec). The per-branch Audio Context selector,
+        // when set, forces the sink's Streaming Audio Context too.
         if let Some(le) = req.le.as_mut() {
             le.exact = true;
+            le.audio_context = codec_test_context(target);
         }
         tracing::info!("codec tester: force {target:?} onto {device}");
         self.begin_stream(req, None);
@@ -9754,7 +9771,7 @@ impl CoreState {
             };
             match target {
                 ipc::CodecTestTarget::Classic { codec } => ct::classic_cell(scan, codec).verdict = resolved,
-                ipc::CodecTestTarget::Lc3 { preset, mic, game, mic_preset } => {
+                ipc::CodecTestTarget::Lc3 { preset, mic, game, mic_preset, .. } => {
                     let cell = ct::lc3_cell(scan, preset, *mic, *game, mic_preset.as_deref());
                     cell.verdict = resolved;
                     // The codec that ran in place of the forced one: kept only on

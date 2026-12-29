@@ -10,7 +10,7 @@
 //! results — a preset × (mic, game) matrix and the classic codecs, each cell
 //! the rollup colour across the device's scans.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -23,7 +23,7 @@ use gpui_kit::{
     IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, anchored, deferred, div, px,
 };
-use ipc::{CodecScanMode, CodecTestStore, CodecTestTarget, CodecVerdict, DeviceScans, Method};
+use ipc::{CodecAudioContext, CodecScanMode, CodecTestStore, CodecTestTarget, CodecVerdict, DeviceScans, Method};
 use ui_model::i18n::t;
 use ui_model::t;
 use ui_model::view::codec_test::RollupColor;
@@ -45,6 +45,7 @@ struct SavedUi {
     show_all: bool,
     collapsed: BTreeSet<String>,
     selected: Option<String>,
+    contexts: BTreeMap<String, CodecAudioContext>,
 }
 
 static SAVED_UI: Mutex<Option<SavedUi>> = Mutex::new(None);
@@ -129,6 +130,10 @@ pub struct CodecTest {
     collapsed: BTreeSet<String>,
     /// The selected leaf's node id (what Test acts on); None = nothing picked.
     selected: Option<String>,
+    /// The Audio Context chosen per LE branch (branch node id -> context);
+    /// absent (or `Auto`) keeps the context typical for that profile. Stamped
+    /// onto each forced LC3 target so the sink streams under it.
+    contexts: BTreeMap<String, CodecAudioContext>,
     /// A scan or a playback request is under way.
     busy: bool,
     /// The L3 test signal is playing.
@@ -163,6 +168,7 @@ impl CodecTest {
             show_all: false,
             collapsed: BTreeSet::new(),
             selected: None,
+            contexts: BTreeMap::new(),
             busy: false,
             playing: false,
             menu: None,
@@ -180,6 +186,7 @@ impl CodecTest {
             this.show_all = saved.show_all;
             this.collapsed = saved.collapsed;
             this.selected = saved.selected;
+            this.contexts = saved.contexts;
         }
         this.pick_default_device(cx);
         this.reload_store(cx);
@@ -193,7 +200,38 @@ impl CodecTest {
             show_all: self.show_all,
             collapsed: self.collapsed.clone(),
             selected: self.selected.clone(),
+            contexts: self.contexts.clone(),
         });
+    }
+
+    /// The Audio Context typical for an LE branch's profile — what `Auto`
+    /// resolves to. BAP Balanced and the microphone (source) are conversational,
+    /// GMAP (and its duplex) is game, the rest media.
+    fn typical_context(branch_id: &str) -> CodecAudioContext {
+        match branch_id {
+            "le/balanced" | "le/mic" => CodecAudioContext::Conversational,
+            "le/game" | "le/game_mic" => CodecAudioContext::Game,
+            _ => CodecAudioContext::Media,
+        }
+    }
+
+    /// The Audio Context in force for a branch: the chosen one, or the typical
+    /// for the profile when it is `Auto` (the default).
+    fn effective_context(&self, branch_id: &str) -> CodecAudioContext {
+        match self.contexts.get(branch_id).copied().unwrap_or_default() {
+            CodecAudioContext::Auto => Self::typical_context(branch_id),
+            other => other,
+        }
+    }
+
+    /// Set (or clear, with `Auto`) a branch's Audio Context and keep it.
+    fn set_branch_context(&mut self, branch_id: &str, ctx: CodecAudioContext) {
+        if ctx == CodecAudioContext::Auto {
+            self.contexts.remove(branch_id);
+        } else {
+            self.contexts.insert(branch_id.to_string(), ctx);
+        }
+        self.persist();
     }
 
     /// The headphones offered in the picker, as `(address, name)`: exactly the
@@ -382,6 +420,17 @@ fn verdict_key(v: CodecVerdict) -> &'static str {
     }
 }
 
+/// The i18n key of an Audio Context's name (the branch selector and label).
+fn context_key(ctx: CodecAudioContext) -> &'static str {
+    match ctx {
+        CodecAudioContext::Auto => "ui.codec_test.context_auto",
+        CodecAudioContext::Unspecified => "ui.codec_test.context_unspecified",
+        CodecAudioContext::Conversational => "ui.codec_test.context_conversational",
+        CodecAudioContext::Media => "ui.codec_test.context_media",
+        CodecAudioContext::Game => "ui.codec_test.context_game",
+    }
+}
+
 impl CodecTest {
     /// The codec tree for the chosen device: one row per node, indented by
     /// depth, each with its rollup colour. The Declared filter keeps branches
@@ -448,8 +497,14 @@ impl CodecTest {
             )
             .child(dot(n.known, color));
         if n.branch {
-            row =
-                row.child(div().text_size(theme::FS_SMALL).text_color(palette.text_2).child(ui::text(n.label.clone())));
+            // LE branches show their Audio Context after the profile name
+            // ("BAP Balanced · Conversational"); the branch menu changes it.
+            let label = if n.id.starts_with("le/") && n.id != "le" {
+                format!("{} · {}", n.label, t(context_key(self.effective_context(&n.id))))
+            } else {
+                n.label.clone()
+            };
+            row = row.child(div().text_size(theme::FS_SMALL).text_color(palette.text_2).child(ui::text(label)));
             let id = n.id.clone();
             row = row.on_click(cx.listener(move |this, _, _, cx| {
                 if !this.collapsed.remove(&id) {
@@ -537,7 +592,12 @@ impl CodecTest {
         match node.target? {
             TestTarget::Classic(codec) => Some(CodecTestTarget::Classic { codec }),
             TestTarget::Lc3 { preset, mic, game, mic_preset } => {
-                Some(CodecTestTarget::Lc3 { preset, mic, game, mic_preset })
+                // The forced sink streams under the branch's Audio Context (the
+                // chosen one, or the profile's typical when Auto). The branch is
+                // the leaf id without its last segment ("le/media/48_6_2").
+                let branch = id.rsplit_once('/').map_or("", |(b, _)| b);
+                let audio_context = self.effective_context(branch);
+                Some(CodecTestTarget::Lc3 { preset, mic, game, mic_preset, audio_context })
             }
             TestTarget::Voice(_) => None,
         }
@@ -717,6 +777,8 @@ impl CodecTest {
     /// skip leaves already green (working).
     fn leaves_under(&self, branch_id: &str, cx: &Context<Self>) -> Vec<(String, CodecTestTarget, RollupColor)> {
         let show_all = self.show_all;
+        // Every leaf of the branch is forced under the branch's Audio Context.
+        let audio_context = self.effective_context(branch_id);
         ui_model::view::codec_tree::codec_tree(&self.store, &self.device, self.dev_mode(cx), self.vendor_game_on(cx))
             .into_iter()
             .filter(|n| !n.branch && (show_all || n.known))
@@ -727,7 +789,7 @@ impl CodecTest {
                 let target = match n.target? {
                     TestTarget::Classic(codec) => CodecTestTarget::Classic { codec },
                     TestTarget::Lc3 { preset, mic, game, mic_preset } => {
-                        CodecTestTarget::Lc3 { preset, mic, game, mic_preset }
+                        CodecTestTarget::Lc3 { preset, mic, game, mic_preset, audio_context }
                     }
                     TestTarget::Voice(_) => return None,
                 };
@@ -915,39 +977,69 @@ impl CodecTest {
     fn open_branch_menu(&mut self, id: String, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let collapsed = self.collapsed.contains(&id);
         let busy = self.busy;
+        // LE branches carry a per-branch Audio Context selector; the current
+        // choice (Auto by default) gets a marker in the menu.
+        let is_le = id.starts_with("le/") && id != "le";
+        let current_ctx = self.contexts.get(&id).copied().unwrap_or_default();
         let weak = cx.entity().downgrade();
         let menu = PopupMenu::build(window, cx, move |menu, _, _| {
             let (wsweep, wpending, wreset, wtoggle) = (weak.clone(), weak.clone(), weak.clone(), weak.clone());
             let (id_sweep, id_pending, id_reset, id_toggle) = (id.clone(), id.clone(), id.clone(), id.clone());
             let toggle = if collapsed { t("ui.codec_test.menu_expand") } else { t("ui.codec_test.menu_collapse") };
-            menu.item(menu_command(t("ui.codec_test.menu_sweep").into(), busy).on_click(
-                move |_: &ClickEvent, _, cx| {
-                    let id = id_sweep.clone();
-                    let _ = wsweep.update(cx, |this, cx| this.start_sweep(id, cx));
-                },
-            ))
-            .item(menu_command(t("ui.codec_test.menu_sweep_pending").into(), busy).on_click(
-                move |_: &ClickEvent, _, cx| {
-                    let id = id_pending.clone();
-                    let _ = wpending.update(cx, |this, cx| this.start_sweep_pending(id, cx));
-                },
-            ))
-            .item(menu_command(t("ui.codec_test.menu_reset_branch").into(), busy).on_click(
-                move |_: &ClickEvent, _, cx| {
-                    let id = id_reset.clone();
-                    let _ = wreset.update(cx, |this, cx| this.reset_branch(&id, cx));
-                },
-            ))
-            .separator()
-            .item(menu_command(toggle.into(), false).on_click(move |_: &ClickEvent, _, cx| {
-                let id = id_toggle.clone();
-                let _ = wtoggle.update(cx, |this, cx| {
-                    if !this.collapsed.remove(&id) {
-                        this.collapsed.insert(id);
-                    }
-                    cx.notify();
-                });
-            }))
+            let mut menu = menu
+                .item(menu_command(t("ui.codec_test.menu_sweep").into(), busy).on_click(
+                    move |_: &ClickEvent, _, cx| {
+                        let id = id_sweep.clone();
+                        let _ = wsweep.update(cx, |this, cx| this.start_sweep(id, cx));
+                    },
+                ))
+                .item(menu_command(t("ui.codec_test.menu_sweep_pending").into(), busy).on_click(
+                    move |_: &ClickEvent, _, cx| {
+                        let id = id_pending.clone();
+                        let _ = wpending.update(cx, |this, cx| this.start_sweep_pending(id, cx));
+                    },
+                ))
+                .item(menu_command(t("ui.codec_test.menu_reset_branch").into(), busy).on_click(
+                    move |_: &ClickEvent, _, cx| {
+                        let id = id_reset.clone();
+                        let _ = wreset.update(cx, |this, cx| this.reset_branch(&id, cx));
+                    },
+                ))
+                .separator()
+                .item(menu_command(toggle.into(), false).on_click(move |_: &ClickEvent, _, cx| {
+                    let id = id_toggle.clone();
+                    let _ = wtoggle.update(cx, |this, cx| {
+                        if !this.collapsed.remove(&id) {
+                            this.collapsed.insert(id);
+                        }
+                        cx.notify();
+                    });
+                }));
+            // Audio Context selector (LE branches only): Auto, then the four
+            // explicit contexts; the one in force is marked.
+            if is_le {
+                menu = menu.separator();
+                for ctx in [
+                    CodecAudioContext::Auto,
+                    CodecAudioContext::Unspecified,
+                    CodecAudioContext::Conversational,
+                    CodecAudioContext::Media,
+                    CodecAudioContext::Game,
+                ] {
+                    let w = weak.clone();
+                    let bid = id.clone();
+                    let mark = if ctx == current_ctx { "• " } else { "   " };
+                    let label = format!("{mark}{}", t(context_key(ctx)));
+                    menu = menu.item(menu_command(label.into(), false).on_click(move |_: &ClickEvent, _, cx| {
+                        let bid = bid.clone();
+                        let _ = w.update(cx, |this, cx| {
+                            this.set_branch_context(&bid, ctx);
+                            cx.notify();
+                        });
+                    }));
+                }
+            }
+            menu
         });
         menu.focus_handle(cx).focus(window, cx);
         self.menu_sub = Some(cx.subscribe_in(&menu, window, |this: &mut Self, _, _: &DismissEvent, _, cx| {

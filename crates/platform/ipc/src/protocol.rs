@@ -2804,6 +2804,23 @@ pub enum CodecVerdict {
     Heard,
 }
 
+/// The Streaming Audio Context a codec test streams a preset under. `Auto`
+/// keeps the context the preset implies (Game for the GMAP `_gr`/`_gs` and the
+/// vendor game presets, Media otherwise); the others force a specific context,
+/// so a device can be tested the way a real application would ask for it. Set
+/// per branch of the tester tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CodecAudioContext {
+    /// The context typical for the preset's profile (the current behaviour).
+    #[default]
+    Auto,
+    Unspecified,
+    Conversational,
+    Media,
+    Game,
+}
+
 /// What the codec tester forces for a single manual test: one classic A2DP
 /// codec, or one LE Audio LC3 preset.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -2815,7 +2832,8 @@ pub enum CodecTestTarget {
     /// (source) side, `game` the GMAP game-mode branch. `mic_preset` names the
     /// source (microphone) preset of a duplex cell when the sink pairs with a
     /// specific one (the sink×mic matrix); `None` keeps the automatic pairing
-    /// ([`game_mic_for`]).
+    /// ([`game_mic_for`]). `audio_context` forces the Streaming Audio Context
+    /// the sink is streamed under (`Auto` keeps the preset's own).
     Lc3 {
         preset: String,
         #[serde(default)]
@@ -2825,6 +2843,8 @@ pub enum CodecTestTarget {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional = nullable)]
         mic_preset: Option<String>,
+        #[serde(default)]
+        audio_context: CodecAudioContext,
     },
 }
 

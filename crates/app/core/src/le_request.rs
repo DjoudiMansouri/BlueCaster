@@ -55,4 +55,9 @@ pub struct LeRequest {
     pub mic_rate: Option<u32>,
     /// The earbud whose microphone is used (the profile's `le_mic_side`)
     pub mic_side: le_audio::plan::MicSide,
+    /// Force the sink's Streaming Audio Context to this raw `CONTEXT_*`
+    /// bitmask (the codec tester's per-branch Audio Context selector); None
+    /// keeps the context the chosen preset implies (Game for `_gr`/`_gs`,
+    /// Media otherwise).
+    pub audio_context: Option<u16>,
 }

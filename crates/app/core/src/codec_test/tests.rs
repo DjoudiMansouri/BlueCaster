@@ -128,8 +128,20 @@ fn reset_targets_clears_only_the_listed_cells() {
     reset_targets(
         &mut dev,
         &[
-            ipc::CodecTestTarget::Lc3 { preset: "48_4_2".into(), mic: false, game: false, mic_preset: None },
-            ipc::CodecTestTarget::Lc3 { preset: "16_2_2".into(), mic: false, game: false, mic_preset: None },
+            ipc::CodecTestTarget::Lc3 {
+                preset: "48_4_2".into(),
+                mic: false,
+                game: false,
+                mic_preset: None,
+                audio_context: ipc::CodecAudioContext::Auto,
+            },
+            ipc::CodecTestTarget::Lc3 {
+                preset: "16_2_2".into(),
+                mic: false,
+                game: false,
+                mic_preset: None,
+                audio_context: ipc::CodecAudioContext::Auto,
+            },
         ],
     );
     let scan = &dev.scans[0];
