@@ -1290,6 +1290,7 @@
   "ui.codec_test.m_rate": "Rate",
   "ui.codec_test.m_frame": "Frame",
   "ui.codec_test.m_octets": "Octets",
+  "ui.codec_test.m_octets_bitrate": "Octets/bitrate",
   "ui.codec_test.m_rtn": "RTN",
   "ui.codec_test.m_mtl": "Max latency",
   "ui.codec_test.m_pd": "Presentation",

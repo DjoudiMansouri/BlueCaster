@@ -499,8 +499,9 @@ impl CodecTest {
             let pd = le.presentation_delay_us as f32 / 1000.0;
             let path = format!("{enc:.1}+{tr:.1}+{dec:.1} = {:.1}", enc + tr + dec);
             let bound = format!("{enc:.1}+{pd:.1} = {:.1}", enc + pd);
+            let kbps = lc3_kbps(le.octets as u16, le.frame_us);
             let mut line = format!(
-                "LC3 @ {rate}kHz   ·   FMA120 {path} ms   ·   real ≤ {bound} ms   ·   {}: {}",
+                "LC3 @ {rate}kHz {kbps} kbps   ·   FMA120 {path} ms   ·   real ≤ {bound} ms   ·   {}: {}",
                 t("ui.codec_test.m_sink"),
                 le.preset,
             );
@@ -518,22 +519,24 @@ impl CodecTest {
                 .unwrap_or_default()
         };
         let mut line = format!(
-            "{}: {}{} · {} · {} B · pd {} ms",
+            "{}: {}{} · {} · {} B / {} kbps · pd {} ms",
             t("ui.codec_test.m_sink"),
             le.preset,
             std(le.frame_us, le.octets, &le.preset),
             frame_ms_label(le.frame_us as u16),
             le.octets,
+            lc3_kbps(le.octets as u16, le.frame_us),
             le.presentation_delay_us / 1000,
         );
         if !le.mic_preset.is_empty() {
             line.push_str(&format!(
-                "    +    {}: {}{} · {} · {} B",
+                "    +    {}: {}{} · {} · {} B / {} kbps",
                 t("ui.codec_test.m_mic"),
                 le.mic_preset,
                 std(le.mic_frame_us, le.mic_octets, &le.mic_preset),
                 frame_ms_label(le.mic_frame_us as u16),
                 le.mic_octets,
+                lc3_kbps(le.mic_octets as u16, le.mic_frame_us),
             ));
         }
         Some(line)
@@ -549,13 +552,19 @@ impl CodecTest {
         let busy = self.busy;
         let dir = if is_mic { "mic" } else { "sink" };
         let label = |key: &str| div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(t(key)));
-        // FMA120 (FlooCast) notation relabels the three latency columns as
-        // encode (frame) + transport (max latency) + decode (presentation).
+        // FMA120 (FlooCast) notation relabels only the two forceable latency
+        // columns: encode (frame) and transport (max latency). The third column
+        // stays Presentation — it forces the presentation delay, which is a real
+        // QoS knob and is NOT FlooCast's "decode". FlooCast's decode is the
+        // derived codec delay, not settable, so it appears only in the read-out.
         let (frame_key, mtl_key, pd_key) = if self.fma_notation {
-            ("ui.codec_test.m_encode", "ui.codec_test.m_transport", "ui.codec_test.m_decode")
+            ("ui.codec_test.m_encode", "ui.codec_test.m_transport", "ui.codec_test.m_pd")
         } else {
             ("ui.codec_test.m_frame", "ui.codec_test.m_mtl", "ui.codec_test.m_pd")
         };
+        // With a concrete frame the octet count also yields a bitrate, so the
+        // column shows both (e.g. "80/64 kbps") and its header says so.
+        let octets_key = if f.frame_us.is_some() { "ui.codec_test.m_octets_bitrate" } else { "ui.codec_test.m_octets" };
         let row = div()
             .flex()
             .flex_wrap()
@@ -593,12 +602,12 @@ impl CodecTest {
                     }),
                 ),
             ))
-            .child(div().flex().flex_col().gap(theme::S1).w(px(96.)).child(label("ui.codec_test.m_octets")).child(
+            .child(div().flex().flex_col().gap(theme::S1).w(px(132.)).child(label(octets_key)).child(
                 ui::select_labelled(
                     format!("manual-{dir}-octets"),
-                    t("ui.codec_test.m_octets"),
+                    t(octets_key),
                     &f.octets,
-                    octets_choices(),
+                    octets_choices(f.frame_us),
                     busy,
                     cx.listener(move |this, v: &Option<u16>, _, cx| {
                         let d = if is_mic { &mut this.manual.mic } else { &mut this.manual.sink };
@@ -1049,13 +1058,22 @@ fn frame_choices() -> Vec<Choice<Option<u16>>> {
         .chain([7_500u16, 10_000].into_iter().map(|f| Choice::new(Some(f), frame_ms_label(f))))
         .collect()
 }
-fn octets_choices() -> Vec<Choice<Option<u16>>> {
+/// LC3 bitrate in kbps for `octets` bytes per `frame_us` frame (0 if no frame).
+fn lc3_kbps(octets: u16, frame_us: u32) -> u32 {
+    if frame_us == 0 {
+        return 0;
+    }
+    (u32::from(octets) * 8000 + frame_us / 2) / frame_us
+}
+fn octets_choices(frame_us: Option<u16>) -> Vec<Choice<Option<u16>>> {
     std::iter::once(Choice::new(None, t("ui.codec_test.m_any")))
-        .chain(
-            [26u16, 30, 40, 45, 60, 75, 80, 90, 98, 100, 117, 120, 130, 155]
-                .into_iter()
-                .map(|o| Choice::new(Some(o), o.to_string())),
-        )
+        .chain([26u16, 30, 40, 45, 60, 75, 80, 90, 98, 100, 117, 120, 130, 155].into_iter().map(|o| {
+            let label = match frame_us {
+                Some(fr) => format!("{o}/{} kbps", lc3_kbps(o, fr.into())),
+                None => o.to_string(),
+            };
+            Choice::new(Some(o), label)
+        }))
         .collect()
 }
 fn rtn_choices() -> Vec<Choice<Option<u8>>> {
