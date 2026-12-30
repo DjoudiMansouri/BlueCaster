@@ -125,6 +125,9 @@ function Test-Files {
     $shown = $difference | ForEach-Object { "$($_.SideIndicator) $($_.InputObject -replace ' \w+$')" }
     Test-That 'the installed files are those of the portable zip' ($difference.Count -eq 0) ($shown -join ', ')
     Test-That 'the uninstaller is there' (Test-Path -LiteralPath (Join-Path $app 'unins000.exe'))
+    # A feature of developer mode: no release brings its driver
+    $audio = @(Get-ChildItem -LiteralPath $app -Recurse -File -Filter 'bluecasteraudio.*')
+    Test-That 'the audio cable''s driver is not part of it' ($audio.Count -eq 0) ($audio.Name -join ', ')
 }
 
 function Test-Registration {
