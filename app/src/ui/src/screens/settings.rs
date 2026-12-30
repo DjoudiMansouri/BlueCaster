@@ -125,7 +125,7 @@ impl Tab {
     fn offered(self, offers: &Offers) -> bool {
         match self {
             Tab::Shortcuts => offers.shortcut_keys,
-            Tab::Updates => offers.updates,
+            Tab::Updates => offers.update_check,
             Tab::General | Tab::Advanced => true,
         }
     }
@@ -499,7 +499,7 @@ impl Settings {
         let offers = host::offers(cx);
         let words = shortcut_keys::search_words(&self.key_search.read(cx).value());
         let noise_shown = shortcut_keys::noise_keys_shown(s.developer_mode, &s.hotkeys, &snap.stream);
-        let mute_shown = shortcut_keys::mute_output_key_shown(s.developer_mode && s.volume_mixer, &s.hotkeys);
+        let mute_shown = shortcut_keys::mute_output_key_shown(app::mixer_shown(Some(s), &offers), &s.hotkeys);
         let rows: Vec<HotkeyAction> = HotkeyAction::ALL
             .into_iter()
             .filter(|a| shortcut_keys::action_offered(*a, &offers) && (noise_shown || !a.is_noise()))
@@ -541,6 +541,7 @@ impl Settings {
     fn updates(&self, snap: &Snapshot, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (s, update) = (&snap.settings, &snap.update);
         let phase = self.host.read(cx).update.clone();
+        let installs = host::offers(cx).update_install;
         let check = ui::button("check-update", t("update.check"), ButtonKind::Default)
             .icon(icon(IconName::ArrowSync))
             .loading(update.checking)
@@ -550,27 +551,10 @@ impl Settings {
         ui::section(t("ui.settings.updates"), Some(check.into_any_element()), cx)
             .when_some(failed, |d, message| d.child(update_check_failed(message, cx)))
             .when_some(update.available.as_ref(), |d, u| {
-                let can_install = matches!(phase, UpdatePhase::Idle | UpdatePhase::Failed { .. });
-                let unavailable = matches!(phase, UpdatePhase::Unavailable { .. });
+                let can_install = installs && matches!(phase, UpdatePhase::Idle | UpdatePhase::Failed { .. });
+                let unavailable = !installs || matches!(phase, UpdatePhase::Unavailable { .. });
                 let (manifest, url) = (u.manifest_url.clone(), u.url.clone());
-                let mb = |bytes: u64| format!("{:.1}", bytes as f64 / 1_048_576.);
-                let progress = match &phase {
-                    UpdatePhase::Unavailable { reason: UpdateUnavailable::Portable } => t("ui.update.portable"),
-                    UpdatePhase::Unavailable { reason: UpdateUnavailable::Unsigned } => t("ui.update.unsigned"),
-                    UpdatePhase::Unavailable { reason: UpdateUnavailable::Manual } => t("ui.update.manual"),
-                    UpdatePhase::Idle => String::new(),
-                    UpdatePhase::Downloading { version, downloaded, total } => {
-                        let version = if version.is_empty() { &u.version } else { version };
-                        let size = match total {
-                            Some(total) => format!("{} / {} MB", mb(*downloaded), mb(*total)),
-                            None => format!("{} MB", mb(*downloaded)),
-                        };
-                        t!("ui.update.downloading", version, size)
-                    }
-                    UpdatePhase::Waiting { version } => t!("ui.update.waiting", version),
-                    UpdatePhase::Installing { version } => t!("ui.update.installing", version),
-                    UpdatePhase::Failed { code, .. } => t!("ui.update.failed", code),
-                };
+                let progress = update_text(u, &phase, cx);
                 let body = div()
                     .flex()
                     .flex_col()
@@ -588,7 +572,7 @@ impl Settings {
                     .child(
                         ui::button(
                             "open-download",
-                            t("ui.settings.open_download"),
+                            t(host::release_page_label(u, cx)),
                             if unavailable { ButtonKind::Strong } else { ButtonKind::Default },
                         )
                         .icon(icon(IconName::Open))
@@ -922,6 +906,34 @@ fn restarting(task: Task<Result<serde_json::Value, ipc::ErrorInfo>>, reset: bool
         Err(e) => cx.update(|cx| app::notify(app::error_text(&e), NoticeKind::Error, cx)),
     })
     .detach();
+}
+
+/// What there is to know of the release `u` besides its version: how to get
+/// it, or how far its installation is
+fn update_text(u: &ipc::UpdateInfo, phase: &UpdatePhase, cx: &App) -> String {
+    if host::update_from_source(u, cx) {
+        return t("ui.update.from_source");
+    }
+    if !host::offers(cx).update_install {
+        return String::new();
+    }
+    let mb = |bytes: u64| format!("{:.1}", bytes as f64 / 1_048_576.);
+    match phase {
+        UpdatePhase::Unavailable { reason: UpdateUnavailable::Portable } => t("ui.update.portable"),
+        UpdatePhase::Unavailable { reason: UpdateUnavailable::Unsigned } => t("ui.update.unsigned"),
+        UpdatePhase::Idle => String::new(),
+        UpdatePhase::Downloading { version, downloaded, total } => {
+            let version = if version.is_empty() { &u.version } else { version };
+            let size = match total {
+                Some(total) => format!("{} / {} MB", mb(*downloaded), mb(*total)),
+                None => format!("{} MB", mb(*downloaded)),
+            };
+            t!("ui.update.downloading", version, size)
+        }
+        UpdatePhase::Waiting { version } => t!("ui.update.waiting", version),
+        UpdatePhase::Installing { version } => t!("ui.update.installing", version),
+        UpdatePhase::Failed { code, .. } => t!("ui.update.failed", code),
+    }
 }
 
 /// A failed update check (update.error) and the way out: the releases page

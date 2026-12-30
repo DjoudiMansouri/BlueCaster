@@ -50,8 +50,6 @@ pub enum UpdateUnavailable {
     Portable,
     /// Built without the updater key
     Unsigned,
-    /// No installer for this system: the user replaces the app
-    Manual,
 }
 
 /// The service add-on (ui_host::service::Route)
@@ -172,7 +170,7 @@ impl From<Phase> for UpdatePhase {
             Phase::Unavailable { reason } => UpdatePhase::Unavailable {
                 reason: match reason {
                     "unsigned" => UpdateUnavailable::Unsigned,
-                    "manual" => UpdateUnavailable::Manual,
+                    // Also "manual", another system: Offers::update_install says so
                     _ => UpdateUnavailable::Portable,
                 },
             },
@@ -345,6 +343,17 @@ pub fn pick_backup_open_path(cx: &App) -> Task<Result<Option<PathBuf>, String>> 
 /// Puts `text` on the clipboard
 pub fn copy_text(text: impl Into<String>, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
+}
+
+/// The user has to build the release `u`: the app does not install it, and it
+/// has no file for this system
+pub fn update_from_source(u: &ipc::UpdateInfo, cx: &App) -> bool {
+    !offers(cx).update_install && !u.has_build
+}
+
+/// The name of the button that opens the page of the release `u`
+pub fn release_page_label(u: &ipc::UpdateInfo, cx: &App) -> &'static str {
+    if update_from_source(u, cx) { "ui.update.open_releases" } else { "ui.settings.open_download" }
 }
 
 /// Downloads the release of `manifest_url` (UpdateInfo.manifest_url) and

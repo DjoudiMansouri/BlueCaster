@@ -891,7 +891,10 @@ fn use_plain_files() {
         write: |path, data| {
             let busy = |folder: &mut Option<PathBuf>| folder.as_ref().is_some_and(|f| path.starts_with(f));
             let _free = BUSY_DISK.1.wait_while(BUSY_DISK.0.lock().unwrap(), busy).unwrap();
-            std::fs::write(path, data)
+            // Others read it meanwhile
+            let tmp = path.with_extension("tmp");
+            std::fs::write(&tmp, data)?;
+            std::fs::rename(&tmp, path)
         },
     });
 }

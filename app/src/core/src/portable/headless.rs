@@ -126,6 +126,11 @@ pub fn run(args: &[String], usb: UsbSelector) -> i32 {
             }
         }
     });
+    // The window shows the result, and so does a notification. Classic
+    // surround's rear core leaves it to the core that started it.
+    if !crate::classic::is_rear_core() {
+        state.check_update_if_due();
+    }
     if !["--background", "--minimized", crate::start::TRAY].into_iter().any(has) {
         let _ =
             writeln!(io::stdout(), "BlueCaster is running. To stop it, press Ctrl+C or run bluecaster-core --quit.");

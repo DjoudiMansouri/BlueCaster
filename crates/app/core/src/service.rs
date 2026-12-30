@@ -17,6 +17,7 @@ use bt_hci::capture::HciCapture;
 use hci_transport::{Transport, TransportConfig, UsbSelector};
 use media_queue::LinkStats;
 
+use crate::adapter::Which;
 use crate::adapter_registry::{Claim, Role, registry};
 use crate::adapter_way::{Pick, SystemPick};
 use crate::devices::SavedDevice;
@@ -1678,7 +1679,8 @@ impl Inner {
         let transport = match &pick {
             Some(Pick::System(p)) => {
                 let (vid, pid) = p.ids;
-                tracing::info!("adapter: {vid:04X}:{pid:04X} through the system's driver, as {}", p.controller);
+                let id = ipc::usb_id(vid, pid).unwrap_or_else(|| "no USB device".into());
+                tracing::info!("adapter: {id} through the system's driver, as {}", p.controller);
                 TransportConfig::SystemController(p.controller.clone())
             }
             Some(Pick::Direct { not }) => {
@@ -1900,37 +1902,39 @@ impl Inner {
         if self.opts.hci_tcp.is_none()
             && let Some((vid, pid)) = self.opened()
         {
-            let instance = self.opened_instance();
+            let instance = self.opened_instance().unwrap_or_default();
             // The firmware its loader read, for the Adapters page (#86)
             let firmware = bt_chips::driver_files::loaded_firmware();
             // For its model now; for this very adapter once its address is
             // read (two of one model each keep their own, issue #786)
-            crate::adapter::save_le_audio(&self.opts.config_dir, vid, pid, None, capable);
-            crate::adapter::save_loaded_firmware(&self.opts.config_dir, vid, pid, None, &firmware);
+            let adapter = Which { vid, pid, instance_id: &instance };
+            crate::adapter::save_le_audio(&self.opts.config_dir, adapter, None, capable);
+            crate::adapter::save_loaded_firmware(&self.opts.config_dir, adapter, None, &firmware);
             // The address comes with the controller's answer, a moment after
             // init; a Realtek adapter's version once its download was read
             // back (issue #427: the first read is the ROM code's)
             let dir = self.opts.config_dir.clone();
             let host = host.clone();
             let _ = std::thread::Builder::new().name("adapter-address".into()).spawn(move || {
+                let adapter = Which { vid, pid, instance_id: &instance };
                 let mut address: Option<String> = None;
                 for _ in 0..40 {
                     if address.is_none()
                         && let Some(a) = host.local_address()
                     {
-                        if let Some(instance) = &instance {
-                            crate::adapter::save_address(&dir, vid, pid, instance, &a);
+                        if !instance.is_empty() {
+                            crate::adapter::save_address(&dir, adapter, &a);
                         }
-                        crate::adapter::save_le_audio(&dir, vid, pid, Some(&a), capable);
-                        crate::adapter::save_loaded_firmware(&dir, vid, pid, Some(&a), &firmware);
+                        crate::adapter::save_le_audio(&dir, adapter, Some(&a), capable);
+                        crate::adapter::save_loaded_firmware(&dir, adapter, Some(&a), &firmware);
                         address = Some(a);
                     }
                     if address.is_some()
                         && let Some(v) = host.hci_version()
                     {
-                        crate::adapter::save_hci_version(&dir, vid, pid, address.as_deref(), v);
+                        crate::adapter::save_hci_version(&dir, adapter, address.as_deref(), v);
                         if let Some(c) = host.controller_company() {
-                            crate::adapter::save_company(&dir, vid, pid, address.as_deref(), c);
+                            crate::adapter::save_company(&dir, adapter, address.as_deref(), c);
                         }
                         return;
                     }
@@ -5531,7 +5535,9 @@ mod tests {
             mute_output,
             ..Default::default()
         };
-        assert!(settings(true, true, true).mutes_output());
+        // Only Windows has the volume mixer: a settings file copied from
+        // there mutes nothing elsewhere
+        assert_eq!(settings(true, true, true).mutes_output(), cfg!(windows));
         assert!(!settings(true, true, false).mutes_output());
         assert!(!settings(false, true, true).mutes_output());
         // The mixer turned off in Developer takes the mute with it

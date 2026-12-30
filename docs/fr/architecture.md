@@ -142,6 +142,7 @@ Le transport USB conserve les étapes de récupération dont les vrais adaptateu
 La pile propre à BlueCaster (`bt-stack-host`) utilise le même transport USB. C'est la seule pile disponible hors de Windows. Sous Windows, la variable d'environnement `BLUECASTER_STACK=rust` sélectionne cette pile pour le développement.
 
 - **Linux** : Le transport reprend l'adaptateur au pilote Bluetooth du noyau via usbfs, et rend l'adaptateur à ce pilote à la fermeture. Le micro du casque utilise des transferts isochrones. La copie de `nusb` incluse dans BlueCaster en ajoute la prise en charge.
+- **macOS** : Le transport accède à l'adaptateur via IOKit. Le micro du casque utilise des transferts isochrones, comme sous Linux. Le micro n'a pas encore été testé avec un adaptateur.
 - **Firmware** : `bt-stack` exécute les chargeurs de puce de `bt-chips` avant de configurer le contrôleur. `realtek_common` couvre la plupart des puces Realtek (RTL8761B et autres). `bt-stack` refuse les puces Realtek qui n'ont pas de chargeur.
 - **Ordre des paquets** : Les événements et les données ACL arrivent sur des endpoints USB différents. Ils peuvent donc arriver dans le désordre. `bt-engine` retient les données d'une nouvelle liaison jusqu'à l'arrivée de l'événement qui annonce cette liaison.
 - **LE Audio** : `bt-stack-host` prend aussi en charge la lecture en LE Audio, les diffusions Auracast et les appareils auditifs (ASHA). L'outil Récepteur LE Audio y fonctionne aussi. Pour l'instant, cette partie n'a fonctionné qu'avec l'émulateur. `bt-engine` reconnaît les données ISO reçues sur le pipe bulk au handle de leur flux.
@@ -264,7 +265,7 @@ Les autres crates obtiennent ce dont elles ont besoin du système d'exploitation
 | `crates/transport` | `bt-hci` | Le contrat entre la pile et ses transports HCI : les paquets, les requêtes de contrôle USB, le retour vers la pile ; la capture HCI (`.pklg`) |
 | `crates/transport` | `hci-transport` | HCI sur USB (« H2 ») avec `nusb` (WinUSB, IOKit sous macOS, usbfs sous Linux) ou via le pilote Windows propre à BlueCaster, H4 sur TCP vers un contrôleur virtuel (`tools/bluecaster-emu`) et, sous Linux, HCI sur le socket brut qu'ouvre `bluecaster-hci-open`. Partage aussi un adaptateur avec la pile Bluetooth du système (`shared`, expérimental) |
 | `crates/transport` | `bt-chips` | La mise en route du contrôleur avant l'initialisation HCI : les chargeurs de puce (`bringup`), la recherche du firmware, la sonde de puce et les scripts de puce, la détection des puces |
-| `crates/transport` | `hci-socket-sys` | Les appels système Linux qui reprennent un contrôleur au pilote Bluetooth du noyau : ouvrir le socket, éteindre le contrôleur, lier le socket. Seul `bluecaster-hci-open` l'utilise |
+| `crates/transport` | `hci-socket-sys` | Les appels système Linux qui reprennent un contrôleur au pilote Bluetooth du noyau : ouvrir le socket, éteindre le contrôleur, lier le socket. Utilisé par `bluecaster-hci-open` et par le récepteur de test `bluecaster-sink` |
 | `crates/transport` | `hci-open-proto` | Les arguments que le cœur passe à `bluecaster-hci-open`, et les réponses du programme d'aide |
 | `crates/transport` | `driver-proto` | Les messages entre l'application et le pilote USB propre à BlueCaster |
 | `crates/transport` | `driver-logic` | Ce que le pilote USB propre à BlueCaster décide sans appeler Windows, afin de pouvoir le tester sans le kit de développement de pilotes. Seul le pilote l'utilise |
@@ -280,7 +281,7 @@ Les autres crates obtiennent ce dont elles ont besoin du système d'exploitation
 | `crates/platform` | `extern-version` | Vérifie à la compilation que chaque bibliothèque de `extern/` est au commit indiqué dans `extern/versions.txt` |
 | `crates/app` | `bluecaster-core` (répertoire `core`) | La machine à états, les reconnexions, la veille / reprise, les profils, les paramètres et la migration depuis la v1, la synchro du volume, la coupure de la sortie, la recherche de mises à jour, le téléchargement du firmware Realtek, le client du test avec récepteur, les statistiques |
 | `crates/app` | `ui-model` | La logique de la fenêtre sans la fenêtre : l'état du cœur tel que la fenêtre le voit, les traductions, la mise en forme et les règles des écrans. Un simple `cargo test` couvre l'ensemble |
-| `crates/app` | `ui-host` | Le travail du processus de la fenêtre hors interface : la connexion au cœur, les mises à jour depuis l'application (signatures vérifiées avec `minisign-verify`), le module complémentaire de service, la gestion de l'instance unique et le journal. Hors de Windows, il n'y a ni module complémentaire de service ni recherche de mises à jour |
+| `crates/app` | `ui-host` | Le travail du processus de la fenêtre hors interface : la connexion au cœur, les mises à jour depuis l'application (signatures vérifiées avec `minisign-verify`), le module complémentaire de service, la gestion de l'instance unique et le journal. Hors de Windows, il n'y a pas de module complémentaire de service, et les mises à jour sont annoncées mais pas installées |
 | `crates/vendored` | `nusb`, `gpui-pre-windows`, `accesskit-windows` | Crates tierces modifiées par BlueCaster, utilisées à la place de leurs versions de crates.io |
 | `app/src` | `bluecaster-core-exe` (`app/src/core`) | `bluecaster-core.exe` : cœur, zone de notification (`tray-icon` sur une boucle d'événements `tao`, D-Bus sous Linux), serveur IPC, `--cli` |
 | `app/src` | `bluecaster-ui` (`app/src/ui`) | `bluecaster.exe` : les écrans, les contrôles et le thème, construits sur GPUI (`gpui-kit`), et la fenêtre du volet de la zone de notification. Sous macOS, la fenêtre a une icône dans la barre des menus (`os/macos`) et il n'y a pas de volet ; `os/windows` et `os/portable` contiennent le code qui diffère |
@@ -751,6 +752,7 @@ Tout est enregistré dans le dossier des paramètres : `%APPDATA%\BlueCaster` so
 | `eq_presets.json` | Préréglages enregistrés de l'égaliseur, communs à tous les appareils |
 | `devices\devices.txt` | Appareils connus |
 | `devices\le_audio_devices.txt` | LE Audio : les entrées LE Audio de la liste des appareils |
+| `devices\play_record.json` | Durée de lecture sans problème de chaque appareil, par codec et modèle d'adaptateur, pour la question sur le rapport d'appareil ; reste sur le PC |
 | `devices\le_audio_sets.txt` | LE Audio : les ensembles coordonnés des appareils enregistrés (seulement les adresses des membres ; les deux écouteurs d'une paire forment un seul appareil) |
 | `devices\device_codecs.json` | Ce que chaque appareil classique a proposé lors de sa dernière connexion (et si le Hi-Res a été demandé à des écouteurs OPPO, si LE Audio a été recherché sur l'appareil, et quels codecs le réglage d'un fabricant n'a pas apportés) |
 | `pairing\link_keys.txt` | Clés de liaison : les casques associés avec la v1 ou la 2.0.x se reconnectent sans nouvelle association |
@@ -760,7 +762,7 @@ Tout est enregistré dans le dossier des paramètres : `%APPDATA%\BlueCaster` so
 | `adapters\driver\<instance id>.json` | Le pilote précédent de chaque adaptateur dont BlueCaster a changé le pilote |
 | `firmware\` | Fichiers de firmware (`*.bin`, `*.hcd`, `ibt-*` ; ceux d'Intel aussi dans `firmware\intel\`, selon l'organisation de linux-firmware) ; les fichiers que les versions précédentes gardaient en vrac dans le dossier des paramètres y sont déplacés |
 | `logs\<YYYY-MM-DD>\core.log`, `ui.log`, `driver.log` | Les journaux du cœur, de la fenêtre et du programme d'aide pour le pilote, un dossier par jour (UTC) ; non masqués |
-| `hci_<date>_<time>.pklg` | Captures HCI que vous lancez vous-même (Diagnostic). Elles contiennent les clés d'appairage, donc les paquets de diagnostic ne les incluent pas |
+| `hci_<date>_<time>.pklg` | Captures HCI que vous lancez vous-même (Diagnostic). Les paquets de diagnostic n'incluent que les captures masquées : sans audio, adresses, noms, clés ni saisies au clavier ou à la souris |
 | `logs\hci\*.pklg` | Captures HCI : celles de l'enregistreur HCI permanent, écrites quand un flux échoue ou qu'une connexion est perdue (les 10 plus récentes) |
 | `logs\probe\` | Rapports de la sonde de puce et des scripts de puce (les 10 plus récents) |
 | `logs\crash\` | Rapports de plantage : un fichier texte par plantage et, sous Windows, un minidump (`*.dmp`) (les 5 plus récents par programme) |

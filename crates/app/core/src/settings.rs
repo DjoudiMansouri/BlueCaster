@@ -405,6 +405,11 @@ pub struct Settings {
     /// dev_features.pc_link are on)
     #[serde(default)]
     pub pc_link: ipc::PcLinkSettings,
+    /// The stable ID of the output device `pc_link` names, by its endpoint
+    /// ID, which a driver update changes ([`Settings::follow_outputs`]).
+    /// Empty in files of older versions and before Windows 11 24H2
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stable_device_ids: BTreeMap<String, String>,
     /// Tools > GAIA's choices
     #[serde(default)]
     pub gaia: ipc::GaiaSettings,
@@ -766,6 +771,7 @@ impl Default for Settings {
             dev_debug: DevDebug::default(),
             dev_features: ipc::DevFeatures::default(),
             pc_link: ipc::PcLinkSettings::default(),
+            stable_device_ids: BTreeMap::new(),
             gaia: ipc::GaiaSettings::default(),
             bt_chip_pid: 0,
             bt_chip_fw_stem: String::new(),
@@ -890,6 +896,14 @@ impl Settings {
         let r = std::fs::rename(&tmp, &path);
         tracing::debug!("settings: saved {}: {r:?}", path.display());
         r
+    }
+
+    /// The output device the PC audio link plays the other PC's microphone
+    /// on, followed over a driver update as the profiles' devices are
+    /// ([`crate::profiles::follow_devices`])
+    pub fn follow_outputs(&mut self, outputs: &[crate::profiles::Output]) -> crate::profiles::Followed {
+        let named = [(&mut self.pc_link.mic_output, None)];
+        crate::profiles::follow_devices(named, &mut self.stable_device_ids, outputs)
     }
 
     /// The releases an update check offers: alphas in developer mode only,
@@ -1053,9 +1067,11 @@ impl Settings {
         self.debug_mode && self.dev_features.afh_blend
     }
 
-    /// Whether a stream mutes the default output device
+    /// Whether a stream mutes the default output device. The switch is the
+    /// volume mixer's, which only Windows has: elsewhere the values of a
+    /// settings file copied from there stay as they are and do nothing.
     pub fn mutes_output(&self) -> bool {
-        self.mute_output && self.volume_mixer && self.debug_mode
+        cfg!(windows) && self.mute_output && self.volume_mixer && self.debug_mode
     }
 
     /// BlueCaster may connect the device at `address` by itself: at startup,
@@ -1134,6 +1150,40 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pc_links_microphone_output_follows_its_device() {
+        use crate::profiles::{Followed, Output};
+        let output = |id: &str, stable: Option<&str>| Output {
+            id: id.into(),
+            name: "Cable".into(),
+            stable_id: stable.map(Into::into),
+        };
+        // As an older version saved it
+        let mut s: Settings = serde_json::from_str(r#"{"pc_link": {"mic_output": "{old}"}}"#).unwrap();
+        // No stable ID was kept: nothing to find it by
+        assert_eq!(s.follow_outputs(&[output("{new}", Some("s1"))]), Followed::default());
+        assert_eq!(s.follow_outputs(&[output("{old}", Some("s1"))]), Followed { moved: 0, changed: 1 });
+        // Two with it would be a guess; none listed; an ID still there wins
+        let kept = s.clone();
+        for outputs in [
+            &[output("{x}", Some("s1")), output("{y}", Some("s1"))][..],
+            &[output("{x}", None)],
+            &[],
+            &[output("{x}", Some("s1")), output("{old}", None)],
+        ] {
+            assert_eq!(s.follow_outputs(outputs), Followed::default());
+            assert_eq!(s, kept);
+        }
+        // Over a save and a load
+        let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(s.follow_outputs(&[output("{new}", Some("s1"))]), Followed { moved: 1, changed: 1 });
+        assert_eq!(s.pc_link.mic_output, "{new}");
+        // Windows' default output again: its stable ID goes, and is not written
+        s.pc_link.mic_output.clear();
+        assert_eq!(s.follow_outputs(&[output("{new}", Some("s1"))]), Followed { moved: 0, changed: 1 });
+        assert!(!serde_json::to_string(&s).unwrap().contains("stable_device_ids"));
+    }
 
     #[test]
     fn an_unknown_process_priority_is_normal_and_keeps_the_settings() {

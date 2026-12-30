@@ -270,7 +270,7 @@ linux-firmware'den alınan dosyaları veya günlükte adı geçen dosyaları ür
 
 ### Birden çok bağdaştırıcı arasında seçim yapma {#choosing-between-several-adapters}
 
-BlueCaster, bulduğu ilk WinUSB bağdaştırıcısını kullanır. Başka bir bağdaştırıcıyı kullanmak için **Bağdaştırıcılar** ekranında o bağdaştırıcının kartındaki **Bu bağdaştırıcıyı kullan** düğmesine basın.
+**Kurulum sihirbazı**'nda birden çok bağdaştırıcı arasından birini seçtiyseniz BlueCaster o bağdaştırıcıyı kullanır. Aksi takdirde BlueCaster, bulduğu ilk WinUSB bağdaştırıcısını kullanır. Başka bir bağdaştırıcıyı kullanmak için **Bağdaştırıcılar** ekranında o bağdaştırıcının kartındaki **Bu bağdaştırıcıyı kullan** düğmesine basın.
 
 ### Broadcom ayrıntıları {#broadcom-details}
 
@@ -534,5 +534,5 @@ Bluetooth'u kapattığınızda klavyeler ve fareler dahil tüm Bluetooth cihazla
 
 - **Menü çubuğu:** BlueCaster'ın bildirim alanı simgesi yerine menü çubuğunda bir simgesi vardır. Menüde bağlantı durumu ve pil düzeyi gösterilir. Menüden bir cihazı bağlayabilir veya bağlantısını kesebilir, gürültü denetimini değiştirebilir, BlueCaster'ı açabilir ve uygulamadan çıkabilirsiniz.
 - **Pencereyi kapatma:** Ses çalmaya devam eder ve BlueCaster Dock'ta kalır. BlueCaster'ı durdurmak için **BlueCaster'dan çık**'ı seçin veya Cmd+Q tuşlarına basın.
-- **Güncelleştirmeler:** BlueCaster, macOS'ta güncelleştirmeleri denetlemez. Güncelleştirmek için uygulamayı yeni sürümle değiştirin.
+- **Güncelleştirmeler:** BlueCaster yeni sürümleri bildirir ancak yükleyemez. Yeni sürümü sürüm sayfasından indirin. macOS için bir sürüm yoksa [uygulamayı kendiniz derleyin](building#macos). Ardından eski uygulamayı yenisiyle değiştirin.
 - **Henüz kullanılamayanlar:** Tek bir uygulamanın sesini gönderme, kulaklığın oynat/duraklat ve parça düğmeleri.

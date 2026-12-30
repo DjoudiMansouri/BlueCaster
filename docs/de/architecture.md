@@ -142,6 +142,7 @@ Der USB-Transport übernimmt die Wiederherstellungsschritte, die echte Adapter s
 BlueCasters eigener Stack (`bt-stack-host`) nutzt denselben USB-Transport. Außerhalb von Windows gibt es nur diesen Stack. Unter Windows wählt die Umgebungsvariable `BLUECASTER_STACK=rust` diesen Stack für die Entwicklung aus.
 
 - **Linux**: Der Transport übernimmt den Adapter über usbfs vom Bluetooth-Treiber des Kernels und gibt den Adapter beim Schließen an diesen Treiber zurück. Das Headset-Mikrofon nutzt isochrone Übertragungen. Die in BlueCaster enthaltene Kopie von `nusb` ergänzt die Unterstützung dafür.
+- **macOS**: Der Transport greift über IOKit auf den Adapter zu. Das Headset-Mikrofon nutzt wie unter Linux isochrone Übertragungen. Mit einem Adapter wurde das Mikrofon noch nicht getestet.
 - **Firmware**: `bt-stack` führt die Chip-Loader aus `bt-chips` aus, bevor es den Controller einrichtet. `realtek_common` deckt die meisten Realtek-Chips ab (RTL8761B und andere). Realtek-Chips ohne Loader lehnt `bt-stack` ab.
 - **Paketreihenfolge**: Ereignisse und ACL-Daten kommen über verschiedene USB-Endpunkte an und können sich daher überholen. `bt-engine` hält die Daten einer neuen Verbindung zurück, bis das Ereignis eintrifft, das die Verbindung ankündigt.
 - **LE Audio**: `bt-stack-host` gibt auch LE Audio, Auracast-Übertragungen und den Ton für Hörgeräte (ASHA) aus. Auch das Werkzeug LE-Audio-Sink läuft darauf. Dieser Teil lief bisher nur mit dem Emulator. `bt-engine` erkennt empfangene ISO-Daten auf der Bulk-Pipe am Handle ihres Streams.
@@ -264,7 +265,7 @@ Alle anderen Crates bekommen über einen Hook oder einen Trait, was sie vom Betr
 | `crates/transport` | `bt-hci` | Der Vertrag zwischen dem Stack und seinen HCI-Transporten: Pakete, USB-Steuerungsanfragen, der Weg zurück in den Stack; die HCI-Aufzeichnung (`.pklg`) |
 | `crates/transport` | `hci-transport` | HCI über USB („H2“) mit `nusb` (WinUSB, IOKit unter macOS, usbfs unter Linux) oder über BlueCasters eigenen Windows-Treiber, H4 über TCP zu einem virtuellen Controller (`tools/bluecaster-emu`) und unter Linux HCI über den rohen Socket, den `bluecaster-hci-open` öffnet. Teilt außerdem einen Adapter mit dem Bluetooth-Stack des Systems (`shared`, experimentell) |
 | `crates/transport` | `bt-chips` | Inbetriebnahme des Controllers vor der HCI-Initialisierung: die Chip-Loader (`bringup`), die Suche nach Firmware, die Chip-Abfrage und Chip-Skripte, die Chip-Erkennung |
-| `crates/transport` | `hci-socket-sys` | Die Linux-Systemaufrufe, die einen Controller vom Bluetooth-Treiber des Kernels übernehmen: den Socket öffnen, den Controller ausschalten, den Socket binden. Nur `bluecaster-hci-open` verwendet das Crate |
+| `crates/transport` | `hci-socket-sys` | Die Linux-Systemaufrufe, die einen Controller vom Bluetooth-Treiber des Kernels übernehmen: den Socket öffnen, den Controller ausschalten, den Socket binden. Verwendet von `bluecaster-hci-open` und dem Testempfänger `bluecaster-sink` |
 | `crates/transport` | `hci-open-proto` | Die Argumente, die der Kern an `bluecaster-hci-open` übergibt, und die Antworten des Hilfsprogramms |
 | `crates/transport` | `driver-proto` | Die Nachrichten zwischen der App und BlueCasters eigenem USB-Treiber |
 | `crates/transport` | `driver-logic` | Was BlueCasters eigener USB-Treiber entscheidet, ohne Windows aufzurufen. So lässt sich diese Logik ohne das Driver Kit testen. Nur der Treiber verwendet das Crate |
@@ -280,7 +281,7 @@ Alle anderen Crates bekommen über einen Hook oder einen Trait, was sie vom Betr
 | `crates/platform` | `extern-version` | Prüft beim Build, ob jede Bibliothek in `extern/` auf dem Commit aus `extern/versions.txt` steht |
 | `crates/app` | `bluecaster-core` (Verzeichnis `core`) | Der Zustandsautomat, Neuverbindungen, Energiesparmodus / Fortsetzen, Profile, Einstellungen und die Migration von v1, Lautstärke-Sync, die Stummschaltung der Ausgabe, Updateprüfung, Download der Realtek-Firmware, der Client für den Empfängertest, Statistik |
 | `crates/app` | `ui-model` | Die Logik des Fensters ohne das Fenster: der Zustand des Kerns aus Sicht des Fensters, Übersetzungen, Formatierung und die Regeln der Seiten. Ein einfaches `cargo test` deckt alles davon ab |
-| `crates/app` | `ui-host` | Die Aufgaben des Fensterprozesses ohne Oberfläche: die Verbindung zum Kern, In-App-Updates (Signaturen mit `minisign-verify` geprüft), das Dienst-Add-on, die Einzelinstanz-Prüfung und das Protokoll. Außerhalb von Windows gibt es weder ein Dienst-Add-on noch eine Updatesuche |
+| `crates/app` | `ui-host` | Die Aufgaben des Fensterprozesses ohne Oberfläche: die Verbindung zum Kern, In-App-Updates (Signaturen mit `minisign-verify` geprüft), das Dienst-Add-on, die Einzelinstanz-Prüfung und das Protokoll. Außerhalb von Windows gibt es kein Dienst-Add-on, und Updates werden nur gemeldet, nicht installiert |
 | `crates/vendored` | `nusb`, `gpui-pre-windows`, `accesskit-windows` | Crates von Drittanbietern mit Änderungen von BlueCaster, die ihre Versionen von crates.io ersetzen |
 | `app/src` | `bluecaster-core-exe` (`app/src/core`) | `bluecaster-core.exe`: Kern, Infobereich (`tray-icon` auf einer `tao`-Ereignisschleife, unter Linux D-Bus), IPC-Server, `--cli` |
 | `app/src` | `bluecaster-ui` (`app/src/ui`) | `bluecaster.exe`: die Seiten, Steuerelemente und das Design, gebaut auf GPUI (`gpui-kit`), sowie das Fenster des Flyouts im Infobereich. Unter macOS hat das Fenster ein Symbol in der Menüleiste (`os/macos`) und kein Flyout. Der abweichende Code liegt in `os/windows` und `os/portable` |
@@ -751,6 +752,7 @@ Alles liegt im Einstellungsordner: `%APPDATA%\BlueCaster` unter Windows, `~/.con
 | `eq_presets.json` | Gespeicherte Voreinstellungen des Equalizers, gemeinsam für alle Geräte |
 | `devices\devices.txt` | Bekannte Geräte |
 | `devices\le_audio_devices.txt` | LE Audio: die LE-Audio-Einträge der Geräteliste |
+| `devices\play_record.json` | Wie lange jedes Gerät mit welchem Codec und Adaptermodell störungsfrei abgespielt hat, für die Frage nach einem Gerätebericht; bleibt auf dem PC |
 | `devices\le_audio_sets.txt` | LE Audio: die koordinierten Sets der gespeicherten Geräte (nur die Adressen der Mitglieder; beide Ohrhörer eines Paars sind ein Gerät) |
 | `devices\device_codecs.json` | Was jedes klassische Gerät bei seiner letzten Verbindung angeboten hat (und ob OPPO-Ohrhörer nach Hi-Res gefragt wurden, ob das Gerät auf LE Audio geprüft wurde und welche Codecs die Einstellung eines Herstellers nicht freigeschaltet hat) |
 | `pairing\link_keys.txt` | Link Keys: Mit v1 oder 2.0.x gekoppelte Kopfhörer verbinden sich ohne erneute Kopplung wieder |
@@ -760,7 +762,7 @@ Alles liegt im Einstellungsordner: `%APPDATA%\BlueCaster` unter Windows, `~/.con
 | `adapters\driver\<instance id>.json` | Der vorherige Treiber jedes Adapters, dessen Treiber BlueCaster geändert hat |
 | `firmware\` | Firmware-Dateien (`*.bin`, `*.hcd`, `ibt-*`; die von Intel auch in `firmware\intel\`, wie in linux-firmware). Dateien, die frühere Versionen direkt im Einstellungsordner abgelegt haben, werden hierher verschoben |
 | `logs\<YYYY-MM-DD>\core.log`, `ui.log`, `driver.log` | Die Protokolle des Kerns, des Fensters und des Treiberhelfers, ein Ordner pro Tag (UTC); nicht maskiert |
-| `hci_<date>_<time>.pklg` | HCI-Mitschnitte, die Sie selbst starten (Diagnose). Sie enthalten die Kopplungsschlüssel und kommen deshalb nicht in Diagnosepakete |
+| `hci_<date>_<time>.pklg` | HCI-Mitschnitte, die Sie selbst starten (Diagnose). In Diagnosepakete kommen nur maskierte Mitschnitte: ohne Audio, Adressen, Namen, Schlüssel sowie Tastatur- und Mauseingaben |
 | `logs\hci\*.pklg` | HCI-Mitschnitte: die des Flugschreibers, die beim Fehlschlagen eines Streams oder beim Abbruch einer Verbindung geschrieben werden (die neuesten 10) |
 | `logs\probe\` | Berichte der Chip-Abfrage und der Chip-Skripte (die neuesten 10) |
 | `logs\crash\` | Absturzberichte: eine Textdatei pro Absturz, unter Windows zusätzlich ein Minidump (`*.dmp`) (die neuesten 5 pro Programm) |

@@ -282,6 +282,7 @@ impl Store {
             Event::RateTest(v) => snap.rate_test = v,
             Event::HotkeysFailed(v) => snap.hotkeys_failed = v,
             Event::Tray(b) => snap.tray = b,
+            Event::TrayMenu(m) => snap.tray_menu = Some(m),
             _ => return false,
         }
         true

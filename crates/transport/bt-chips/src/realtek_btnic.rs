@@ -1479,6 +1479,7 @@ mod tests {
         use crate::chips::{self, ChipVendor};
         assert_eq!(chips::vendor_for_usb(0x0BDA, 0xB853, None), ChipVendor::Realtek);
         assert_eq!(chips::display_name(0x0BDA, 0xB853, None, ChipVendor::Realtek), "RTL8852BD (0x0BDA:0xB853)");
+        assert_eq!(chips::display_name(0, 0, None, ChipVendor::Unknown), "Bluetooth adapter");
         assert_eq!(chips::chip_support_tag(ChipVendor::Realtek, 0x0BDA, 0xB853), None);
         assert_eq!(chip(0x0BDA, 0x4853), None);
     }

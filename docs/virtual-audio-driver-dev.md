@@ -288,11 +288,44 @@ endpoints even when the same driver is installed again, and copies the user's
 settings to them. We know of no supported way to prevent this.
 
 Windows 11 24H2 adds a **stable ID** for this purpose. It is the property
-`PKEY_AudioEndpoint_StableId`, `{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},12`.
-Programs can open an endpoint with the stable ID, just as with the normal ID. **In
-the VM, the stable ID survived** three driver updates in a row and `rate`, with four
-cables. Each cable also kept its own volume. BlueCaster should store the stable ID
-where Windows has one.
+`PKEY_AudioEndpoint_StableId`, `{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},12`. Windows
+creates the ID, so the driver does not have to set anything. Programs can open an
+endpoint with the stable ID, just as with the normal ID. The registry does not contain
+the stable ID. Read it from the endpoint's property store, as `audio-check ids` does.
+
+| In the VM, with four cables | Endpoint IDs | Stable IDs |
+|---|---|---|
+| Five driver updates | New | Unchanged |
+| `rate` | New for that cable | Unchanged |
+| Remove all cables, then add them again | New | New |
+
+In the first three updates, each cable also kept its own volume. We did not check the
+volume in the other two.
+
+**BlueCaster's profiles store the stable ID** alongside the endpoint ID (`follow_outputs` in
+`crates/app/core/src/profiles.rs`). When an endpoint ID no longer exists, BlueCaster finds
+the device by its stable ID and saves the new endpoint ID. BlueCaster uses the same method
+(`follow_devices`) for the source of the last broadcast (`auracast_last.json`) and the PC
+audio link's microphone output (`settings.json`). There are two limits:
+
+- Following a device requires Windows 11 24H2 or later. Even then, Windows does not
+  guarantee a stable ID for every device.
+- A BlueCaster version that stores stable IDs must have run at least once before the
+  update.
+
+To test this with real cables, run the ignored test below before and after an update,
+with the same folder both times:
+
+```powershell
+$env:BLUECASTER_FOLLOW_DIR = 'C:\bc-test\follow'
+cargo test -p bluecaster-core-exe real_outputs_are_followed -- --ignored --nocapture
+```
+
+The first run saves one profile for each cable. The second run checks that every profile
+still names the right cable, and prints how many profiles have a new endpoint ID.
+
+Rust is not installed in the guest. Copy the compiled test program there, set the same
+variable, and run the program with `real_outputs_are_followed --ignored --nocapture`.
 
 **Each cable has its own reference strings**, such as `BlueCasterSpeaker0003` and
 `BlueCasterMicrophone0003`. When Windows copies the settings, it finds the old
@@ -1026,7 +1059,8 @@ the cause.
    `timer`, and `protected copy shared event 6`.
 6. After `rate`, `play shared` works at the new rate.
 7. After a restart: same numbers, names, rates and endpoint IDs.
-8. `vm.ps1 remove` leaves no device behind, also under `BLUECASTERAUDIO`.
+8. After a driver update: `audio-check ids` shows new endpoint IDs, but the same stable IDs.
+9. `vm.ps1 remove` leaves no device behind, also under `BLUECASTERAUDIO`.
 
 **Before signing:** decide about Microsoft's DRM test. See
 [Microsoft's DRM test](#microsofts-drm-test).

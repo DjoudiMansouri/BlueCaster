@@ -23,11 +23,12 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use bt_api::store::TlvStore;
 use bt_api::{CtkdOutcome, ImportedLeBond, LeAddr, LeBondAdded, LeKeys, addr_str};
 use bt_stack::{BdAddr, Bond, CrossFailure, PairFailure, status};
-use bt_store::saver::Saver;
+use bt_store::saver::{Forgetting, SAVE_LIMIT, Saver};
 use bt_store::{le_bond_file, le_import};
 
 use crate::keys::Keys;
@@ -291,11 +292,11 @@ impl Bonds {
         self.0.as_ref().map(|s| f(&mut lock(s))).unwrap_or_default()
     }
 
-    /// The changes so far are on the disk after this. Not for a thread that
-    /// paces audio.
+    /// The changes so far are on the disk after this, unless that takes too
+    /// long ([`SAVE_LIMIT`]). Not for a thread that paces audio.
     pub fn wait_saved(&self) {
         if let Some(saver) = self.with(|s| s.saver.clone()) {
-            saver.wait();
+            saver.wait_until(Instant::now() + SAVE_LIMIT);
         }
     }
 
@@ -321,11 +322,7 @@ impl Bonds {
         if pending.is_empty() {
             return;
         }
-        // Before their only other copy goes
-        self.wait_saved();
-        if let Err(e) = le_import::remove(&file) {
-            tracing::warn!("Windows' LE keys: cannot remove the file: {e}");
-        }
+        le_import::remove(&file, self.with(|s| s.saver.clone()).as_ref());
     }
 
     // ---- LE devices ----
@@ -411,10 +408,16 @@ impl Bonds {
 
     /// From every adapter's
     pub fn forget(&self, identity: &Addr) -> bool {
+        let forgetting = Forgetting::begin();
         self.delete(identity);
-        let files = self.with(|s| s.files.bonds.clone().map(|f| (s.held.clone().unwrap_or_else(|| f.clone()), f)));
+        let (files, saver) = self.with(|s| {
+            let files = s.files.bonds.clone().map(|f| (s.held.clone().unwrap_or_else(|| f.clone()), f));
+            (files, s.saver.clone())
+        });
         if let Some((held, shared)) = files {
-            forget_in_others(&shared, &held, identity);
+            forget_in_others(&shared, &held, identity, saver.as_ref());
+            drop(forgetting);
+            self.wait_saved();
         }
         self.is_on()
     }
@@ -562,8 +565,8 @@ impl Bonds {
     }
 }
 
-fn forget_in_others(shared: &Path, held: &Path, identity: &Addr) {
-    match le_bond_file::forget_except(shared, Some(held), identity) {
+fn forget_in_others(shared: &Path, held: &Path, identity: &Addr, saver: Option<&Arc<Saver>>) {
+    match le_bond_file::forget_except(shared, Some(held), identity, saver) {
         Ok(n) => tracing::debug!("LE bond forgotten: {n} more in the other adapters' files"),
         Err(e) => tracing::warn!("LE bond forgotten: another adapter's bonds file cannot be changed ({})", e.kind()),
     }

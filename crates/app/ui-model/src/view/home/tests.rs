@@ -84,6 +84,7 @@ fn snapshot() -> Snapshot {
         rate_test: None,
         service_mode: false,
         hotkeys_failed: Vec::new(),
+        tray_menu: None,
         tray: false,
         codec_catalogue: Vec::new(),
     }

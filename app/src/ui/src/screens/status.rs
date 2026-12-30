@@ -275,8 +275,8 @@ fn crash_notice(cx: &App) -> Option<AnyElement> {
 static UPDATE_SHOWN: Mutex<Option<String>> = Mutex::new(None);
 
 /// A newer release (issue #86): a dialog with its short notes and Update
-/// now (Open download page for a portable copy), once per version; Later
-/// leaves it to Settings, which has the details
+/// now (or a button for its page, where the app does not install it), once
+/// per version; Later leaves it to Settings, which has the details
 fn update_notice(cx: &App) {
     let core = app::core(cx);
     let state = app::state(cx);
@@ -330,12 +330,13 @@ fn on_main_window(cx: &App, f: impl Fn(&mut Window, &mut App) + 'static) {
     .detach();
 }
 
-fn open_update_dialog(u: UpdateInfo, current: String, window: &mut Window, cx: &mut App) {
+pub(crate) fn open_update_dialog(u: UpdateInfo, current: String, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, window, cx| {
         let p = *cx.palette();
         // Whether this copy updates itself
         let phase = host::state(cx).read(cx).update.clone();
-        let can_install = matches!(phase, UpdatePhase::Idle | UpdatePhase::Failed { .. });
+        let can_install =
+            host::offers(cx).update_install && matches!(phase, UpdatePhase::Idle | UpdatePhase::Failed { .. });
         let (manifest, url, url2) = (u.manifest_url.clone(), u.url.clone(), u.url.clone());
         // Closed in any way, it was answered: it shows again only for a newer release
         let (v1, v2, v3) = (u.version.clone(), u.version.clone(), u.version.clone());
@@ -347,7 +348,7 @@ fn open_update_dialog(u: UpdateInfo, current: String, window: &mut Window, cx: &
             .child(
                 ui::button(
                     "dialog-confirm",
-                    t(if can_install { "ui.update.install" } else { "ui.settings.open_download" }),
+                    t(if can_install { "ui.update.install" } else { host::release_page_label(&u, cx) }),
                     ButtonKind::Strong,
                 )
                 .on_click(move |_, window, cx| {
@@ -376,6 +377,7 @@ fn open_update_dialog(u: UpdateInfo, current: String, window: &mut Window, cx: &
             .flex_col()
             .gap(theme::S3)
             .child(div().child(ui::text(t!("ui.settings.update_available", &u.version, &current))))
+            .when(host::update_from_source(&u, cx), |d| d.child(div().child(ui::text(t("ui.update.from_source")))))
             .children(notes)
             .child(
                 div().flex().child(

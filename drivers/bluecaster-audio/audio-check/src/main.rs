@@ -3,6 +3,7 @@
 //! "Testing in the VM", lists the commands.
 
 mod compare;
+mod ids;
 mod reader;
 mod rights;
 mod stalls;
@@ -18,6 +19,8 @@ use wasapi::{Format, Options, Render, now};
 type Outcome = Result<(), String>;
 
 const USAGE: &str = "audio-check list
+audio-check ids
+audio-check properties
 audio-check formats
 audio-check play shared|exclusive event|timer <seconds> [<rate>:<valid bits>[f][:<container bits>] [<period in us>]]
 audio-check compare shared|exclusive event|timer <seconds> [<format> [<period in us>]]
@@ -43,6 +46,8 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = wasapi::init().map_err(|e| e.to_string()).and_then(|()| match args.as_slice() {
         ["list"] => list(),
+        ["ids"] => ids::list(),
+        ["properties"] => ids::properties(),
         ["formats"] => formats(),
         ["play", mode, wake, seconds, rest @ ..] => {
             let options = options(mode, wake, rest)?;

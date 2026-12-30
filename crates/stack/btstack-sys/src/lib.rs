@@ -349,6 +349,13 @@ pub fn on_check_failed(f: fn(&str)) {
     let _ = callbacks::ON_CHECK_FAILED.set(f);
 }
 
+/// Ends the process as a failed btstack_assert at `file:line` does: for tests
+/// of what a host does then
+#[doc(hidden)]
+pub fn fail_a_check(file: &std::ffi::CStr, line: u16) -> ! {
+    callbacks::bluecaster_rs_assert_failed(file.as_ptr(), line)
+}
+
 /// Whether a callback panicked during the last run (the run loop was stopped)
 pub fn poisoned() -> bool {
     POISONED.load(Ordering::Acquire)

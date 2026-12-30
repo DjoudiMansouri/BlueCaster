@@ -53,6 +53,10 @@ pub const FEATURES: &[&str] = &[
 /// range (0..127)
 pub const MAX_VOLUME_STEP: i16 = 127;
 
+/// What a volume shortcut key moves the headphone volume by (of 0..127):
+/// 16 steps from silent to full, as a phone's volume buttons
+pub const HOTKEY_VOLUME_STEP: i16 = 8;
+
 /// The longest `device.scan` (seconds); a longer one is cut to it
 pub const MAX_SCAN_SECONDS: u32 = 600;
 
@@ -233,7 +237,18 @@ pub struct AdapterInfo {
     pub way: Option<AdapterWay>,
 }
 
+/// "0BDA:A729": an adapter's USB ID as every text shows it. None for an
+/// adapter that is no USB device, which has 0 for both.
+pub fn usb_id(vid: u16, pid: u16) -> Option<String> {
+    ((vid, pid) != (0, 0)).then(|| format!("{vid:04X}:{pid:04X}"))
+}
+
 impl AdapterInfo {
+    /// Its [`usb_id`]
+    pub fn usb_id(&self) -> Option<String> {
+        usb_id(self.vid, self.pid)
+    }
+
     /// BlueCaster can use it: bound to BlueCaster ([`DriverKind::usable`]) and
     /// not another kind of device
     pub fn usable(&self) -> bool {
@@ -3068,8 +3083,15 @@ pub enum HotkeyAction {
     Disconnect,
     /// Connects the next saved device, in the tray menu's order
     NextDevice,
+    /// Turns the headphone volume up or down by [`HOTKEY_VOLUME_STEP`]
+    /// (stream.volume_step)
+    VolumeUp,
+    VolumeDown,
     /// Mutes or unmutes the headset microphone (Home's microphone button)
     MicMute,
+    /// The next headset mode of the device in use, in the order of the
+    /// window's mode buttons: Off, Auto and, in developer mode, On
+    HeadsetMode,
     /// Restarts the A2DP stream (stream.resync)
     Resync,
     /// Turns the equalizers of the device in use off or on (Home's EQ button)
@@ -3099,11 +3121,14 @@ pub enum HotkeyAction {
 
 impl HotkeyAction {
     /// Every action, in the order Settings lists them
-    pub const ALL: [HotkeyAction; 16] = [
+    pub const ALL: [HotkeyAction; 19] = [
         HotkeyAction::ConnectToggle,
         HotkeyAction::Disconnect,
         HotkeyAction::NextDevice,
+        HotkeyAction::VolumeUp,
+        HotkeyAction::VolumeDown,
         HotkeyAction::MicMute,
+        HotkeyAction::HeadsetMode,
         HotkeyAction::Resync,
         HotkeyAction::EqToggle,
         HotkeyAction::MuteOutput,
@@ -3124,7 +3149,10 @@ impl HotkeyAction {
             HotkeyAction::ConnectToggle => "connect_toggle",
             HotkeyAction::Disconnect => "disconnect",
             HotkeyAction::NextDevice => "next_device",
+            HotkeyAction::VolumeUp => "volume_up",
+            HotkeyAction::VolumeDown => "volume_down",
             HotkeyAction::MicMute => "mic_mute",
+            HotkeyAction::HeadsetMode => "headset_mode",
             HotkeyAction::Resync => "resync",
             HotkeyAction::EqToggle => "eq_toggle",
             HotkeyAction::MuteOutput => "mute_output",
@@ -3447,6 +3475,10 @@ pub struct UpdateInfo {
     /// in-app notes); empty when it has none
     #[serde(default)]
     pub notes: String,
+    /// The release has a file for the core's system. Off Windows it may have
+    /// none, and the user has to build it.
+    #[serde(default)]
+    pub has_build: bool,
 }
 
 /// The whole state
@@ -3566,6 +3598,12 @@ pub struct Snapshot {
     /// knows without being told.
     #[serde(default)]
     pub tray: bool,
+    /// macOS: the menu of the window's menu bar item, which is the tray's
+    /// menu of the other systems (tray.choose). None on those, where the
+    /// core shows its tray itself.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub tray_menu: Option<TrayModel>,
     /// The core's codecs as cards, in their default order: what the UI
     /// offers for each. Does not change while the core runs (no event).
     /// Empty: a core before the catalogue.
@@ -3612,6 +3650,92 @@ pub struct CrashReport {
     /// The whole report (the version, the reason, the backtrace), cut to
     /// a size that fits a bug report
     pub text: String,
+}
+
+/// One entry of the tray menu
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TrayItem {
+    Item {
+        id: String,
+        label: String,
+        enabled: bool,
+    },
+    Check {
+        id: String,
+        label: String,
+        enabled: bool,
+        checked: bool,
+    },
+    /// Opens `items` beside it
+    Submenu {
+        label: String,
+        items: Vec<TrayItem>,
+    },
+    Separator,
+}
+
+/// What the tray shows. No items: no icon at all (service mode, after the
+/// user's Exit).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct TrayModel {
+    pub tooltip: String,
+    pub items: Vec<TrayItem>,
+    /// The streaming device's battery level, drawn as the icon (#807);
+    /// None: the app icon
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub battery: Option<u8>,
+}
+
+impl TrayModel {
+    /// The menu's selectable items, by id, a submenu's in its place
+    pub fn item_ids(&self) -> impl Iterator<Item = &str> {
+        fn add<'a>(items: &'a [TrayItem], ids: &mut Vec<&'a str>) {
+            for i in items {
+                match i {
+                    TrayItem::Item { id, .. } | TrayItem::Check { id, .. } => ids.push(id),
+                    TrayItem::Submenu { items, .. } => add(items, ids),
+                    TrayItem::Separator => {}
+                }
+            }
+        }
+        let mut ids = Vec::new();
+        add(&self.items, &mut ids);
+        ids.into_iter()
+    }
+
+    /// The menu for a system whose menu has one level (Linux's tray, macOS'
+    /// menu bar item): a submenu's items follow in its place, below its
+    /// label as a heading that cannot be chosen (id ""), between separators
+    pub fn flat_items(&self) -> Vec<TrayItem> {
+        fn separate(flat: &mut Vec<TrayItem>) {
+            if !matches!(flat.last(), None | Some(TrayItem::Separator)) {
+                flat.push(TrayItem::Separator);
+            }
+        }
+        fn add(items: &[TrayItem], flat: &mut Vec<TrayItem>, after_submenu: &mut bool) {
+            for i in items {
+                if std::mem::take(after_submenu) {
+                    separate(flat);
+                }
+                match i {
+                    TrayItem::Submenu { label, items } => {
+                        separate(flat);
+                        flat.push(TrayItem::Item { id: String::new(), label: label.clone(), enabled: false });
+                        add(items, flat, &mut false);
+                        *after_submenu = true;
+                    }
+                    // Never two in a row
+                    TrayItem::Separator => separate(flat),
+                    item => flat.push(item.clone()),
+                }
+            }
+        }
+        let mut flat = Vec::new();
+        add(&self.items, &mut flat, &mut false);
+        flat
+    }
 }
 
 /// Verbose logging (diag.set_verbose): BlueCaster's own modules log at `level`
@@ -4392,6 +4516,9 @@ pub enum Event {
     /// Linux: the desktop shows the core's tray icon, or no longer does
     /// (state, tray)
     Tray(bool),
+    /// macOS: the menu of the window's menu bar item changed (state,
+    /// tray_menu)
+    TrayMenu(TrayModel),
     /// The core is shutting down
     Bye,
     /// Service mode: the user chose Exit (app.close, the tray). The UI
@@ -4594,6 +4721,12 @@ pub enum Method {
     /// shortcut keys are the application's. No feature of its own.
     #[serde(rename = "hotkey.press")]
     HotkeyPress { action: HotkeyAction },
+    /// Does what the item `id` of the tray's menu is for (state, tray_menu),
+    /// as when the core shows the menu itself -> null at once. The window
+    /// sends it on macOS, where the menu is in its menu bar item. "open" and
+    /// "exit" are the window's own. No feature of its own.
+    #[serde(rename = "tray.choose")]
+    TrayChoose { id: String },
     /// Delays one channel of the LE Audio stream to a device that plays, by
     /// `shift_us` (positive: the left one, negative: the right one, at most
     /// 100 ms): earbuds that play out of step, corrected by ear. Not saved:
@@ -7298,6 +7431,40 @@ mod tests {
         assert!(matches!(custom, Method::StreamStartCustom { sample_rate: None, source_id: None, .. }));
     }
 
+    /// A menu of one level: a submenu's items below its label, set apart
+    #[test]
+    fn a_flat_tray_menu_has_headings_for_its_submenus() {
+        let item = |id: &str| TrayItem::Item { id: id.into(), label: id.to_uppercase(), enabled: true };
+        let submenu = |label: &str, ids: &[&str]| TrayItem::Submenu {
+            label: label.into(),
+            items: ids.iter().map(|id| item(id)).collect(),
+        };
+        let items = vec![
+            item("open"),
+            TrayItem::Separator,
+            item("d0"),
+            submenu("More", &["d1"]),
+            TrayItem::Separator,
+            submenu("Volume", &["v1", "v0"]),
+            submenu("Mic", &["m0"]),
+            item("exit"),
+        ];
+        let model = TrayModel { items, ..TrayModel::default() };
+        let shown: Vec<String> = model
+            .flat_items()
+            .iter()
+            .map(|i| match i {
+                TrayItem::Separator => "-".into(),
+                TrayItem::Item { id, label, enabled: false } if id.is_empty() => format!("# {label}"),
+                TrayItem::Item { id, .. } | TrayItem::Check { id, .. } => id.clone(),
+                TrayItem::Submenu { .. } => panic!("a submenu is left"),
+            })
+            .collect();
+        let flat =
+            ["open", "-", "d0", "-", "# More", "d1", "-", "# Volume", "v1", "v0", "-", "# Mic", "m0", "-", "exit"];
+        assert_eq!(shown, flat);
+    }
+
     /// The tools' methods ("tool_controls"): enums, bools and numbers only;
     /// anything else does not parse (answered with ipc.bad_request)
     #[test]
@@ -7583,6 +7750,7 @@ mod tests {
             rate_test: None,
             service_mode: false,
             hotkeys_failed: Vec::new(),
+            tray_menu: None,
             tray: false,
             codec_catalogue: vec![CodecCard { id: "sbc".into(), ..Default::default() }],
         })

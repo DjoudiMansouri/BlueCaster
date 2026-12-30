@@ -399,11 +399,12 @@ impl Capture {
                     Some(s) => tracing::info!("audio source: test signal {s} at {rate} Hz"),
                     None => tracing::info!("audio source: test tone at {rate} Hz"),
                 }
+                let asked = std::time::Instant::now();
                 let thread = thread::Builder::new()
                     .name("test-tone".into())
                     .spawn(move || {
                         let _guard = PanicGuard(thread_shared.clone());
-                        tone::run(rate, signal, sink, thread_shared)
+                        tone::run(rate, signal, sink, thread_shared, asked)
                     })
                     .map_err(|e| CaptureError::Thread(e.to_string()))?;
                 (thread, shared)

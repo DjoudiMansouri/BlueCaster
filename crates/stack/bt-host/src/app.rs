@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use bt_api::{RemoteSeps, SetConfiguration};
 use bt_config::loader_failure;
 use bt_hci::{Controller, HciBackend};
+use bt_store::saver::{Forgetting, Saver};
 use btstack_sys::consts::*;
 use btstack_sys::{AclState, App, AvdtpState, HciState, Source, Stack};
 
@@ -88,6 +89,9 @@ pub(crate) struct Setup {
     /// The shared radio: one LE peripheral of Windows' on this adapter
     pub shared_radio: bool,
     pub link_key_file: Option<PathBuf>,
+    /// Writes the pairing files on its own thread: this one also paces the
+    /// audio. None: it could not start, and this one writes them.
+    pub saver: Option<Arc<Saver>>,
     pub firmware_dir: PathBuf,
     pub realtek_pid: u16,
     /// Realtek firmware / config file stems (no extension) of the chip
@@ -120,6 +124,49 @@ pub(crate) struct Setup {
     pub firmware_adapter: Option<(u16, u16)>,
     /// HostConfig::a2dp
     pub a2dp: bt_api::A2dpSetup,
+}
+
+/// The files of one kind: the shared one with the adapters' ones beside it.
+/// The running stack changes what it holds; the others are changed on the
+/// thread of the caller, as they may have to be read from the disk. A device
+/// is forgotten in them, and the stack does not stop before this is dropped.
+pub(crate) struct HeldFile {
+    shared: PathBuf,
+    /// The one the stack holds
+    held: PathBuf,
+    /// Before `saver`: dropped first, so a last saver never waits for it
+    _forgetting: Forgetting,
+    saver: Option<Arc<Saver>>,
+}
+
+impl HeldFile {
+    /// Until the adapter's address is read the stack holds the shared file
+    fn new(shared: PathBuf, adapter: Option<[u8; 6]>, saver: Option<Arc<Saver>>) -> HeldFile {
+        let held = adapter.map_or_else(|| shared.clone(), |local| crate::le_bond_file::adapter_file(&shared, &local));
+        HeldFile { shared, held, saver, _forgetting: Forgetting::begin() }
+    }
+
+    /// Drops `addr`'s LE bonds from the files the stack does not hold
+    pub fn forget_le_bond_in_others(&self, addr: &[u8; 6]) {
+        match crate::le_bond_file::forget_except(&self.shared, Some(&self.held), addr, self.saver.as_ref()) {
+            Ok(n) => tracing::debug!("LE bond forgotten: {n} more in the other adapters' files"),
+            Err(e) => {
+                tracing::warn!("LE bond forgotten: another adapter's bonds file cannot be changed ({})", e.kind())
+            }
+        }
+    }
+
+    /// Drops `addr`'s link key from the shared file, and what else is known
+    /// of the device. On the BTstack thread, with the key it holds: one
+    /// stored later stays.
+    pub fn forget_link_key_in_shared(&self, addr: &[u8; 6]) {
+        crate::link_keys::forget_shared(&self.shared, Some(&self.held), addr, self.saver.as_ref());
+    }
+
+    /// Drops `addr`'s link key from the other adapters' files
+    pub fn forget_link_key_in_others(&self, addr: &[u8; 6]) {
+        crate::link_keys::forget_in_others(&self.shared, Some(&self.held), addr, self.saver.as_ref());
+    }
 }
 
 /// Audio (major 0x04), Hi-Fi audio device (minor 0x28), audio service: an
@@ -848,7 +895,10 @@ impl HostApp {
         // adapter's own (use_adapter_link_keys)
         self.link_keys_adapter = None;
         match &self.setup.link_key_file {
-            Some(file) => stack.set_link_key_store(Some(Box::new(FileLinkKeyStore::open(file)))),
+            Some(file) => {
+                let shared = FileLinkKeyStore::open(file).saved_by(self.setup.saver.clone());
+                stack.set_link_key_store(Some(Box::new(shared)));
+            }
             None => stack.set_link_key_store(None),
         }
         // Page timeout ~20 s (0x8000 * 0.625 ms)
@@ -888,7 +938,8 @@ impl HostApp {
             le.stack_init(stack);
         } else if let Some(keys) = self.setup.le_keys.as_ref().filter(|_| !stack.le_initialized()) {
             tracing::info!("LE keys: initializing (SM, bonds)");
-            stack.le_init(Box::new(crate::le_bond_file::TlvFile::open(&keys.bonds_file)));
+            let shared = crate::le_bond_file::TlvFile::open(&keys.bonds_file);
+            stack.le_init(Box::new(shared.saved_by(self.setup.saver.clone())));
         }
         // The Realtek driver sends vendor commands before HCI Reset (reading
         // the LMP subversion); without custom pre-init that step runs in the
@@ -2124,33 +2175,18 @@ impl HostApp {
         stack.timer_start(TIMER_AFH, 200);
     }
 
-    /// Drops `addr`'s LE bonds from the bonds files the running stack does
-    /// not hold: the shared one and the other adapters' ones
-    pub(crate) fn forget_le_bond_in_other_files(&self, addr: &[u8; 6]) {
+    /// The LE bonds files, if there are any
+    pub(crate) fn le_bond_files(&self) -> Option<HeldFile> {
         let shared = match self.le.as_ref() {
             Some(le) => le.shared_bonds_file().map(std::path::Path::to_path_buf),
             None => self.setup.le_keys.as_ref().map(|k| k.bonds_file.clone()),
         };
-        let Some(shared) = shared else { return };
-        // Until the adapter's address is read the stack holds the shared file
-        let held = match self.le_bonds_adapter {
-            Some(local) => crate::le_bond_file::adapter_file(&shared, &local),
-            None => shared.clone(),
-        };
-        match crate::le_bond_file::forget_except(&shared, Some(&held), addr) {
-            Ok(n) => tracing::debug!("LE bond forgotten: {n} more in the other adapters' files"),
-            Err(e) => {
-                tracing::warn!("LE bond forgotten: another adapter's bonds file cannot be changed ({})", e.kind())
-            }
-        }
+        Some(HeldFile::new(shared?, self.le_bonds_adapter, self.setup.saver.clone()))
     }
 
-    /// Drops `addr`'s link key from the files the running stack does not
-    /// hold: the shared one and the other adapters' ones
-    pub(crate) fn forget_link_key_in_other_files(&self, addr: &[u8; 6]) {
-        let Some(shared) = self.setup.link_key_file.as_deref() else { return };
-        let held = self.link_keys_adapter.map(|local| crate::link_keys::adapter_file(shared, &local));
-        crate::link_keys::forget_except(shared, Some(held.as_deref().unwrap_or(shared)), addr);
+    /// The link key files, if there are any
+    pub(crate) fn link_key_files(&self) -> Option<HeldFile> {
+        Some(HeldFile::new(self.setup.link_key_file.clone()?, self.link_keys_adapter, self.setup.saver.clone()))
     }
 
     /// The adapter in use, once HCI init read its address (its link keys
@@ -2167,7 +2203,8 @@ impl HostApp {
         }
         self.link_keys_adapter = Some(local);
         if let Some(file) = &self.setup.link_key_file {
-            stack.set_link_key_store(Some(Box::new(FileLinkKeyStore::open_for_adapter(file, &local))));
+            let own = FileLinkKeyStore::open_for_adapter(file, &local);
+            stack.set_link_key_store(Some(Box::new(own.saved_by(self.setup.saver.clone()))));
         }
     }
 
@@ -2181,9 +2218,10 @@ impl HostApp {
         if let Some(le) = self.le.as_mut() {
             le.use_adapter_bonds(stack, &local);
         } else if let Some(keys) = self.setup.le_keys.as_ref() {
-            stack.le_replace_store(Box::new(crate::le_bond_file::TlvFile::open_for_adapter(&keys.bonds_file, &local)));
+            let own = crate::le_bond_file::TlvFile::open_for_adapter(&keys.bonds_file, &local);
+            stack.le_replace_store(Box::new(own.saved_by(self.setup.saver.clone())));
             if let Some(imported) = keys.imported_bonds_file.as_deref() {
-                crate::le_import::apply(stack, imported);
+                crate::le_import::apply(stack, imported, self.setup.saver.as_ref());
             }
         }
     }

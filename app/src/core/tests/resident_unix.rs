@@ -226,6 +226,92 @@ async fn a_restarted_core_waits_for_the_one_before_it() {
     assert_eq!(second.ended().code(), Some(0));
 }
 
+/// The open files, sockets and pipes a process would pass on to a program it
+/// starts, by number and what they are
+#[cfg(target_os = "linux")]
+fn passed_on(pid: u32) -> Vec<(String, PathBuf)> {
+    const CLOSE_ON_EXEC: u32 = 0o2_000_000;
+    let process = PathBuf::from(format!("/proc/{pid}"));
+    let numbers = std::fs::read_dir(process.join("fdinfo")).unwrap();
+    let numbers = numbers.map(|n| n.unwrap().file_name().into_string().unwrap());
+    // One that is closed by now is left out
+    let open = numbers.filter_map(|n| {
+        let info = std::fs::read_to_string(process.join("fdinfo").join(&n)).ok()?;
+        let flags = info.lines().find_map(|l| l.strip_prefix("flags:"))?;
+        let kept = u32::from_str_radix(flags.trim(), 8).unwrap() & CLOSE_ON_EXEC == 0;
+        let what = std::fs::read_link(process.join("fd").join(&n)).ok()?;
+        kept.then_some((n, what))
+    });
+    open.collect()
+}
+
+/// The window and the second adapter's core outlive what the core closes: an
+/// adapter or a socket they had inherited would stay in use
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "current_thread")]
+async fn the_core_passes_nothing_it_opened_on_to_the_programs_it_starts() {
+    let inst = Instance::new("inherit");
+    let bus = linux_sys::test_bus::Bus::start();
+    let mut command = inst.command(&["--background"]);
+    if let Some(bus) = &bus {
+        command.env("DBUS_SESSION_BUS_ADDRESS", bus.address());
+    }
+    let core = Core(command.stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("the core starts"));
+    let mut client = Client::connect(&inst.socket()).await;
+    assert!(client.request(1, Method::StateSnapshot).await["error"].is_null());
+    // What this test was started with, the core has too
+    let from_here = passed_on(std::process::id());
+    let mut opened = passed_on(core.0.id());
+    opened.retain(|o| !["0", "1", "2"].contains(&o.0.as_str()) && !from_here.contains(o));
+    assert_eq!(opened, []);
+}
+
+/// The core that keeps running asks GitHub for a newer release when it starts:
+/// once a day, and never with the setting off. Its way there is a proxy of the
+/// test's own, so nothing leaves the computer.
+#[test]
+fn the_start_looks_for_an_update_once_a_day() {
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", proxy.local_addr().unwrap());
+    let (tx, asked) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for connection in proxy.incoming().flatten() {
+            let mut line = String::new();
+            let _ = std::io::BufRead::read_line(&mut std::io::BufReader::new(connection), &mut line);
+            let _ = tx.send(line);
+        }
+    });
+    let start = |inst: &Instance| {
+        let mut command = inst.command(&["--background"]);
+        for name in ["ALL_PROXY", "HTTPS_PROXY", "https_proxy", "all_proxy"] {
+            command.env(name, &address);
+        }
+        command.env_remove("NO_PROXY").env_remove("no_proxy");
+        Core(command.stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("the core starts"))
+    };
+    let quiet = |why: &str| {
+        let line = asked.recv_timeout(Duration::from_secs(3));
+        assert!(line.is_err(), "{why}: {line:?}");
+    };
+    let inst = Instance::new("update");
+    std::fs::write(inst.dir.join("settings.json"), "{}").unwrap();
+    let core = start(&inst);
+    let line = asked.recv_timeout(WAIT).expect("a question");
+    assert!(line.starts_with("CONNECT api.github.com:443"), "{line}");
+    drop(core);
+    // The proxy gave no answer: that counts too.
+    while asked.recv_timeout(Duration::from_secs(1)).is_ok() {}
+    let text = std::fs::read_to_string(inst.dir.join("settings.json")).unwrap();
+    let saved = serde_json::from_str::<Value>(&text).unwrap()["last_update_check"].clone();
+    assert_eq!(saved.as_str().map(str::len), Some(10), "{saved}");
+    let again = start(&inst);
+    quiet("a second start on the same day");
+    drop(again);
+    let off = Instance::new("no-update");
+    let _core = start(&off);
+    quiet("the setting off");
+}
+
 /// The core's balloon arrives at a desktop of the test's own, on a D-Bus of
 /// its own: the real desktop shows nothing
 #[cfg(target_os = "linux")]
@@ -372,8 +458,11 @@ async fn the_window_opens_without_a_tray_or_by_a_click() {
             let bin = inst.dir.join("bin");
             std::fs::create_dir(&bin).unwrap();
             let core = bin.join("bluecaster-core");
+            // Not by this process: a program that another test starts has a
+            // copy of everything open here until it runs, and a file that is
+            // open for writing cannot be started
             if std::fs::hard_link(EXE, &core).is_err() {
-                std::fs::copy(EXE, &core).unwrap();
+                assert!(Command::new("cp").arg(EXE).arg(&core).status().unwrap().success());
             }
             let opened = inst.dir.join("opened");
             let window = bin.join("bluecaster");

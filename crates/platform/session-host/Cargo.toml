@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 audio-capture.workspace = true
+# devices: the output devices' stable IDs
+audio-devices.workspace = true
 pcm-link.workspace = true
 # render: the headset microphone's renderer (WASAPI, drift control) and WAV file
 audio-render.workspace = true

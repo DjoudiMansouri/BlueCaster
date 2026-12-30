@@ -59,7 +59,9 @@ pub fn access(m: &Method) -> Access {
         | Method::StreamSetMono { .. }
         | Method::StreamResync
         // Nothing the methods above and profile.set_mic_muted do not do
-        | Method::HotkeyPress { .. } => Open,
+        | Method::HotkeyPress { .. }
+        // Only where the core shows no tray itself (macOS, no service mode)
+        | Method::TrayChoose { .. } => Open,
         Method::DeviceScan { .. }
         | Method::DeviceScanStop
         // A plain LE scan, as device.scan (developer mode only, and

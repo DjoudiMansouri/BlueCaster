@@ -76,11 +76,13 @@ pub use devices::{
     mix_format, mix_rate, paired_capture_device, render_devices, set_default_capture_device, set_default_render_device,
 };
 #[cfg(windows)]
+pub use devices::{capture_stable_ids, render_stable_ids};
+#[cfg(windows)]
 pub use error::APP_CAPTURE_MIN_BUILD;
 pub use error::CaptureError;
 #[cfg(not(windows))]
 pub use info::EndpointRole;
-pub use info::{DeviceInfo, MixFormat};
+pub use info::{DeviceInfo, MixFormat, StableId};
 #[cfg(target_os = "linux")]
 pub use mixer::{app_streams, playing_apps};
 pub use mixer::{mixer_apps, set_mixer_app};
@@ -91,3 +93,16 @@ pub use notify::{DeviceWatch, watch_devices};
 pub use streams::PlayingApp;
 #[cfg(windows)]
 pub use win_sys::audio_policy::EndpointRole;
+
+/// The active output devices that have a stable ID beside their ID: none on
+/// this system, whose device IDs a driver update does not change
+#[cfg(not(windows))]
+pub fn render_stable_ids() -> Vec<StableId> {
+    Vec::new()
+}
+
+/// [`render_stable_ids`] of the active recording devices
+#[cfg(not(windows))]
+pub fn capture_stable_ids() -> Vec<StableId> {
+    Vec::new()
+}

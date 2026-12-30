@@ -218,7 +218,7 @@ fn a2dp_streams_start_within_the_budget() {
                 streaming.store(true, std::sync::atomic::Ordering::Release);
                 let (mut feed, ring) = rtrb::RingBuffer::new(BufferPreset::Stable.ring_bytes(&input));
                 while feed.push(0x3E).is_ok() {}
-                encode_thread(config().unwrap(), ring, sink, &control, None);
+                encode_thread(config().unwrap(), ring, sink, &control, None, crate::path_thread::StartTimes::asked());
             });
         });
         assert!(stats.encode.totals().calls > 0, "{kind}: nothing encoded");

@@ -269,7 +269,7 @@ Put files from linux-firmware, or files the log names, in the firmware folder.
 
 ### Choosing between several adapters {#choosing-between-several-adapters}
 
-BlueCaster uses the first adapter with WinUSB it finds. To use another one, press **Use this adapter** on its card on **Adapters**.
+If you chose one of several adapters in the **Setup Wizard**, BlueCaster uses that one. Otherwise, BlueCaster uses the first adapter with WinUSB it finds. To use another one, press **Use this adapter** on its card on **Adapters**.
 
 ### Broadcom details {#broadcom-details}
 
@@ -533,5 +533,5 @@ Turning off Bluetooth disconnects all Bluetooth devices from your Mac, including
 
 - **Menu bar:** BlueCaster has a menu bar item instead of a tray icon. The menu shows the connection status and the battery level. From the menu you can also connect or disconnect a device, change noise control, open BlueCaster and quit.
 - **Closing the window:** The audio continues and BlueCaster stays in the Dock. To stop BlueCaster, choose **Quit BlueCaster** or press Cmd+Q.
-- **Updates:** BlueCaster does not check for updates on macOS. To update, replace the app with the new version.
+- **Updates:** BlueCaster tells you about new versions but cannot install them. Download the new version from the release page, or [build it](building#macos) if there is none for macOS. Then replace the app.
 - **Not available yet:** Sending the sound of a single app, and the headphones' play/pause and track buttons.

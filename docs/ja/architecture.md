@@ -142,6 +142,7 @@ USB トランスポートには、v1 で実機のアダプターに必要だっ�
 BlueCaster 独自のスタック（`bt-stack-host`）も、同じ USB トランスポートを使います。Windows 以外では、このスタックだけが使えます。Windows では、開発用に環境変数 `BLUECASTER_STACK=rust` でこのスタックを選べます。
 
 - **Linux**: トランスポートは、usbfs を通してカーネルの Bluetooth ドライバーからアダプターを引き継ぎ、閉じるときにアダプターをそのドライバーへ返します。ヘッドセットマイクにはアイソクロナス転送を使います。この転送への対応は、BlueCaster に同梱の `nusb` に追加しています。
+- **macOS**: トランスポートは IOKit を通じてアダプターにアクセスします。ヘッドセットマイクには、Linux と同じくアイソクロナス転送を使います。マイクはまだ実際のアダプターでテストしていません。
 - **ファームウェア**: `bt-stack` は、コントローラーを設定する前に `bt-chips` のチップローダーを実行します。`realtek_common` は、ほとんどの Realtek チップ（RTL8761B など）に対応しています。ローダーのない Realtek チップは、`bt-stack` が拒否します。
 - **パケットの順序**: イベントと ACL データは別々の USB エンドポイントから届くため、順序が入れ替わることがあります。`bt-engine` は、新しいリンクのデータを、そのリンクを知らせるイベントが届くまで保留します。
 - **LE Audio**: `bt-stack-host` は、LE Audio、Auracast のブロードキャスト、補聴器（ASHA）の再生にも対応しています。LE Audio シンクも使えます。この部分は、まだエミュレーターでしか動かしていません。`bt-engine` は、バルクパイプで受信した ISO データをストリームのハンドルで見分けます。
@@ -264,7 +265,7 @@ OS を呼び出すコードは、その機能を受け持つ層に置きます�
 | `crates/transport` | `bt-hci` | スタックと HCI トランスポートの間の取り決め: パケット、USB のコントロール要求、スタックへ戻る経路。HCI キャプチャ（`.pklg`） |
 | `crates/transport` | `hci-transport` | HCI over USB（"H2"。`nusb` を使用: WinUSB、macOS では IOKit、Linux では usbfs。または BlueCaster 独自の Windows ドライバーを使用）、仮想コントローラー（`tools/bluecaster-emu`）への H4 over TCP、Linux では `bluecaster-hci-open` が開く生のソケット上の HCI。アダプターをシステム自身の Bluetooth スタックと共有する機能もある（`shared`、実験的） |
 | `crates/transport` | `bt-chips` | HCI の初期化前のコントローラーの準備: チップのローダー（`bringup`）、ファームウェアの検索、チップのプローブとチップスクリプト、チップの検出 |
-| `crates/transport` | `hci-socket-sys` | カーネルの Bluetooth ドライバーからコントローラーを引き継ぐ Linux のシステムコール: ソケットを開く、コントローラーをオフにする、バインドする。`bluecaster-hci-open` だけが使う |
+| `crates/transport` | `hci-socket-sys` | カーネルの Bluetooth ドライバーからコントローラーを引き継ぐ Linux のシステムコール: ソケットを開く、コントローラーをオフにする、バインドする。`bluecaster-hci-open` とテスト用受信機の `bluecaster-sink` が使う |
 | `crates/transport` | `hci-open-proto` | コアが `bluecaster-hci-open` に渡す引数と、ヘルパーの応答 |
 | `crates/transport` | `driver-proto` | アプリと BlueCaster 独自の USB ドライバーの間でやり取りするメッセージ |
 | `crates/transport` | `driver-logic` | BlueCaster 独自の USB ドライバーが Windows を呼び出さずに行う判断。ドライバーキットなしでテストできる。ドライバーだけが使う |
@@ -280,7 +281,7 @@ OS を呼び出すコードは、その機能を受け持つ層に置きます�
 | `crates/platform` | `extern-version` | `extern/` の各ライブラリが `extern/versions.txt` のコミットにあるかを、ビルド時に確認する |
 | `crates/app` | `bluecaster-core`（ディレクトリ `core`） | 状態機械、再接続、スリープと復帰、プロファイル、設定と v1 からの移行、音量の連動、出力のミュート、更新チェック、Realtek のファームウェアのダウンロード、受信機テストのクライアント、統計 |
 | `crates/app` | `ui-model` | ウィンドウ本体から切り離した、ウィンドウのロジック: ウィンドウから見たコアの状態、翻訳、表示の書式、各画面のルール。すべて通常の `cargo test` でテストできる |
-| `crates/app` | `ui-host` | ウィンドウのプロセスの、UI 以外の処理: コアとの接続、アプリ内の更新（署名は `minisign-verify` で確認）、サービスのアドオン、多重起動の防止、ログ。Windows 以外では、サービスのアドオンも更新の確認もない |
+| `crates/app` | `ui-host` | ウィンドウのプロセスの、UI 以外の処理: コアとの接続、アプリ内の更新（署名は `minisign-verify` で確認）、サービスのアドオン、多重起動の防止、ログ。Windows 以外では、サービスのアドオンはなく、更新は通知するだけでインストールしない |
 | `crates/vendored` | `nusb`、`gpui-pre-windows`、`accesskit-windows` | BlueCaster が変更を加えたサードパーティのクレート。crates.io 版の代わりに使う |
 | `app/src` | `bluecaster-core-exe`（`app/src/core`） | `bluecaster-core.exe`: コア、トレイ（`tao` のイベントループ上の `tray-icon`、Linux では D-Bus）、IPC サーバー、`--cli` |
 | `app/src` | `bluecaster-ui`（`app/src/ui`） | `bluecaster.exe`: GPUI（`gpui-kit`）で作った画面、コントロール、テーマと、トレイのフライアウトのウィンドウ。macOS ではメニューバーの項目（`os/macos`）があり、フライアウトはない。システムごとに異なるコードは `os/windows` と `os/portable` にある |
@@ -751,6 +752,7 @@ AAC と SBC は、A2DP の仕様で定義された標準のコーデック ID �
 | `eq_presets.json` | イコライザーの保存済みプリセット（全デバイス共通） |
 | `devices\devices.txt` | 既知のデバイス |
 | `devices\le_audio_devices.txt` | LE Audio: デバイス一覧の LE Audio の項目 |
+| `devices\play_record.json` | 各デバイスが問題なく再生できた時間（コーデックとアダプターの機種ごと）。デバイスレポートをお願いするかどうかの判断に使い、PC の外には送信しない |
 | `devices\le_audio_sets.txt` | LE Audio: 保存済みデバイスのコーディネートセット（メンバーのアドレスのみ。左右のイヤホンは 1 台のデバイスとして扱う） |
 | `devices\device_codecs.json` | クラシックの各デバイスが前回の接続で提示した内容（OPPO のイヤホンに Hi-Res を要求したか、LE Audio の確認を済ませたか、メーカーの設定を変えても現れなかったコーデックも記録する） |
 | `pairing\link_keys.txt` | リンクキー。v1 や 2.0.x でペアリングしたヘッドホンは、ペアリングし直さずに再接続する |
@@ -760,7 +762,7 @@ AAC と SBC は、A2DP の仕様で定義された標準のコーデック ID �
 | `adapters\driver\<instance id>.json` | BlueCaster がドライバーを変更した各アダプターの、元のドライバー |
 | `firmware\` | ファームウェアのファイル（`*.bin`、`*.hcd`、`ibt-*`。Intel のものは linux-firmware と同じ配置で `firmware\intel\` にも）。以前のバージョンが設定フォルダーに直接置いていたファイルはここに移す |
 | `logs\<YYYY-MM-DD>\core.log`、`ui.log`、`driver.log` | コア、ウィンドウ、ドライバーのヘルパーのログ。1 日 1 フォルダー（UTC）。マスクはしない |
-| `hci_<date>_<time>.pklg` | 自分で開始した HCI キャプチャ（診断）。ペアリングキーが含まれるため、診断パッケージには入らない |
+| `hci_<date>_<time>.pklg` | 自分で開始した HCI キャプチャ（診断）。診断パッケージには、マスクされたキャプチャ（音声、アドレス、名前、ペアリングキー、キーボードとマウスの入力を含まないもの）だけが入る |
 | `logs\hci\*.pklg` | HCI キャプチャ: ストリームが失敗したときや接続が切れたときに書き出すフライトレコーダーのもの（最新の 10 個） |
 | `logs\probe\` | チップのプローブとチップスクリプトのレポート（最新の 10 個） |
 | `logs\crash\` | クラッシュレポート: クラッシュごとにテキストファイル、Windows ではミニダンプ（`*.dmp`）も（プログラムごとに最新の 5 個） |

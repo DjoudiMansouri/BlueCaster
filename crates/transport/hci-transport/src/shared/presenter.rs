@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 #[cfg(debug_assertions)]
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
 
@@ -87,7 +87,16 @@ impl Presenter for Nobody {
 /// this loopback port, and the system itself never gets it
 #[cfg(debug_assertions)]
 pub(super) struct Emulator {
-    pub stand_in: StandIn,
+    stand_in: StandIn,
+    /// The port that is open: any free one if the stand-in's is 0
+    pub port: Arc<AtomicU16>,
+}
+
+#[cfg(debug_assertions)]
+impl Emulator {
+    pub fn new(stand_in: StandIn) -> Self {
+        Self { stand_in, port: Arc::default() }
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -95,6 +104,7 @@ impl Presenter for Emulator {
     fn prepare(&self) -> Result<Start, String> {
         let (StandIn::UsbIp(port) | StandIn::Packets(port)) = self.stand_in;
         let (listener, port) = usbip::listen(port)?;
+        self.port.store(port, Ordering::Release);
         // bluecaster-emu-test asks for any port and reads this line
         tracing::info!(target: "shared_radio", "the stand-in's port: {port}");
         let whole = matches!(self.stand_in, StandIn::Packets(_));

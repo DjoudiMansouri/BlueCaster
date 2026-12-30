@@ -10,7 +10,7 @@ use ipc::{
     Method, SourceInfo, StreamState, StreamStatus,
 };
 
-use super::adapter::adapter_title_in;
+use super::adapter::adapter_choice_label;
 use crate::format::js_trim;
 use crate::i18n::{js_number, t, tm};
 use crate::series::to_fixed;
@@ -1050,10 +1050,6 @@ pub fn settled_source(
     playing.filter(|p| p != asked)
 }
 
-fn hex4(n: u16) -> String {
-    format!("{n:04X}")
-}
-
 /// The adapter for broadcasts (Settings::auracast_adapter_id): the current
 /// one first, then each adapter on WinUSB by name and MAC address (two
 /// adapters can share a name, "Bluetooth Controller"), VID:PID while its
@@ -1087,10 +1083,7 @@ fn adapter_choices(
     let winusb: Vec<&AdapterInfo> = list.iter().filter(|a| a.usable()).collect();
     let id = js_trim(chosen);
     let mut options = vec![(String::new(), first)];
-    options.extend(winusb.iter().map(|a| {
-        let at = a.address.clone().unwrap_or_else(|| format!("{}:{}", hex4(a.vid), hex4(a.pid)));
-        (a.instance_id.clone(), format!("{} · {at}", adapter_title_in(a, labels)))
-    }));
+    options.extend(winusb.iter().map(|a| (a.instance_id.clone(), adapter_choice_label(a, labels))));
     let found = winusb.iter().find(|a| !id.is_empty() && a.instance_id.to_lowercase() == id.to_lowercase());
     if !id.is_empty() && found.is_none() {
         options.push((id.to_owned(), t("ui.dev.auracast_adapter_missing")));

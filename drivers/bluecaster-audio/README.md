@@ -76,7 +76,7 @@ cable, a new name or rate only takes effect after Windows restarts.
 **After `rate` or a driver update, you may need to choose the cable again in some
 apps.** Windows keeps the volume, but gives the speaker and the microphone new IDs.
 Apps that remember the old IDs no longer find the devices. Windows 11 24H2 and newer
-also have a stable ID, which does not change.
+also have a stable ID, which stays the same unless you remove the cable.
 
 Other programs can use the same functions through the library `audio-cables`,
 in `cables/`. BlueCaster's helper `bluecaster-driver.exe` does so for its
@@ -159,6 +159,8 @@ need someone signed in to the guest, because Windows plays silence until then.
 | Command | What it does |
 |---|---|
 | `list` | Lists the playback and recording devices with their format and periods |
+| `ids` | Shows a short hash of each device's endpoint ID and stable ID, to compare before and after a driver update |
+| `properties` | Lists the properties Windows has for each device, without their values |
 | `formats` | Shows which formats exclusive mode accepts |
 | `play shared\|exclusive event\|timer <seconds> [<format> [<period in us>]]` | Plays silence, and compares the stream's clock with the PC's. A format is `48000:24:32`: rate, valid bits, container bits |
 | `compare` with the options of `play` | Plays a known pattern, reads it back from the driver and compares every frame. Measures the delay |
@@ -235,6 +237,8 @@ see [Not tested](#not-tested).
 | Disable and enable an idle cable † | 5 times |
 | Restart Windows ‡ | Same numbers, names, rates and endpoint IDs |
 | Update the driver three times, then `rate`, with 4 cables ‡ | Same numbers, names, rates, volumes and stable IDs, **but new endpoint IDs** |
+| Update the driver twice and use `rate`, with 4 cables, on 2026-12-30, without Driver Verifier | New endpoint IDs, same stable IDs. BlueCaster's profiles found all 4 cables again |
+| Remove all cables, then add 4 with the same names, on 2026-12-30, without Driver Verifier | New stable IDs, so BlueCaster's profiles do not find the cables again |
 | Add 64 cables † | All work, including the first and the last at the same time |
 | Remove all cables | No device and no endpoint left; the driver unloads |
 

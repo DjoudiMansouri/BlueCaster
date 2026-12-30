@@ -229,16 +229,19 @@ impl Gen {
 }
 
 /// Body of the test tone thread; `signal`: a test signal in its place
-/// (stereo)
+/// (stereo). `asked`: when the thread was asked for
 pub(crate) fn run(
     sample_rate: u32,
     signal: Option<crate::signal::Signal>,
     mut sink: Box<dyn Sink>,
     shared: Arc<Shared>,
+    asked: Instant,
 ) {
+    let running = asked.elapsed();
     // Multimedia priority like the WASAPI capture thread it stands in for:
     // at normal priority a busy PC can hold it back for tens of ms
     let _mmcss = crate::register_mmcss();
+    let raised = asked.elapsed();
     let (fmt, mut tone) = match signal {
         Some(s) => (
             crate::Format { sample_rate, channels: 2, sample_format: SampleFormat::F32 },
@@ -263,6 +266,13 @@ pub(crate) fn run(
         "test tone: {sample_rate} Hz, {} channel(s), {frames} frames per {} ms block",
         fmt.channels,
         BLOCK.as_millis()
+    );
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    tracing::debug!(
+        "test tone: first block {:.1} ms after the start (running {:.1}, priority {:.1} ms)",
+        ms(asked.elapsed()),
+        ms(running),
+        ms(raised - running)
     );
     shared.period_us.store(BLOCK.as_micros() as u64, Ordering::Relaxed);
     while !shared.stop.load(Ordering::Acquire) {

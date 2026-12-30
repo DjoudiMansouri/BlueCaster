@@ -71,7 +71,6 @@ mod service_host;
 mod service_setup;
 #[cfg(windows)]
 mod tray_image;
-#[cfg(any(windows, target_os = "linux"))]
 mod tray_menu;
 
 #[cfg(target_os = "linux")]

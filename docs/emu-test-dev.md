@@ -96,6 +96,25 @@ not slow down when the PC is busy. BlueCaster runs at normal priority.
 If a program is still running 5 seconds after its case ends, the case fails and
 the result names the program.
 
+### Audio that starts late {#late-start}
+
+When the test tone starts, or resumes after a voice connection, `bluecaster.log`
+shows how long each audio thread took to handle its first audio:
+
+```
+test tone: first block 0.4 ms after the start (running 0.2, priority 0.2 ms)
+encode thread: first audio 0.7 ms after the start (running 0.2, priority 0.2, set up 0.2, waiting 0.1 ms)
+```
+
+The values in parentheses are the time spent on each step:
+
+- **running:** the operating system starts the new thread. If all CPU cores are
+  busy, this can take more than 200 ms, for any program. Repeat the case on an idle PC.
+- **priority:** the thread asks for a higher priority. On Linux, the thread
+  waits up to 50 ms for RealtimeKit, then continues without an answer.
+- **set up:** the encode thread prepares its buffers.
+- **waiting:** the encode thread waits for audio from the source.
+
 ## The emulated headphones
 
 `bluecaster-emu-headset` emulates the headphones. A description in JSON sets

@@ -23,7 +23,10 @@ fn action_key(action: HotkeyAction) -> &'static str {
         HotkeyAction::ConnectToggle => "ui.settings.key_connect_toggle",
         HotkeyAction::Disconnect => "tray.disconnect",
         HotkeyAction::NextDevice => "ui.settings.key_next_device",
+        HotkeyAction::VolumeUp => "ui.settings.key_volume_up",
+        HotkeyAction::VolumeDown => "ui.settings.key_volume_down",
         HotkeyAction::MicMute => "ui.settings.key_mic_mute",
+        HotkeyAction::HeadsetMode => "ui.settings.key_headset_mode",
         HotkeyAction::Resync => "ui.settings.resync_key",
         HotkeyAction::EqToggle => "ui.settings.key_eq_toggle",
         // As the volume mixer names its switch

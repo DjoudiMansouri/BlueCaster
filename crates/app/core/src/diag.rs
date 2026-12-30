@@ -1610,6 +1610,26 @@ pub fn driver_name(kind: driver_info::DriverKind, service: &str) -> String {
     }
 }
 
+/// The driver part of [`adapter_line`]. `windows`: adapters have a driver
+/// that BlueCaster changes ([`driver_name`]). Elsewhere it is the way to the
+/// adapter that counts, or the driver the system has it on; None where
+/// neither is known (macOS does not tell).
+fn driver_part(a: &crate::adapter::Adapter, windows: bool) -> Option<String> {
+    use crate::adapter_way::Way;
+    let service = a.device.driver.service.as_str();
+    if windows {
+        return Some(driver_name(a.device.driver_kind, service));
+    }
+    // "usbfs": no driver, a program has the device open
+    let driver = Some(service).filter(|s| !s.is_empty() && *s != "usbfs");
+    match (&a.way, driver) {
+        (Some(Way::Direct), _) => Some("direct USB access".into()),
+        (_, Some(driver)) => Some(format!("system driver ({driver})")),
+        (Some(Way::System(_)), None) => Some("system driver".into()),
+        _ => None,
+    }
+}
+
 /// One adapter's block of the diagnostics (Copy Diagnostics and the
 /// bundle): [`adapter_line`] with its driver facts, packages and filters,
 /// then, indented, what Windows tells of it (`radio`: its state, whether
@@ -1687,17 +1707,29 @@ fn vendor_firmware_text(note: Option<&str>) -> &'static str {
     }
 }
 
-/// One adapter for the diagnostics: name, VID:PID, driver; then, after
+/// One adapter for the diagnostics: name, VID:PID (of a USB device), driver
+/// ([`driver_part`]); then, after
 /// "; ", what tells its chip when no table knows it: the driver's INF,
 /// version and provider (not WinUSB's), its filter drivers, and the
 /// vendors' driver packages on this PC that name its USB ID with the files
 /// they install for it (`packages`: bt_chips::driver_package, None when not
 /// read)
 pub fn adapter_line(a: &crate::adapter::Adapter, packages: Option<&bt_chips::driver_package::Index>) -> String {
+    adapter_line_on(cfg!(windows), a, packages)
+}
+
+fn adapter_line_on(
+    windows: bool,
+    a: &crate::adapter::Adapter,
+    packages: Option<&bt_chips::driver_package::Index>,
+) -> String {
     use driver_info::DriverKind;
     let d = &a.device;
-    let mut s =
-        format!("{} [{:04X}:{:04X}], {}", a.display_name, d.vid, d.pid, driver_name(d.driver_kind, &d.driver.service));
+    let id = ipc::usb_id(d.vid, d.pid).map(|id| format!(" [{id}]")).unwrap_or_default();
+    let mut s = format!("{}{id}", a.display_name);
+    if let Some(driver) = driver_part(a, windows) {
+        let _ = write!(s, ", {driver}");
+    }
     if let Some(code) = d.problem_code {
         let _ = write!(s, ", problem code {code}");
     }
@@ -1755,6 +1787,16 @@ pub fn adapter_line(a: &crate::adapter::Adapter, packages: Option<&bt_chips::dri
         let _ = write!(s, "; {}", crate::driver_packages::summary(&f));
     }
     s
+}
+
+/// The check for updates in the Settings line: every system has one
+fn updates_text(s: &Settings) -> String {
+    let channel = match s.update_channel() {
+        crate::update::Channel::Alpha => " (alphas too)",
+        crate::update::Channel::Beta => " (pre-releases too)",
+        crate::update::Channel::Stable => "",
+    };
+    format!(", updates {}{channel}", on_off(s.check_updates_on_startup))
 }
 
 /// Everything the "copy diagnostic info" text is made of
@@ -1924,7 +1966,7 @@ pub fn diag_text(d: &DiagInput<'_>) -> String {
     let _ = writeln!(out, "Language     : {}, theme {}", s.language, s.theme);
     let _ = writeln!(
         out,
-        "Settings     : media keys {}, reconnect {}, connect at startup {}, volume sync {}, mute output {}, auto-select {}, AFH {}, updates {}{}",
+        "Settings     : media keys {}, reconnect {}, connect at startup {}, volume sync {}, mute output {}, auto-select {}, AFH {}{}",
         on_off(s.media_keys),
         on_off(s.auto_reconnect),
         on_off(s.connect_at_startup),
@@ -1932,12 +1974,7 @@ pub fn diag_text(d: &DiagInput<'_>) -> String {
         on_off(s.mute_output),
         on_off(s.auto_codec),
         s.afh,
-        on_off(s.check_updates_on_startup),
-        match s.update_channel() {
-            crate::update::Channel::Alpha => " (alphas too)",
-            crate::update::Channel::Beta => " (pre-releases too)",
-            crate::update::Channel::Stable => "",
-        }
+        updates_text(s)
     );
     let by_hand = s.device_modes.values().filter(|m| m.no_auto_connect).count();
     if by_hand > 0 {
@@ -2176,7 +2213,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_adapter_line_tells_its_driver_and_filters() {
+    fn the_check_for_updates_is_told_with_its_channel() {
+        let mut s = Settings { check_updates_on_startup: true, include_prereleases: false, ..Settings::default() };
+        assert_eq!(updates_text(&s), ", updates on");
+        s.include_prereleases = true;
+        s.check_updates_on_startup = false;
+        assert_eq!(updates_text(&s), ", updates off (pre-releases too)");
+    }
+
+    /// A USB adapter that no table of BlueCaster knows, on Windows' driver
+    fn no_table_adapter() -> crate::adapter::Adapter {
         use driver_info::{DriverInfo, DriverKind};
         let device = driver_info::usb::UsbDevice {
             instance_id: r"USB\VID_1234&PID_0001\00E04C000001".into(),
@@ -2204,23 +2250,29 @@ mod tests {
             status: Default::default(),
             functions: Vec::new(),
         };
-        let mut a = crate::adapter::Adapter {
+        crate::adapter::Adapter {
             device,
             realtek_pid: None,
             vendor: bt_chips::chips::ChipVendor::Unknown,
             display_name: "0x1234:0x0001".into(),
             from_driver: None,
             way: None,
-        };
+        }
+    }
+
+    #[test]
+    fn an_adapter_line_tells_its_driver_and_filters() {
+        use driver_info::{DriverInfo, DriverKind};
+        let mut a = no_table_adapter();
         assert_eq!(
-            adapter_line(&a, None),
+            adapter_line_on(true, &a, None),
             "0x1234:0x0001 [1234:0001], original driver (BTHUSB); driver oem12.inf 1.9.1051.3009 OEM Corp.; \
              lower filters RtkBtFilter"
         );
         // On WinUSB: WinUSB's INF is not told, filters still are; never
         // the instance ID (its serial)
         a.device.driver_kind = DriverKind::WinUsb;
-        let line = adapter_line(&a, None);
+        let line = adapter_line_on(true, &a, None);
         assert_eq!(line, "0x1234:0x0001 [1234:0001], WinUSB driver; lower filters RtkBtFilter");
         assert!(!line.contains("00E04C"));
         // On BlueCaster's own driver: its version, to compare with the one
@@ -2234,7 +2286,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            adapter_line(&a, None),
+            adapter_line_on(true, &a, None),
             "0x1234:0x0001 [1234:0001], BlueCaster's driver; driver oem42.inf 0.1.0.0 (2026-12-22)"
         );
         // With the adapter open, what the running driver tells
@@ -2243,6 +2295,38 @@ mod tests {
         assert!(!closed.contains("protocol"));
         let open = adapter_block(&a, None, None, None, Some(&facts));
         assert_eq!(open, format!("{closed}\n    Driver in use: 0.1.0.0, protocol 1.0, capabilities 0x0"));
+        // Linux's own adapter that is no USB device: no made-up USB ID
+        (a.device.vid, a.device.pid) = (0, 0);
+        a.display_name = "Bluetooth adapter (hci0)".into();
+        let line = adapter_line_on(true, &a, None);
+        assert!(line.starts_with("Bluetooth adapter (hci0), "), "{line}");
+        assert!(!line.contains("0000"), "{line}");
+    }
+
+    /// Outside Windows no adapter is on WinUSB, whatever the list calls one
+    /// that BlueCaster can open
+    #[test]
+    fn an_adapter_elsewhere_names_the_systems_driver() {
+        use crate::adapter_way::Way;
+        let mut a = no_table_adapter();
+        a.device.driver_kind = driver_info::DriverKind::WinUsb;
+        let mut line = |service: &str, way: Option<Way>| {
+            a.device.driver = driver_info::DriverInfo { service: service.into(), ..Default::default() };
+            a.way = way;
+            adapter_line_on(false, &a, None)
+        };
+        let system = || Some(Way::System("hci0".into()));
+        assert_eq!(line("btusb", system()), "0x1234:0x0001 [1234:0001], system driver (btusb)");
+        // A built-in one that is not on USB: its driver is not told
+        assert_eq!(line("", system()), "0x1234:0x0001 [1234:0001], system driver");
+        for service in ["", "btusb", "usbfs"] {
+            assert_eq!(line(service, Some(Way::Direct)), "0x1234:0x0001 [1234:0001], direct USB access");
+        }
+        let refused = || Some(Way::Refused("error.adapter_permission"));
+        assert_eq!(line("btusb", refused()), "0x1234:0x0001 [1234:0001], system driver (btusb)");
+        assert_eq!(line("usbfs", refused()), "0x1234:0x0001 [1234:0001]");
+        // macOS
+        assert_eq!(line("", None), "0x1234:0x0001 [1234:0001]");
     }
 
     /// The adapter lines of this PC's adapters, with its driver packages.
