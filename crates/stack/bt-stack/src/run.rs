@@ -1032,7 +1032,7 @@ impl Runner {
         match event {
             Event::KeyNeeded { addr } => {
                 let key = self.keys.link_key(*addr);
-                tracing::debug!("link key asked for: {}", if key.is_some() { "known" } else { "none" });
+                tracing::info!("link key requested: {}", if key.is_some() { "known" } else { "none" });
                 return self.engine.link_key_reply(now, *addr, key);
             }
             Event::KeyCreated { addr, key, key_type } => {

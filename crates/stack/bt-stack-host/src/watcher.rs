@@ -318,6 +318,20 @@ impl Watcher {
             Note::CrossedLink => {
                 tracing::info!("the device was connecting at the same moment: connecting over its link");
             }
+            Note::PairingAnswer { io_capability, oob_present, auth_requirements } => tracing::info!(
+                "pairing: the device answers IO capability {io_capability}, OOB {oob_present}, authentication requirements 0x{auth_requirements:02X}"
+            ),
+            Note::PinAsked => tracing::info!("pairing: the device asks for a PIN (legacy pairing)"),
+            Note::Paired(status::SUCCESS) => tracing::info!("pairing complete"),
+            Note::Paired(s) => tracing::warn!("pairing failed: 0x{s:02X} ({})", status::name(s)),
+            Note::Authenticated(status::SUCCESS) => tracing::info!("authentication complete"),
+            Note::Authenticated(s) => tracing::warn!("authentication failed: 0x{s:02X} ({})", status::name(s)),
+            Note::Encryption { status: status::SUCCESS, on } => {
+                tracing::info!("encryption {}", if on { "on" } else { "off" });
+            }
+            Note::Encryption { status: s, .. } => {
+                tracing::warn!("encryption failed: 0x{s:02X} ({})", status::name(s));
+            }
             Note::ChannelWaits => tracing::debug!("holding a channel request until its link is encrypted"),
             Note::ChannelsGoOn(n) => tracing::debug!("{n} held packet(s) delivered after encryption"),
             Note::ConfigStalled { cid, after } => tracing::warn!(

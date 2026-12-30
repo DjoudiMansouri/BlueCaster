@@ -536,10 +536,12 @@ fn from_the_page_to_the_last_packet() {
 fn the_link_is_told_of_step_by_step() {
     let mut s = Sim::connected(Traits::default());
     let up = Event::LinkUp { addr: A, handle: H, by_device: false };
-    let first = Event::Note { addr: A, note: Note::SecuresFirst };
+    let note = |note| Event::Note { addr: A, note };
     let encrypted = Event::Encrypted { addr: A, key_size: Some(16), aes_ccm: false };
-    assert_eq!(s.links[..3], [up, first, encrypted]);
-    assert!(matches!(s.links[3], Event::Signaling { handle: H, .. }));
+    let secured = [note(Note::Authenticated(0)), note(Note::Encryption { status: 0, on: true }), encrypted];
+    assert_eq!(s.links[..2], [up, note(Note::SecuresFirst)]);
+    assert_eq!(s.links[2..5], secured);
+    assert!(matches!(s.links[5], Event::Signaling { handle: H, .. }));
     let completed = s.e.controller_packets(A);
     assert!(completed.0 == 0 && completed.1 > 5);
     // The link's end comes before what follows from it

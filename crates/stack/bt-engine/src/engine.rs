@@ -28,6 +28,7 @@ use crate::l2cap::{self, ChannelEvent, Client, L2cap};
 use crate::le::att::Operation;
 use crate::le::{self, ConnectionParams, CrossFailure, Le, LeAddr, ScanTiming};
 use crate::link::{self, Links};
+use crate::note::Whose;
 use crate::sdp::{self, QueryError, SdpClient, SdpServer};
 use crate::sink::{self, Sink, SinkEvent};
 use crate::smp::Passkey;
@@ -972,6 +973,13 @@ impl Engine {
             self.malformed += 1;
             return;
         };
+        if let Some((whose, note)) = Note::of(&event) {
+            let addr = match whose {
+                Whose::Device(addr) => Some(addr),
+                Whose::Handle(handle) => self.core.links.addr(handle),
+            };
+            self.events.extend(addr.map(|addr| Event::Note { addr, note }));
+        }
         match event {
             HciEvent::CommandComplete { credits, opcode, params } => {
                 self.hci.on_command_complete(opcode, credits, &params);
