@@ -519,12 +519,34 @@ pub fn delete_tree(dir: &Path) -> Result<bool, Failure> {
     }
 }
 
-/// Empties `dir` but for the folder `keep` inside it, which stays with its
-/// protected access rules. Links are removed, never followed.
-fn delete_all_but(dir: &Path, keep: &Path) -> io::Result<()> {
-    if is_reparse(&std::fs::symlink_metadata(dir)?) {
+/// Opens the folder `dir` so that nobody can move, delete or replace it, or
+/// a folder above it, while the handle is open. A link is an error.
+fn hold_folder(dir: &Path) -> io::Result<File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    const FILE_LIST_DIRECTORY: u32 = 0x1;
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    let folder = std::fs::OpenOptions::new()
+        .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(dir)?;
+    // Of the handle, not of whatever has the name by now
+    let meta = folder.metadata()?;
+    if is_reparse(&meta) || meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY == 0 {
         return Err(io::Error::other("the folder is a link"));
     }
+    Ok(folder)
+}
+
+/// Empties `dir` but for the folder `keep` inside it, which stays with its
+/// protected access rules. Links are removed, never followed: each folder is
+/// held open while its entries go (std's remove_dir_all goes by handles).
+fn delete_all_but(dir: &Path, keep: &Path) -> io::Result<()> {
+    let _held = hold_folder(dir)?;
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         let meta = std::fs::symlink_metadata(&path)?;
@@ -845,16 +867,6 @@ impl Setup<'_> {
     /// Gives the adapters recorded in the service's data folder back to
     /// Windows. False: not all of them.
     fn restore_adapters(&self) -> bool {
-        // The helper does what the records say, as an administrator
-        match self.secure_data() {
-            Ok(false) => {}
-            // The records may be among what was moved
-            Ok(true) => return false,
-            Err(f) => {
-                (self.say)(&f.what);
-                return false;
-            }
-        }
         let Some(records) = self.data.as_deref().map(bluecaster_core::paths::driver_records_dir) else { return true };
         let recorded = std::fs::read_dir(&records)
             .into_iter()
@@ -900,7 +912,16 @@ impl Setup<'_> {
         // the records go, and while it is still registered: without it, a
         // window that is still open starts the user's own core, which would
         // take the adapters again
-        let restored = !adapters || self.restore_adapters();
+        //
+        // Nothing in the data folder is used, or deleted, before it is one
+        // that only administrators can have written to
+        let secured = if adapters || data { self.secure_data() } else { Ok(false) };
+        if let Err(f) = &secured {
+            (self.say)(&f.what);
+        }
+        // The helper does what the records say, as an administrator. They
+        // may be among what was moved aside.
+        let restored = !adapters || (matches!(secured, Ok(false)) && self.restore_adapters());
         if stopped {
             self.scm.delete().map_err(|e| fail(EXIT_SERVICE_FAILED, io_kind(&e)))?;
             (self.say)("the service was deleted");
@@ -910,7 +931,10 @@ impl Setup<'_> {
         if delete_tree(&self.target)? {
             (self.say)("the service folder was deleted");
         }
-        if data && let Some(d) = &self.data {
+        if data
+            && let Some(d) = &self.data
+            && secured.is_ok()
+        {
             if restored {
                 if delete_tree(d)? {
                     (self.say)("the service's data was deleted");
@@ -926,6 +950,9 @@ impl Setup<'_> {
         }
         if !restored {
             return Err(fail(EXIT_ADAPTERS_LEFT, "the service was removed, but not every adapter was given back"));
+        }
+        if data && let Err(f) = secured {
+            return Err(fail(f.code, "the service was removed, but its data was not deleted"));
         }
         Ok(())
     }
@@ -1207,18 +1234,46 @@ mod tests {
             let records = bluecaster_core::paths::driver_records_dir(&d.data());
             std::fs::create_dir_all(&records).unwrap();
             std::fs::write(records.join("a.json"), "{}").unwrap();
+            std::fs::write(d.data().join("settings.json"), "{}").unwrap();
             let (scm, v) = (FakeScm::default(), FakeVerifier(Signature::Unsigned));
             let mut s = setup(&d, &scm, &v, Policy::Unchecked);
             s.folder = &untrusted;
             // NoAdapters panics when the helper runs
             assert_eq!(s.remove(true, true).unwrap_err().code, EXIT_ADAPTERS_LEFT);
             assert!(records.join("a.json").is_file());
+            // Nothing is deleted in a folder that others may still change
+            if untrusted.0.is_none() {
+                assert_eq!(read(d.data().join("settings.json")), "{}");
+                assert_eq!(s.remove(false, true).unwrap_err().code, EXIT_TARGET_UNSAFE);
+                assert_eq!(read(d.data().join("settings.json")), "{}");
+            }
             let installed = s.install();
             match untrusted.0 {
                 Some(_) => installed.unwrap(),
                 None => assert_eq!(installed.unwrap_err().code, EXIT_TARGET_UNSAFE),
             }
         }
+    }
+
+    /// While a folder's entries are deleted, nobody can put a link in its
+    /// place or above it
+    #[test]
+    fn a_held_folder_stays_in_its_place() {
+        let d = Dirs::new("held");
+        let inner = d.data().join("a").join("b");
+        std::fs::create_dir_all(&inner).unwrap();
+        std::fs::write(inner.join("file"), "x").unwrap();
+        let held = hold_folder(&inner).unwrap();
+        assert!(std::fs::rename(&inner, d.data().join("c")).is_err());
+        assert!(std::fs::rename(d.data().join("a"), d.data().join("c")).is_err());
+        // Its entries can go
+        std::fs::remove_file(inner.join("file")).unwrap();
+        drop(held);
+        std::fs::rename(&inner, d.data().join("c")).unwrap();
+        // Neither a file nor what is not there
+        std::fs::write(d.data().join("file"), "x").unwrap();
+        assert!(hold_folder(&d.data().join("file")).is_err());
+        assert!(hold_folder(&inner).is_err());
     }
 
     /// No test here changes a driver
