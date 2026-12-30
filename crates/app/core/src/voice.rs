@@ -747,8 +747,8 @@ impl MicOutput {
             MicOutput::Device(o) => {
                 let s = o.stats().unwrap_or_default();
                 format!(
-                    "render {} frames, {} underruns, {} overflow, {} dropped / {} repeated",
-                    s.frames_written, s.underruns, s.overflow, s.dropped, s.duplicated
+                    "render {} frames, {} underruns, {} overflow, {} left out (late), speed {:+} ppm",
+                    s.frames_written, s.underruns, s.overflow, s.dropped, s.ratio_ppm
                 )
             }
             MicOutput::Wav(_) => "to a file".into(),

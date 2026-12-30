@@ -77,9 +77,9 @@ pub struct VoiceFeed {
     rate: u32,
     device_rate: u32,
     prefill: usize,
-    /// For an output device, whose every request the queue must cover
-    device: bool,
-    /// So much has to wait before the voice plays
+    /// The voice's processing and tap get the silence of a gap too
+    silence_too: bool,
+    /// So much has to wait before the voice plays: a whole request
     start: usize,
     /// The voice plays; before, and after a gap, `start` has to come
     playing: bool,
@@ -97,6 +97,10 @@ pub struct VoiceFeed {
 impl VoiceFeed {
     /// The mono `voice` at `rate` Hz, `prefill` samples of which wait, for a
     /// device at `device_rate` Hz. Neither rate may be 0.
+    ///
+    /// The prefill is what waits when the last block of a request is read. A
+    /// device that asks for more at once starts with more, so it still gets
+    /// all of a request that is longer than the prefill.
     pub fn new(voice: PcmConsumer, rate: u32, prefill: usize, device_rate: u32) -> VoiceFeed {
         let block = (rate as usize * BLOCK_MS / 1000).max(1);
         let prefill = prefill.max(block);
@@ -108,7 +112,7 @@ impl VoiceFeed {
             rate,
             device_rate,
             prefill,
-            device: false,
+            silence_too: false,
             start: prefill,
             playing: false,
             speed: Speed::new(rate, prefill),
@@ -124,15 +128,13 @@ impl VoiceFeed {
     /// The same for an output device ([`Renderer`](super::Renderer)):
     ///
     /// - The prefill is what waits when the last 10 ms of a request are read,
-    ///   which is all of it for most devices. One that asks for more at once
-    ///   starts with more, so it still gets all of a request that is longer
-    ///   than the prefill.
+    ///   which is all of it for most devices.
     /// - The microphone's processing and tap get the silence too, so that a
     ///   sound that a filter still holds does not come out after a gap.
     pub(crate) fn for_device(voice: PcmConsumer, rate: u32, prefill: usize, device_rate: u32) -> VoiceFeed {
         // Before the last block of those 10 ms
         let block = (rate as usize * BLOCK_MS / 1000).max(1);
-        VoiceFeed { device: true, ..VoiceFeed::new(voice, rate, prefill.saturating_sub(block), device_rate) }
+        VoiceFeed { silence_too: true, ..VoiceFeed::new(voice, rate, prefill.saturating_sub(block), device_rate) }
     }
 
     /// Fills all of `samples`
@@ -145,14 +147,14 @@ impl VoiceFeed {
 
     /// The device asks for this many samples at once
     pub(crate) fn request(&mut self, samples: usize) {
-        if self.device {
-            let asked = (samples as u64 * u64::from(self.rate)).div_ceil(u64::from(self.device_rate)) as usize;
-            let start = self.prefill + asked.saturating_sub(self.block.len());
-            // The queue may have no room for what comes until the next
-            // request: then this one is all that can wait
-            let room = start + asked <= self.voice.capacity();
-            self.start = if room { start } else { asked.max(self.prefill) };
-        }
+        let asked = (samples as u64 * u64::from(self.rate)).div_ceil(u64::from(self.device_rate)) as usize;
+        let start = self.prefill + asked.saturating_sub(self.block.len());
+        // The queue may have no room for what comes until the next request:
+        // then this one is all that can wait, or for a still longer one that
+        // has a gap in any case, most of what the queue holds
+        let capacity = self.voice.capacity();
+        let most = if start + asked <= capacity { start } else { asked.min(capacity * 3 / 4) };
+        self.start = most.max(self.prefill);
     }
 
     pub(crate) fn next_sample(&mut self) -> f32 {
@@ -197,7 +199,7 @@ impl VoiceFeed {
             }
         }
         let got = self.input.len();
-        if self.device && got < len {
+        if self.silence_too && got < len {
             let silence = &mut self.block[got..];
             silence.fill(0);
             self.voice.finish(silence);
@@ -323,11 +325,12 @@ mod tests {
             let (heard, feed) = run(rate, 2, 0.0, None);
             let first = heard.iter().position(|s| s.abs() > 0.1).unwrap();
             let ms = first * 1000 / OWN_RATE as usize;
-            assert!((PREFILL_MS - 15..PREFILL_MS + 15).contains(&ms), "{rate} Hz: after {ms} ms");
+            assert!((PREFILL_MS - 15..PREFILL_MS + 25).contains(&ms), "{rate} Hz: after {ms} ms");
             no_click(&heard[first + 480..], OWN_RATE);
             let s = stats(&feed);
             assert_eq!((s.underruns, s.overflow), (0, 0), "{rate} Hz");
-            assert!(s.dropped <= u64::from(rate) / 100, "{rate} Hz");
+            // At most what comes between two requests, and one packet
+            assert!(s.dropped <= u64::from(rate) * 18 / 1000, "{rate} Hz");
         }
     }
 
@@ -349,8 +352,22 @@ mod tests {
     fn a_packet_nobody_asked_for_is_taken_up_without_a_click() {
         let (heard, feed) = run(16_000, 10, 0.0, Some((2.0, 0.011)));
         no_click(&heard[4800..], OWN_RATE);
-        assert!(stats(&feed).dropped <= 160);
+        assert!(stats(&feed).dropped <= 288);
         assert!(feed.voice.queued() / 16 < PREFILL_MS + 15, "{} ms", feed.voice.queued() / 16);
+    }
+
+    /// PipeWire can ask for 2048 or 4096 frames at once: longer than the
+    /// prefill, so the voice may only start once all of them are there
+    #[test]
+    fn a_long_packet_of_the_own_microphone_gets_all_of_it() {
+        for request in [512, 1024, 2048, 4096] {
+            for ppm in [300.0, -300.0] {
+                let device = Device { device_rate: OWN_RATE, requests: [request; 2], ..windows(16_000, ppm) };
+                let h = play_own(device);
+                assert_eq!((h.stats.underruns, h.stats.overflow), (0, 0), "{request}, {ppm}");
+                no_click(after_start(&h.samples, OWN_RATE), OWN_RATE);
+            }
+        }
     }
 
     #[test]
@@ -371,7 +388,7 @@ mod tests {
         let (mut producer, mut feed) = feed(16_000);
         producer.push(&[8192; 1600]);
         let mut samples = vec![9.0f32; OWN_RATE as usize];
-        feed.fill(&mut samples);
+        samples.chunks_mut(512).for_each(|s| feed.fill(s));
         assert!(samples[samples.len() / 2..].iter().all(|&s| s == 0.0));
         assert_eq!((stats(&feed).underruns, stats(&feed).queued), (1, 0));
     }
@@ -433,18 +450,30 @@ mod tests {
         play_with(device, old, usize::MAX)
     }
 
+    /// [`VoiceFeed::new`] or [`VoiceFeed::for_device`]
+    type Make = fn(PcmConsumer, u32, usize, u32) -> VoiceFeed;
+
+    /// As BlueCaster's own microphone reads it
+    fn play_own(device: Device) -> Heard {
+        play_through(device, Some(VoiceFeed::new), 0)
+    }
+
     /// `old`: as it was before, with samples dropped and repeated; it read
     /// `old_block` at a time
     fn play_with(device: Device, old: bool, old_block: usize) -> Heard {
+        play_through(device, (!old).then_some(VoiceFeed::for_device), old_block)
+    }
+
+    fn play_through(device: Device, make: Option<Make>, old_block: usize) -> Heard {
         let Device { rate, device_rate, ppm, requests, seconds, pause } = device;
         let prefill = rate as usize * PREFILL_MS / 1000;
         let (mut producer, mut consumer) = pcm_channel(rate as usize / 4);
         let mut primed = Primed::new(rate, prefill, requests[0]);
         let mut feed = None;
-        if !old {
+        if let Some(make) = make {
             let (p, c) = pcm_channel(rate as usize / 4);
             producer = p;
-            feed = Some(VoiceFeed::for_device(c, rate, prefill, device_rate));
+            feed = Some(make(c, rate, prefill, device_rate));
         } else {
             assert_eq!(rate, device_rate);
         }
@@ -647,8 +676,9 @@ mod tests {
                 let (old, new) = (play_with(device, true, old_block), play(device, false));
                 let bends = clicks(after_start(&new.samples, 16_000), 16_000).len();
                 println!(
-                    "{ppm:+} ppm, {what}: {:.1} -> {bends} clicks a minute, waits {:.1?} -> {:.1?} ms",
+                    "{ppm:+} ppm, {what}: {:.1} -> {:.1} clicks a minute, waits {:.1?} -> {:.1?} ms",
                     old.steps as f64 / MINUTES as f64,
+                    bends as f64 / MINUTES as f64,
                     old.waits,
                     new.waits
                 );
