@@ -933,29 +933,36 @@ impl Setup<'_> {
 
     /// Deletes the folders that data was moved aside to: pairing keys can be
     /// in them. Any user can make something with such a name: a link or a
-    /// file stays, and is not followed. False: some folder is left.
+    /// file stays, and is not followed. False: some folder is left, also one
+    /// that could not be opened.
     fn delete_set_aside(&self, data: &Path) -> bool {
-        let folders: Vec<PathBuf> = match win_sys::acl::aside_of(data) {
-            Ok(all) => all.into_iter().filter(|p| hold_folder(p).is_ok()).collect(),
+        let mut left = match win_sys::acl::aside_of(data) {
+            Ok(all) => all,
             Err(e) => {
                 (self.say)(&format!("the data that was moved aside was not found: {}", io_kind(&e)));
                 return false;
             }
         };
-        let found = folders.len();
         // One deadline for all of them, however many a user made. Each has
         // its try before any is tried again.
         let until = Instant::now() + self.in_use;
-        let mut left = folders;
+        let mut deleted = 0;
         loop {
-            left.retain(|p| delete_tree_within(p, Duration::ZERO).is_err());
+            left.retain(|p| match delete_tree_within(p, Duration::ZERO) {
+                Ok(there) => {
+                    deleted += usize::from(there);
+                    false
+                }
+                // Only what is known to be a link or a file is left out
+                Err(f) => f.code != EXIT_TARGET_UNSAFE,
+            });
             if left.is_empty() || Instant::now() >= until {
                 break;
             }
             std::thread::sleep(IN_USE_AGAIN);
         }
+        let found = deleted + left.len();
         if found > 0 {
-            let deleted = found - left.len();
             (self.say)(&format!("{deleted} of {found} folders with data that was moved aside were deleted"));
         }
         left.is_empty()
@@ -1397,6 +1404,36 @@ mod tests {
         drop(open);
         s.remove(false, true).unwrap();
         assert!((1..=6).all(|n| !beside(n).exists()));
+    }
+
+    /// A folder that cannot be opened may have pairing keys in it: it counts
+    /// as left, and the exit code says so
+    #[test]
+    fn a_folder_moved_aside_that_cannot_be_opened_is_left() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let d = Dirs::new("set-aside-closed");
+        let folder = d.root.join("ProgramData-BlueCaster.untrusted-1");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("link_keys.txt"), "x").unwrap();
+        // Shared with nobody
+        let open = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&folder)
+            .unwrap();
+        assert!(hold_folder(&folder).is_err());
+        let said = RefCell::new(Vec::new());
+        let say = |s: &str| said.borrow_mut().push(s.to_string());
+        let (scm, v) = (FakeScm::default(), FakeVerifier(Signature::Unsigned));
+        let mut s = setup(&d, &scm, &v, Policy::Unchecked);
+        s.say = &say;
+        assert_eq!(s.remove(false, true).unwrap_err().code, EXIT_FAILED);
+        assert!(said.borrow().iter().any(|l| l.starts_with("0 of 1 folders")), "{:?}", said.borrow());
+        drop(open);
+        s.remove(false, true).unwrap();
+        assert!(!folder.exists());
     }
 
     /// The data folder is there, with its access rules, before the files are
