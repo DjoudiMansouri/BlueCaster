@@ -3250,6 +3250,15 @@ fn source_device(source: &SourceRequest) -> Option<(SourceSide, &str)> {
     }
 }
 
+/// The output a source captures, by its ID (none for System Loopback, which
+/// follows Windows' default one)
+fn output_of(source: &SourceRequest) -> Option<&str> {
+    match source {
+        SourceRequest::OutputDevice { id, .. } | SourceRequest::VirtualDevice { id, .. } => Some(id),
+        _ => None,
+    }
+}
+
 /// Windows' outputs now, with their stable IDs
 fn read_outputs() -> Result<OutputsRead, audio_capture::CaptureError> {
     Ok((session_host::devices::render_devices()?, session_host::devices::render_stable_ids()))
@@ -3894,17 +3903,17 @@ impl CoreState {
                 *back = source.clone();
             }
         }
-        // By what plays, not by what just moved: a broadcast that could not
-        // take the new ID then (it was starting again) takes it now
+        // By what it holds, not by what just moved: a broadcast that could not
+        // take the new ID then (a start or stop was under way) takes it now
         let behind = self.with_snapshot(|s| s.stream.broadcast.is_some())
             && self
                 .service
-                .streaming_source()
+                .held_source()
                 .as_ref()
                 .and_then(source_device)
                 .is_some_and(|(playing, id)| playing == side && !listed(id));
         if behind {
-            let taken = self.service.change_source(self.service.settings().received_source(source));
+            let taken = self.service.move_source(self.service.settings().received_source(source));
             tracing::info!("audio devices: the broadcast takes its source's new ID: {taken}");
         }
     }
@@ -4922,12 +4931,9 @@ impl CoreState {
         let flags_changed = (vb_missing, hifi_missing) != (s.awaiting_vb_cable, s.awaiting_hifi_cable);
         let mut list = profiles::load(&self.config_dir());
         let (_, snap) = self.snapshot();
-        // The profile streaming now, as it was
-        let streamed = match snap.stream.state {
-            StreamState::Streaming => snap.stream.profile.as_ref().and_then(|n| list.iter().find(|p| &p.name == n)),
-            _ => None,
-        }
-        .cloned();
+        // The session's profile, as it was: also while it connects,
+        // reconnects or waits for its headphones
+        let in_session = self.session_profile(&snap.stream).and_then(|n| list.iter().find(|p| p.name == n)).cloned();
         let followed = profiles::follow_outputs(&mut list, &outputs_with_stable_ids(devices, stable));
         if followed.moved > 0 {
             tracing::info!("audio outputs: {} profile(s) follow a device to its new ID", followed.moved);
@@ -4977,28 +4983,27 @@ impl CoreState {
             if let Err(e) = self.save_profiles(&list, active) {
                 tracing::warn!("cables: profiles not saved: {}", e.code);
             }
-            // The stream follows its profile (issue #86: it went on
-            // capturing the cable its microphone had just been given): the
-            // source first, the session refuses a microphone that loops
-            if let Some(was) = streamed
-                && let Some(p) = list.iter().find(|p| p.name == was.name)
+        }
+        // The stream follows its profile (issue #86: it went on capturing
+        // the cable its microphone had just been given): the source first,
+        // the session refuses a microphone that loops
+        if let Some(was) = in_session
+            && let Some(p) = list.iter().find(|p| p.name == was.name)
+        {
+            self.session_source_follows(&was, p, devices);
+            if (p.mic_device_id.as_str(), p.headset_mic.as_str())
+                != (was.mic_device_id.as_str(), was.headset_mic.as_str())
             {
                 let settings = self.service.settings();
-                if p.source() != was.source() {
-                    let moved = self.service.change_source(settings.source_in_force(p.source()));
-                    tracing::info!("cables: the stream's source follows its profile: {moved}");
-                }
-                if (p.mic_device_id.as_str(), p.headset_mic.as_str())
-                    != (was.mic_device_id.as_str(), was.headset_mic.as_str())
-                {
-                    let mode = headset_mic_in_force(p, settings.debug_mode);
-                    let kept = self.service.set_headset_mic(
-                        mode,
-                        mode.is_on().then(|| p.mic_device_id.clone()),
-                        p.voice_codec_in_force(settings.auto_codec),
-                    );
-                    tracing::info!("cables: the stream's microphone follows its profile: {kept}");
-                }
+                let mode = headset_mic_in_force(p, settings.debug_mode);
+                let kept = self.service.set_headset_mic(
+                    mode,
+                    mode.is_on().then(|| p.mic_device_id.clone()),
+                    p.voice_codec_in_force(settings.auto_codec),
+                ) || (p.headset_mic == was.headset_mic
+                    && mode.is_on()
+                    && self.service.move_mic_output(&p.mic_device_id));
+                tracing::info!("cables: the stream's microphone follows its profile: {kept}");
             }
         }
         if flags_changed {
@@ -5010,6 +5015,42 @@ impl CoreState {
             let _ = s.save(&self.config_dir());
             self.service.set_settings(s);
         }
+    }
+
+    /// The profile whose session runs, whatever state it is in. The status
+    /// names none while a session waits for headphones that were turned off
+    /// (it shows Idle).
+    fn session_profile(&self, stream: &StreamStatus) -> Option<String> {
+        self.service.held_source()?;
+        match stream.state {
+            StreamState::Idle => self.starting_profile.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            _ => stream.profile.clone(),
+        }
+    }
+
+    /// The session's source follows its profile's (`was`: before this look at
+    /// `devices`, `now`: after it). Also when a look before this one moved the
+    /// profile and the session could not take that then: by what it holds.
+    fn session_source_follows(&self, was: &CoreProfile, now: &CoreProfile, devices: &[audio_capture::DeviceInfo]) {
+        let settings = self.service.settings();
+        let (before, source) = (settings.source_in_force(was.source()), settings.source_in_force(now.source()));
+        let Some(held) = self.service.held_source() else { return };
+        let listed = |s: &SourceRequest| output_of(s).map(|id| devices.iter().any(|d| d.id == id));
+        let behind = listed(&held) == Some(false) && listed(&source) == Some(true);
+        if before == source && !behind {
+            return;
+        }
+        if held == SourceRequest::TestTone {
+            // The test signal plays in its place: this is what it gives back
+            if let Some((_, back)) = self.measure_back.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+                && *back == before
+            {
+                *back = source;
+            }
+            return;
+        }
+        let moved = self.service.move_source(source);
+        tracing::info!("cables: the stream's source follows its profile: {moved}");
     }
 
     fn save_settings(&self, s: CoreSettings) -> Result<(), ErrorInfo> {
@@ -12100,6 +12141,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Also while the session does not stream: connecting, reconnecting, or
+    /// (Idle) waiting for headphones that were turned off
+    #[test]
+    fn a_session_in_any_state_takes_its_sources_new_id() {
+        crate::os::install();
+        let dir = std::env::temp_dir().join(format!("bluecaster-state-follow-session-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let options = bluecaster_core::ServiceOptions {
+            config_dir: dir.clone(),
+            hci_tcp: None,
+            capture: bt_hci::capture::HciCapture::new(),
+            afh: None,
+            usb: Default::default(),
+        };
+        let state =
+            CoreState::new(Arc::new(Service::new(options, tx)), Box::new(|_| {}), Box::new(|| {}), Box::new(|_| {}));
+        const CABLE: &str = "CABLE In 16ch (VB-Audio Virtual Cable)";
+        let profile = |id: &str| CoreProfile {
+            name: "Buds".into(),
+            device_address: "C0:11:22:33:44:55".into(),
+            capture_mode: "virtual".into(),
+            audio_device_id: id.into(),
+            audio_device_name: CABLE.into(),
+            ..CoreProfile::default()
+        };
+        let look = |id: &str| {
+            let devices =
+                [render_device("{spk}", "Speakers (Realtek(R) Audio)", true), render_device(id, CABLE, false)];
+            let stable = session_host::devices::StableId { id: id.into(), stable_id: "stable".into() };
+            state.watch_outputs(&devices, &[stable]);
+            state.service.asked_source()
+        };
+        let holds = |id: &str, now| state.service.pretend_stream(profile(id).to_request(1000).unwrap(), now);
+        *state.starting_profile.lock().unwrap() = Some("Buds".into());
+        for (now, shown) in [
+            (CoreStreamState::Connecting, StreamState::Connecting),
+            (CoreStreamState::Streaming, StreamState::Streaming),
+            (CoreStreamState::Reconnecting, StreamState::Reconnecting),
+            (CoreStreamState::Idle, StreamState::Idle),
+        ] {
+            profiles::save(&dir, &[profile("{old}")]).unwrap();
+            let name = (shown != StreamState::Idle).then(|| "Buds".to_owned());
+            state.publish(Event::Stream(StreamStatus { state: shown, profile: name, ..StreamStatus::default() }));
+            holds("{old}", now);
+            assert_eq!(look("{old}"), None, "{now:?}: nothing moved");
+            assert_eq!(look("{new}"), Some(profile("{new}").source()), "{now:?}");
+            assert_eq!(look("{new}"), None, "{now:?}: taken once");
+            // The profile moved while the session could not take it
+            holds("{old}", now);
+            assert_eq!(look("{new}"), Some(profile("{new}").source()), "{now:?}: behind");
+        }
+        // The test signal in its place stays, and gives the new ID back
+        let tone = bluecaster_core::StreamRequest {
+            source: SourceRequest::TestTone,
+            ..profile("{new}").to_request(1000).unwrap()
+        };
+        state.service.pretend_stream(tone, CoreStreamState::Streaming);
+        *state.measure_back.lock().unwrap() = Some((None, profile("{new}").source()));
+        assert_eq!(look("{third}"), None);
+        assert_eq!(*state.measure_back.lock().unwrap(), Some((None, profile("{third}").source())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_driver_update_keeps_the_broadcasts_source_and_the_pc_links_output() {
         crate::os::install();
@@ -12259,11 +12365,11 @@ mod tests {
             // Once: it plays the new one now
             look("{new}");
             assert_eq!(s.service.asked_source(), None, "{kind}");
-            // The next update while the broadcast starts again: taken at
-            // the look after that
+            // The next update while the broadcast starts again
             s.service.pretend_stream(request(plays(kind, "{new}")), CoreStreamState::Reconnecting);
             look("{third}");
-            assert_eq!(s.service.asked_source(), None, "{kind}");
+            assert_eq!(s.service.asked_source(), Some(plays(kind, "{third}")), "{kind}");
+            // One it could not take then: at the look after that
             s.service.pretend_stream(request(plays(kind, "{new}")), CoreStreamState::Streaming);
             look("{third}");
             assert_eq!(s.service.asked_source(), Some(plays(kind, "{third}")), "{kind}");

@@ -3068,8 +3068,11 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
     // and Windows mixes at 48 kHz); 96 kHz when chosen. WASAPI resamples.
     // Developer mode: Auto follows the captured output's format instead, as
     // near as the rates the device lists for the codec go
+    // A source changed while the device was being connected: the capture opens
+    // the new one
+    let mut source = crate::capture_path::current(&req.source);
     let mix = (codec::dev::overrides().match_source && (req.sample_rate.is_none() || req.bit_depth.is_none()))
-        .then(|| source_mix(&req.source))
+        .then(|| source_mix(&source))
         .flatten();
     let matched = mix.map(|m| remote.match_sample_rate(kind, m.rate));
     if let (Some(m), Some(r)) = (mix, matched) {
@@ -3114,12 +3117,11 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
     let mut default_guard = DefaultDeviceGuard(None);
     // Restored while the headphones are off: switched again when they are back
     let mut switch_default_again = false;
-    default_guard.follow(&req.source);
+    default_guard.follow(&source);
     // A virtual device that cannot be opened (another app may hold it), or
     // an output device that is gone: this session sends what Windows plays,
     // the profile stays as it is; the source line shows it, the status
     // stays a plain Connected (issue #86)
-    let mut source = req.source.clone();
     let opened = match open_source(&source, preferred) {
         Ok(o) => o,
         Err(m) => {
@@ -3133,6 +3135,8 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
                 return inner.notify(StreamState::Error, m);
             };
             source = SourceRequest::SystemLoopback;
+            // A change to the one that cannot be opened is not tried again
+            inner.take_source_change();
             o
         }
     };
@@ -3599,7 +3603,11 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
             info.source = next.info();
             inner.stream_info(info.clone());
             current_source = next;
-        } else if let Some(next) = inner.take_source_change() {
+        } else if let Some(next) =
+            // Captured from the start when it came while connecting. The test
+            // tone again: a new test signal chosen.
+            inner.take_source_change().filter(|n| *n != current_source || *n == SourceRequest::TestTone)
+        {
             tracing::info!("audio source: {current_source} -> {next}");
             // Stopped first: a driver's endpoints may not capture side by side
             active.stop();

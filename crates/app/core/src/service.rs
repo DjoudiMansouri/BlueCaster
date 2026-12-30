@@ -1126,6 +1126,7 @@ impl Inner {
     }
 
     pub fn take_source_change(&self) -> Option<SourceRequest> {
+        crate::capture_path::source_change_over();
         self.source_change.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
@@ -4029,23 +4030,47 @@ impl Service {
         self.last_request.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.source.clone())
     }
 
+    /// The source a session holds, whether it streams, connects, reconnects or
+    /// waits for its headphones (None: no session runs, or it is stopping)
+    pub fn held_source(&self) -> Option<SourceRequest> {
+        if !self.is_running() || self.inner.stop_requested() {
+            return None;
+        }
+        self.follow_kept_source();
+        self.last_request.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.source.clone())
+    }
+
     /// Changes the source of the running stream (A2DP, LE Audio, Auracast):
     /// the link (the CIS, the BIGs) stays up. False when none is streaming
     /// (it connects or reconnects, a start or stop is under way) or LE
     /// Audio is to capture an application: the caller starts it again
     /// instead.
     pub fn change_source(&self, source: SourceRequest) -> bool {
+        self.change_source_when(source, || self.state() == StreamState::Streaming)
+    }
+
+    /// [`Service::change_source`] for a session in any state that holds a
+    /// source ([`Service::held_source`]): one that does not stream captures
+    /// the new source once it does. For a source whose device got another ID:
+    /// starting the session again would end its wait for the headphones.
+    pub fn move_source(&self, source: SourceRequest) -> bool {
+        self.change_source_when(source, || !self.inner.stop_requested())
+    }
+
+    fn change_source_when(&self, source: SourceRequest, takes_it: impl Fn() -> bool) -> bool {
         let Ok(_control) = self.control.try_lock() else { return false };
-        if !self.is_running() || self.state() != StreamState::Streaming {
+        if !self.is_running() || !takes_it() {
             return false;
         }
         self.follow_kept_source();
-        match self.last_request.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            Some(req) if req.le.is_none() => req.source = source.clone(),
+        let before = match self.last_request.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             // LE Audio captures no application
-            Some(req) if !matches!(source, SourceRequest::Application { .. }) => req.source = source.clone(),
+            Some(req) if req.le.is_none() || !matches!(source, SourceRequest::Application { .. }) => {
+                std::mem::replace(&mut req.source, source.clone())
+            }
             _ => return false,
-        }
+        };
+        crate::capture_path::source_changes(before, source.clone());
         *self.inner.source_change.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
         self.inner.tick.1.notify_all();
         true
@@ -4150,6 +4175,26 @@ impl Service {
         *self.inner.voice_change.lock().unwrap_or_else(|e| e.into_inner()) =
             Some(VoiceChange { mode, mic_output, voice_codec });
         self.inner.tick.1.notify_all();
+        true
+    }
+
+    /// The headset microphone's output moved to `output` (its device got
+    /// another ID) while the classic session connects, reconnects or waits for
+    /// its headphones: taken once it streams. False when it streams
+    /// ([`Service::set_headset_mic`]), none runs or its microphone is off.
+    pub fn move_mic_output(&self, output: &str) -> bool {
+        let Ok(_control) = self.control.try_lock() else { return false };
+        if !self.is_running() || self.inner.stop_requested() || self.state() == StreamState::Streaming {
+            return false;
+        }
+        let change = match self.last_request.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            Some(req) if req.le.is_none() && req.headset_mic.is_on() => {
+                req.mic_output = Some(output.to_owned());
+                VoiceChange { mode: req.headset_mic, mic_output: req.mic_output.clone(), voice_codec: req.voice_codec }
+            }
+            _ => return false,
+        };
+        *self.inner.voice_change.lock().unwrap_or_else(|e| e.into_inner()) = Some(change);
         true
     }
 
@@ -5735,6 +5780,34 @@ mod tests {
         std::fs::write(crate::paths::link_keys_file(&dir), line).unwrap();
         s.forget_device(&address, true);
         assert_eq!(keys(), 0);
+    }
+
+    #[test]
+    fn a_moved_source_and_microphone_output_wait_for_the_session_to_stream() {
+        let s = service();
+        let device = |id: &str| SourceRequest::OutputDevice { id: id.into(), name: "Out".into(), auto_switch: false };
+        *s.last_request.lock().unwrap() =
+            Some(StreamRequest { source: device("{old}"), headset_mic: HeadsetMic::Auto, ..request() });
+        assert_eq!(s.held_source(), None);
+        assert!(!s.move_source(device("{new}")) && !s.move_mic_output("{new}"), "no session");
+        s.inner.running.store(true, Ordering::Release);
+        for state in [StreamState::Connecting, StreamState::Reconnecting, StreamState::Idle, StreamState::Streaming] {
+            s.last_request.lock().unwrap().as_mut().unwrap().source = device("{old}");
+            s.inner.notify(state, Msg::new("status.connected"));
+            assert_eq!(s.held_source(), Some(device("{old}")), "{state:?}");
+            assert!(s.move_source(device("{new}")), "{state:?}");
+            assert_eq!(s.held_source(), Some(device("{new}")), "{state:?}");
+            assert_eq!(s.inner.take_source_change(), Some(device("{new}")), "{state:?}");
+            let waits = state != StreamState::Streaming;
+            assert_eq!(s.move_mic_output("{mic}"), waits, "{state:?}");
+            let change = VoiceChange { mode: HeadsetMic::Auto, mic_output: Some("{mic}".into()), voice_codec: None };
+            assert_eq!(s.inner.take_voice_change(), waits.then_some(change), "{state:?}");
+        }
+        assert_eq!(s.last_request.lock().unwrap().as_ref().unwrap().mic_output.as_deref(), Some("{mic}"));
+        // Stopping: nothing holds a source any more
+        s.inner.stop.store(true, Ordering::Release);
+        assert_eq!(s.held_source(), None);
+        assert!(!s.move_source(device("{old}")));
     }
 
     #[test]
