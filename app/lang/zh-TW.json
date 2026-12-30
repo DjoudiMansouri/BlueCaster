@@ -713,6 +713,8 @@
   "ui.dev.silence_behind_hint": "避免音訊恢復時延遲增加。從下一個串流起生效。",
   "ui.dev.low_latency_capture": "錄音裝置使用最短擷取週期",
   "ui.dev.low_latency_capture_hint": "音訊驅動程式支援時可降低延遲。可能造成斷音。從下一個串流起生效。",
+  "ui.dev.leave_bad_channels": "避開會遺失封包的通道",
+  "ui.dev.leave_bad_channels_hint": "僅限 RTL8761BU 介面卡。切換通道時可能短暫斷音。從下一個串流起生效。",
   "ui.dev.media_flush_off": "傳送遲到的音訊而不捨棄",
   "ui.dev.media_flush_off_hint": "遲到的音訊會增加延遲，並持續到串流重新開始。下次耳機連線時生效。",
   "ui.dev.encode_at_send": "傳送時編碼",

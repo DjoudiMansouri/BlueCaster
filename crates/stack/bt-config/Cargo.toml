@@ -21,6 +21,10 @@ le-audio.workspace = true
 media-queue.workspace = true
 tracing.workspace = true
 
+[features]
+# air::simulated, for the tests of the stacks
+simulated-link = []
+
 [dev-dependencies]
 # Any channel list
 proptest = "1"
