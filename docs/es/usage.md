@@ -419,12 +419,12 @@ En un Mac cambia lo siguiente con respecto a Windows:
 - **Ajustes:** También puede elegir **BlueCaster > Ajustes…** en la barra de menús o pulsar Cmd+, (coma).
 - **Atajos de teclado:** Use Control, Opción y Comando en lugar de Ctrl, Alt y Win.
 - **Notificaciones:** macOS le pide permiso cuando BlueCaster va a mostrar la primera notificación. Si no permite las notificaciones, las opciones de notificación no aparecen en **Configuración**. Puede cambiar su elección en **Ajustes del Sistema > Notificaciones**.
-- **Origen de salida:** Elija **Predeterminado del sistema**, un dispositivo de sonido o un dispositivo virtual. BlueCaster no puede enviar el sonido de una sola aplicación ni el de un dispositivo de salida que también tenga micrófono, como unos auriculares USB con micrófono.
+- **Origen de salida:** Elija **Predeterminado del sistema**, un dispositivo de sonido, un dispositivo virtual o una aplicación. Una aplicación aparece en la lista cuando ya ha reproducido sonido. Para Safari, elija **com.apple.WebKit.GPU** mientras una página web reproduce sonido. El envío del sonido de una aplicación, o de un dispositivo de salida que también tenga micrófono (como unos auriculares USB con micrófono), aún no se ha probado en un Mac.
 - **Volumen:** **Sincronizar volumen de Windows** se llama **Sincronizar volumen del sistema**.
 - **Actualizaciones:** BlueCaster avisa cuando hay una versión nueva, pero no puede instalarla. Descargue la nueva versión desde la página de versiones o, si no la hay para macOS, [compílela](building#macos). Después, sustituya la aplicación anterior.
 - **Carpeta de configuración:** BlueCaster guarda su configuración en `~/Library/Application Support/BlueCaster`.
 - **Controladores:** macOS no necesita ningún controlador, así que BlueCaster no muestra los botones del controlador ni puede importar emparejamientos de Windows.
-- **Aún no disponible:** El envío del sonido de una sola aplicación y los botones de reproducción/pausa y de cambio de pista de los auriculares.
+- **Botones de los auriculares:** Para controlar la reproducción con los botones de reproducción/pausa y de cambio de pista de los auriculares, active **Desarrollador > Funciones > Controlar la reproducción con los botones del dispositivo de audio** en el modo de desarrollador. Esta función aún no se ha probado en un Mac.
 
 ## Carpeta de configuración {#settings-folder}
 

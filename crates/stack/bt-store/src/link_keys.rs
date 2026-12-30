@@ -743,4 +743,26 @@ mod tests {
             assert!(parse_line(&format!("{addr} {bad}")).is_none(), "{bad}");
         }
     }
+
+    mod fuzz {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+            /// Any line; what is taken is written so that it is read the same
+            #[test]
+            fn any_line(line in prop_oneof![
+                "([0-9A-F]{2}[:-]){5}[0-9A-F]{2} [0-9a-fé]{31,33} -?[0-9]{1,11}\r?\n?",
+                "[ -~é#]{0,80}",
+            ]) {
+                if let Some(e) = parse_line(&line) {
+                    let again = parse_line(&format_entry(&e));
+                    prop_assert_eq!(again.map(|a| (a.addr, a.key, a.key_type)), Some((e.addr, e.key, e.key_type)));
+                }
+            }
+        }
+    }
 }

@@ -1,11 +1,12 @@
-//! A cable's private device, from which a program reads the speaker's audio
-//! (audio-driver-proto has the contract).
+//! A cable's private device, from which a program reads the speaker's audio,
+//! or through which it writes the microphone's (audio-driver-proto has the
+//! contract).
 //!
 //! A child device of its own, because the audio device's requests belong to
 //! ACX and its security must let the Windows audio service in. The child is
 //! raw (it needs no driver of its own) and opens only for SYSTEM and
 //! Administrators. Any number of handles can ask for the cable's status;
-//! only one of them can read ([`Reader::claim`]).
+//! only one of them can read or write ([`Reader::claim`]).
 //!
 //! A second child of the same kind only tells the status, and signed-in users
 //! may open it too: a settings page needs no administrator for it.
@@ -18,10 +19,13 @@ use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr::null_mut;
+use core::slice;
 use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 use audio_driver_proto::check::{self, Invalid};
-use audio_driver_proto::{INTERFACE_GUID, PacketHeader, STATUS_INTERFACE_GUID, Status, VersionInfo, ioctl};
+use audio_driver_proto::{
+    INTERFACE_GUID, PacketHeader, STATUS_INTERFACE_GUID, Status, VersionInfo, WriteHeader, Written, ioctl,
+};
 use wdk_sys::{
     _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_TRI_STATE, GUID, NTSTATUS, PVOID, PWDFDEVICE_INIT,
     STATUS_BUFFER_TOO_SMALL, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_PARAMETER,
@@ -40,10 +44,15 @@ const fn guid((a, b, c, d): (u32, u16, u16, [u8; 8])) -> GUID {
 
 static INTERFACE: GUID = guid(INTERFACE_GUID);
 static STATUS_INTERFACE: GUID = guid(STATUS_INTERFACE_GUID);
-/// The System class: Device Manager lists the child there when it shows
-/// hidden devices
-static CLASS_SYSTEM: GUID =
-    GUID { Data1: 0x4D36_E97D, Data2: 0xE325, Data3: 0x11CE, Data4: [0xBF, 0xC1, 0x08, 0x00, 0x2B, 0xE1, 0x03, 0x18] };
+/// Setup classes of the children, which nobody installs. If a class has an
+/// access list of its own, Windows takes that one instead of the driver's:
+/// the class System has one, and it lets everyone in. One class for each, so
+/// that neither can get the other's. Windows keeps the driver's list with the
+/// class from then on, so another list needs another GUID.
+static CLASS_AUDIO: GUID =
+    GUID { Data1: 0x1004_06E9, Data2: 0xFB7D, Data3: 0x49CC, Data4: [0xA3, 0x68, 0x4A, 0xDE, 0xC7, 0xDC, 0x4D, 0x9A] };
+static CLASS_STATUS: GUID =
+    GUID { Data1: 0xA7B8_4734, Data2: 0xFCF3, Data3: 0x4AC0, Data4: [0xA6, 0xCD, 0xBB, 0x32, 0xAE, 0xB1, 0x08, 0xAB] };
 /// SYSTEM and Administrators
 static SECURITY: [u16; 27] = utf16(b"D:P(A;;GA;;;SY)(A;;GA;;;BA)");
 /// These, and reading for whoever is signed in at this PC, also over Remote
@@ -73,7 +82,9 @@ const fn number(text: &str) -> u16 {
 /// Where the streams find the app's pending reads; part of the audio
 /// device's context
 pub struct Reader {
-    /// Guards `queue`
+    /// Guards `queue`, `owner` and `writer`. What an owner does to the cable
+    /// happens under it too, so that nothing of it comes after the handle's
+    /// end ([`Self::release`]). The cable's own lock may be taken inside.
     lock: WDFSPINLOCK,
     /// The pending reads; null while the child device is not started
     queue: UnsafeCell<WDFQUEUE>,
@@ -83,6 +94,16 @@ pub struct Reader {
     /// The handle whose reads the driver takes; null if there is none. Only
     /// compared, never used.
     owner: AtomicPtr<c_void>,
+    /// The handle whose writes it takes, in the same way. One of the two is
+    /// always null.
+    writer: AtomicPtr<c_void>,
+}
+
+/// What the handle that owns a cable does with it
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Reads,
+    Writes,
 }
 
 impl Reader {
@@ -99,6 +120,7 @@ impl Reader {
             last_stream: AtomicU32::new(0),
             dropped: AtomicU64::new(0),
             owner: AtomicPtr::new(null_mut()),
+            writer: AtomicPtr::new(null_mut()),
         })
     }
 
@@ -110,23 +132,50 @@ impl Reader {
         }
     }
 
-    /// Whether `file` is the reader
-    fn owned_by(&self, file: WDFFILEOBJECT) -> bool {
-        self.has_owner() && self.owner.load(Ordering::Acquire) == file.cast()
+    /// Runs `act` if `file` reads or writes.
+    fn as_owner<R>(&self, file: WDFFILEOBJECT, act: impl FnOnce() -> R) -> Option<R> {
+        let owns =
+            || !file.is_null() && [&self.owner, &self.writer].iter().any(|o| o.load(Ordering::Acquire) == file.cast());
+        // SAFETY: the lock lives as long as the audio device, and `act` does
+        // not take it.
+        unsafe { locked(self.lock, || owns().then(act)) }
     }
 
-    /// Whether `file` is the reader, which it becomes if there is none
-    fn claim(&self, file: WDFFILEOBJECT) -> bool {
+    /// Runs `act` if `file` has this role, which it gets if nobody has either.
+    fn claim<R>(&self, file: WDFFILEOBJECT, role: Role, act: impl FnOnce() -> R) -> Option<R> {
+        let (own, other) = match role {
+            Role::Reads => (&self.owner, &self.writer),
+            Role::Writes => (&self.writer, &self.owner),
+        };
         let file = file.cast();
-        match self.owner.compare_exchange(null_mut(), file, Ordering::AcqRel, Ordering::Acquire) {
-            Ok(_) => true,
-            Err(owner) => owner == file,
+        // SAFETY: as in as_owner().
+        unsafe {
+            locked(self.lock, || {
+                let owner = own.load(Ordering::Acquire);
+                let free = owner.is_null() && other.load(Ordering::Acquire).is_null();
+                if free {
+                    own.store(file, Ordering::Release);
+                }
+                (free || owner == file).then(act)
+            })
         }
     }
 
-    /// `file` was closed. Whether it was the reader
-    fn release(&self, file: WDFFILEOBJECT) -> bool {
-        self.owner.compare_exchange(file.cast(), null_mut(), Ordering::AcqRel, Ordering::Acquire).is_ok()
+    /// `file` was closed. Runs `end` with what it did, if it owned the cable.
+    fn release(&self, file: WDFFILEOBJECT, end: impl FnOnce(Role)) {
+        let released = |owner: &AtomicPtr<c_void>| {
+            owner.compare_exchange(file.cast(), null_mut(), Ordering::AcqRel, Ordering::Acquire).is_ok()
+        };
+        // SAFETY: as in as_owner().
+        unsafe {
+            locked(self.lock, || {
+                if released(&self.owner) {
+                    end(Role::Reads);
+                } else if released(&self.writer) {
+                    end(Role::Writes);
+                }
+            });
+        }
     }
 
     /// Counts audio that no pending read took. Nothing is lost if nobody reads.
@@ -278,9 +327,9 @@ unsafe fn create_device(parent: WDFDEVICE, kind: Child) -> Result<(), NTSTATUS> 
 /// # Safety
 /// `init` comes from WdfPdoInitAllocate, at PASSIVE_LEVEL.
 unsafe fn create_child(init: &mut PWDFDEVICE_INIT, kind: Child) -> Result<WDFDEVICE, NTSTATUS> {
-    let (id, security) = match kind {
-        Child::Audio => (string(&DEVICE_ID), string(&SECURITY)),
-        Child::Status => (string(&STATUS_DEVICE_ID), string(&STATUS_SECURITY)),
+    let (id, security, class) = match kind {
+        Child::Audio => (string(&DEVICE_ID), string(&SECURITY), &CLASS_AUDIO),
+        Child::Status => (string(&STATUS_DEVICE_ID), string(&STATUS_SECURITY), &CLASS_STATUS),
     };
     let instance = string(&INSTANCE_ID);
     let mut callbacks = WDF_PNPPOWER_EVENT_CALLBACKS {
@@ -292,6 +341,9 @@ unsafe fn create_child(init: &mut PWDFDEVICE_INIT, kind: Child) -> Result<WDFDEV
     let mut files = WDF_FILEOBJECT_CONFIG {
         Size: size_of::<WDF_FILEOBJECT_CONFIG>() as ULONG,
         EvtFileCleanup: Some(evt_file_cleanup),
+        // Again when no request is left: one that was on its way when the
+        // handle closed may have made it the owner after the cleanup
+        EvtFileClose: Some(evt_file_cleanup),
         AutoForwardCleanupClose: _WDF_TRI_STATE::WdfUseDefault,
         FileObjectClass: _WDF_FILEOBJECT_CLASS::WdfFileObjectWdfCannotUseFsContexts,
         ..Default::default()
@@ -303,7 +355,7 @@ unsafe fn create_child(init: &mut PWDFDEVICE_INIT, kind: Child) -> Result<WDFDEV
     unsafe {
         check(call_unsafe_wdf_function_binding!(WdfPdoInitAssignDeviceID, *init, &id))?;
         check(call_unsafe_wdf_function_binding!(WdfPdoInitAssignInstanceID, *init, &instance))?;
-        check(call_unsafe_wdf_function_binding!(WdfPdoInitAssignRawDevice, *init, &CLASS_SYSTEM))?;
+        check(call_unsafe_wdf_function_binding!(WdfPdoInitAssignRawDevice, *init, class))?;
         check(call_unsafe_wdf_function_binding!(WdfDeviceInitAssignSDDLString, *init, &security))?;
         call_unsafe_wdf_function_binding!(WdfDeviceInitSetCharacteristics, *init, FILE_DEVICE_SECURE_OPEN, 1);
         // The status has no queue of reads and no owner to keep
@@ -419,14 +471,21 @@ unsafe extern "C" fn evt_release_hardware(child: WDFDEVICE, _translated: WDFCMRE
 }
 
 /// The last handle of a file closed. WDF cancels the reads it left behind.
+///
+/// This is the callback for the cleanup and for the close. A request that was
+/// on its way during the cleanup can make the file the owner once more; the
+/// close comes after all of them.
 unsafe extern "C" fn evt_file_cleanup(file: WDFFILEOBJECT) {
     // SAFETY: the file belongs to the child, which is live.
     unsafe {
         let child = call_unsafe_wdf_function_binding!(WdfFileObjectGetDevice, file);
-        if reader_of(child).release(file) {
+        reader_of(child).release(file, |role| {
+            if role == Role::Writes {
+                cable_of(child).end_writer();
+            }
             // The clock it kept up with is gone
             cable_of(child).set_rate(0);
-        }
+        });
     }
 }
 
@@ -437,7 +496,8 @@ unsafe extern "C" fn evt_ioctl(queue: WDFQUEUE, request: WDFREQUEST, output: usi
             // cancelable while it waits in the other queue.
             status(unsafe {
                 let child = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
-                if reader_of(child).claim(call_unsafe_wdf_function_binding!(WdfRequestGetFileObject, request)) {
+                let file = call_unsafe_wdf_function_binding!(WdfRequestGetFileObject, request);
+                if reader_of(child).claim(file, Role::Reads, || ()).is_some() {
                     let pending = (*child_context(child.cast())).pending;
                     check(call_unsafe_wdf_function_binding!(WdfRequestForwardToIoQueue, request, pending))
                 } else {
@@ -450,6 +510,13 @@ unsafe extern "C" fn evt_ioctl(queue: WDFQUEUE, request: WDFREQUEST, output: usi
             // driver's.
             let result = unsafe { set_rate(queue, request) };
             return complete(request, status(result), 0);
+        }
+        Ok(()) if code == ioctl::WRITE => {
+            // SAFETY: as for SET_RATE.
+            return match unsafe { write(queue, request, input) } {
+                Ok(written) => reply(request, &written.to_bytes()),
+                Err(e) => complete(request, e, 0),
+            };
         }
         // SAFETY: the queue belongs to a child.
         Ok(()) => return unsafe { tell(queue, request, code) },
@@ -499,7 +566,8 @@ fn refusal(why: Invalid) -> NTSTATUS {
     }
 }
 
-/// Only the program that reads knows the clock the cable has to follow.
+/// Only the program that reads or writes knows the clock the cable has to
+/// follow.
 ///
 /// # Safety
 /// `queue` belongs to the child; `request` is the driver's, a SET_RATE whose
@@ -518,12 +586,36 @@ unsafe fn set_rate(queue: WDFQUEUE, request: WDFREQUEST) -> Result<(), NTSTATUS>
         ))?;
         let ppb = check::rate(input.cast::<[u8; 4]>().read()).map_err(|_| STATUS_INVALID_PARAMETER)?;
         let child = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
-        if !reader_of(child).owned_by(call_unsafe_wdf_function_binding!(WdfRequestGetFileObject, request)) {
-            return Err(STATUS_SHARING_VIOLATION);
-        }
-        cable_of(child).set_rate(ppb);
+        let file = call_unsafe_wdf_function_binding!(WdfRequestGetFileObject, request);
+        reader_of(child).as_owner(file, || cable_of(child).set_rate(ppb)).ok_or(STATUS_SHARING_VIOLATION)
     }
-    Ok(())
+}
+
+/// Takes a program's audio for the microphone.
+///
+/// # Safety
+/// As [`set_rate`], for a WRITE of `length` bytes.
+unsafe fn write(queue: WDFQUEUE, request: WDFREQUEST, length: usize) -> Result<Written, NTSTATUS> {
+    let mut input: PVOID = null_mut();
+    // SAFETY: guaranteed by the caller; WDF checks that the buffer holds
+    // `length` bytes. It is the I/O manager's copy, which the program cannot
+    // change, and nothing writes the answer into it before this returns.
+    unsafe {
+        check(call_unsafe_wdf_function_binding!(
+            WdfRequestRetrieveInputBuffer,
+            request,
+            WriteHeader::SIZE,
+            &mut input,
+            null_mut()
+        ))?;
+        let input = slice::from_raw_parts(input.cast::<u8>(), length);
+        let (header, audio) = check::write(input).map_err(refusal)?;
+        let child = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
+        let file = call_unsafe_wdf_function_binding!(WdfRequestGetFileObject, request);
+        reader_of(child)
+            .claim(file, Role::Writes, || cable_of(child).write(&header, audio))
+            .ok_or(STATUS_SHARING_VIOLATION)
+    }
 }
 
 /// Completes a buffered request with its answer

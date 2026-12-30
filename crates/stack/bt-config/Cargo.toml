@@ -25,5 +25,9 @@ tracing.workspace = true
 # air::simulated, for the tests of the stacks
 simulated-link = []
 
+[dev-dependencies]
+# Any channel list
+proptest = "1"
+
 [lints]
 workspace = true

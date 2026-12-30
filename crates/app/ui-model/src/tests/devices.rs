@@ -61,6 +61,9 @@ fn offers_virtual_devices_and_playing_apps_and_keeps_the_profiles_own() {
 fn offers_no_apps_for_le_audio_or_where_windows_cannot_capture_one() {
     let le = Profile { le_audio: true, ..sample_profile() };
     assert!(capture_choices(&le, &devices(), &apps(), true, false, "").apps.is_empty());
+    let aid = Profile { hearing_aid: true, ..le };
+    assert!(!capture_choices(&aid, &devices(), &apps(), true, false, "").apps.is_empty());
+    assert!(capture_choices(&aid, &devices(), &apps(), false, false, "").apps.is_empty());
     assert!(capture_choices(&sample_profile(), &devices(), &apps(), false, false, "").apps.is_empty());
 }
 

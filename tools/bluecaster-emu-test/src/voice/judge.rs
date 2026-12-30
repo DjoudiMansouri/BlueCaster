@@ -2,6 +2,7 @@
 //! microphone's file, and A2DP after the voice link.
 
 use bluecaster_emu_headset::description::VoiceCodec;
+use bluecaster_emu_headset::speech;
 
 use super::{Agent, Mode, VoiceCase};
 use crate::pklg::{self, ACL_RECEIVED, Record, VOICE_RECEIVED, VOICE_SENT};
@@ -43,7 +44,16 @@ pub fn run(stage: &Stage, case: &VoiceCase, outcome: &mut Outcome) {
         captured(case, side, count(VOICE_SENT), count(VOICE_RECEIVED), &mut notes, &mut outcome.failures);
     }
     let mut microphone = |file: &str, gain_db: u32| {
-        let (ok, said) = wav::read(&stage.out.join(file)).map_or_else(|e| (false, e), |s| recorded(&s, gain_db));
+        let sound = wav::read(&stage.out.join(file));
+        if case.speech {
+            let (ok, said) = sound.map_or_else(|e| (false, e), |s| spoken(&s));
+            notes.push(format!("{file} {said}"));
+            if !ok {
+                outcome.failures.push(format!("{file}: not the speech without the noise ({said})"));
+            }
+            return;
+        }
+        let (ok, said) = sound.map_or_else(|e| (false, e), |s| recorded(&s, gain_db));
         notes.push(format!("{file} {said}"));
         if !ok {
             outcome.failures.push(format!("{file}: the headphones' tone of 1500 Hz not found ({said})"));
@@ -96,6 +106,9 @@ fn core_log(case: &VoiceCase, log: &str, failures: &mut Vec<String>) {
     let mut needed = vec!["HFP: battery level 6 of 0-9 = 70%"];
     if case.gain_db > 0 {
         needed.push(&gain);
+    }
+    if case.speech {
+        needed.push("noise suppression 100 %");
     }
     if case.mode == Mode::Auto {
         needed.push("voice: auto: an application records");
@@ -181,6 +194,67 @@ fn recorded(sound: &wav::Sound, gain_db: u32) -> (bool, String) {
     let start = samples.len() / 2 - rate / 4;
     let (ok, said) = tone::block(&samples[start..start + rate / 2], sound.rate, &[(hz, amplitude * louder)]);
     (ok, format!("{rate} Hz {seconds:.1} s, {said}"))
+}
+
+/// Skipped at the start: noise suppression has yet to learn the noise
+const LEARNS_S: usize = 2;
+/// How like the speech of the headphones a cycle must be (1.0: the same)
+const LEAST_LIKENESS: f64 = 0.8;
+/// How much louder or quieter the speech may be
+const MOST_CHANGE_DB: f64 = 3.0;
+/// ... and how much quieter the noise in the pause must be
+const LEAST_REDUCTION_DB: f64 = 12.0;
+
+/// The headphones' speech ([`speech`]) in one cycle of a file, and what is
+/// left of the noise in the pause after it
+fn spoken(sound: &wav::Sound) -> (bool, String) {
+    let start = LEARNS_S * speech::RATE;
+    let samples = match &sound.channels[..] {
+        [samples] if sound.rate as usize == speech::RATE && samples.len() >= start + speech::CYCLE => samples,
+        _ => return (false, format!("{} Hz, {} samples: too little mono at 8 kHz", sound.rate, sound.length())),
+    };
+    let heard = &samples[start..start + speech::CYCLE];
+    let original: Vec<f64> = speech::cycle().iter().map(|x| x / 32768.0).collect();
+    // Where in its cycle the file is: roughly by the loudness, then exactly
+    const BLOCK: usize = speech::RATE / 100;
+    let loudness = |xs: &[f64]| xs.chunks(BLOCK).map(rms).collect::<Vec<_>>();
+    let (rough, _) = most_alike(&loudness(heard), &loudness(&original), 0..speech::CYCLE / BLOCK);
+    let around = (rough + speech::CYCLE / BLOCK - 3) * BLOCK..(rough + speech::CYCLE / BLOCK + 4) * BLOCK;
+    let (at, likeness) = most_alike(heard, &original, around);
+
+    let (mut voice, mut pause) = ([Vec::new(), Vec::new()], Vec::new());
+    // The end of the speech still sounds for a moment
+    let quiet = speech::SPOKEN + speech::RATE / 5..speech::CYCLE - speech::RATE / 10;
+    for (i, x) in heard.iter().enumerate() {
+        let place = (at + i) % speech::CYCLE;
+        if place < speech::SPOKEN {
+            voice[0].push(*x);
+            voice[1].push(original[place]);
+        } else if quiet.contains(&place) {
+            pause.push(*x);
+        }
+    }
+    let db = |ratio: f64| 20.0 * ratio.max(1e-6).log10();
+    let change = db(rms(&voice[0]) / rms(&voice[1]));
+    let reduction = -db(rms(&pause) / (speech::NOISE / 32768.0));
+    let ok = likeness >= LEAST_LIKENESS && change.abs() <= MOST_CHANGE_DB && reduction >= LEAST_REDUCTION_DB;
+    (ok, format!("speech {likeness:.2} alike, {change:+.1} dB, noise in the pause {reduction:.1} dB lower"))
+}
+
+fn rms(samples: &[f64]) -> f64 {
+    (samples.iter().map(|x| x * x).sum::<f64>() / samples.len().max(1) as f64).sqrt()
+}
+
+/// Which place of the cycle `original` the samples begin at, and how alike
+/// they are there (the correlation)
+fn most_alike(samples: &[f64], original: &[f64], places: std::ops::Range<usize>) -> (usize, f64) {
+    let all = (rms(samples) * rms(original) * samples.len() as f64).max(f64::MIN_POSITIVE);
+    let alike = |at: usize| {
+        let same = original.iter().cycle().skip(at % original.len());
+        samples.iter().zip(same).map(|(a, b)| a * b).sum::<f64>() / all
+    };
+    let each = places.map(|at| (at % original.len(), alike(at)));
+    each.max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or_default()
 }
 
 /// The log of the core that sent the sound and got the microphone
@@ -360,6 +434,27 @@ HFP rx: 669 packets 40140 bytes codec msbc status 0:669 tone ok h2 669 in sequen
         let mono = sound(1500.0, 0.244, 3);
         let stereo = Sound { channels: [mono.channels.clone(), mono.channels].concat(), ..mono };
         assert!(!recorded(&stereo, 0).0);
+    }
+
+    #[test]
+    fn speech_must_pass_and_the_noise_must_go() {
+        // As much of the speech and of the noise as told, from the middle of
+        // a cycle on
+        let sound = |voice: f64, noise: f64| {
+            let original = speech::cycle();
+            let all = speech::Speech::default().skip(5000).take(7 * speech::RATE).enumerate();
+            let sample = |(i, x): (usize, i16)| {
+                let clean = original[(5000 + i) % speech::CYCLE];
+                (voice * clean + noise * (f64::from(x) - clean)) / 32768.0
+            };
+            Sound { rate: speech::RATE as u32, channels: vec![all.map(sample).collect()] }
+        };
+        let (ok, said) = spoken(&sound(1.0, 0.1));
+        assert!(ok, "{said}");
+        for (voice, noise) in [(1.0, 1.0), (0.5, 0.1), (0.0, 0.1), (0.0, 0.0)] {
+            assert!(!spoken(&sound(voice, noise)).0, "{voice} {noise}");
+        }
+        assert!(!spoken(&Sound { rate: 8000, channels: vec![vec![0.0; 100]] }).0);
     }
 
     #[test]

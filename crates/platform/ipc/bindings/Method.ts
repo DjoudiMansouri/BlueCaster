@@ -4,6 +4,10 @@ import type { AuracastSub } from "./AuracastSub";
 import type { BindingMethod } from "./BindingMethod";
 import type { BroadcastReceiver } from "./BroadcastReceiver";
 import type { ClassicConfig } from "./ClassicConfig";
+import type { CodecScanMode } from "./CodecScanMode";
+import type { CodecTestTarget } from "./CodecTestTarget";
+import type { CodecVerdict } from "./CodecVerdict";
+import type { CustomLc3Test } from "./CustomLc3Test";
 import type { DiagBundleParams } from "./DiagBundleParams";
 import type { DiagInfoParams } from "./DiagInfoParams";
 import type { EqPoint } from "./EqPoint";
@@ -72,4 +76,19 @@ linked?: boolean | null, } } | { "method": "outputs.volume", "params": { address
  * A Bluetooth LE device: its address type (Device.hid_le); None
  * for a classic one
  */
-le: number | null, } } | { "method": "hid.connect", "params": { address: string, } } | { "method": "hid.remove", "params": { address: string, } } | { "method": "hid.check_cancel", "params": { address: string, } } | { "method": "hid.check_dismiss" } | { "method": "app.check_update" } | { "method": "app.hidden_to_tray" } | { "method": "app.quit" } | { "method": "app.quit_for_update" } | { "method": "app.close" } | { "method": "app.run_as_admin", "params": { call: Method, } };
+le: number | null, } } | { "method": "hid.connect", "params": { address: string, } } | { "method": "hid.remove", "params": { address: string, } } | { "method": "hid.check_cancel", "params": { address: string, } } | { "method": "hid.check_dismiss" } | { "method": "app.check_update" } | { "method": "app.hidden_to_tray" } | { "method": "app.update_later", "params": { version: string, } } | { "method": "app.quit" } | { "method": "app.quit_for_update" } | { "method": "app.close" } | { "method": "app.run_as_admin", "params": { call: Method, } } | { "method": "codec_test.store" } | { "method": "codec_test.scan", "params": { device: string, mode: CodecScanMode, } } | { "method": "codec_test.force", "params": { device: string, target: CodecTestTarget, } } | { "method": "codec_test.force_custom", "params": { device: string, test: CustomLc3Test, } } | { "method": "codec_test.preset_catalogue" } | { "method": "codec_test.mark", "params": { device: string, target: CodecTestTarget, verdict: CodecVerdict, 
+/**
+ * The codec/preset that actually streamed when the forced one did not
+ * take (verdict `Failed` from a wrong-codec outcome); `None` otherwise.
+ */
+played?: string | null, 
+/**
+ * A duplex (sink×mic) leaf whose two directions ended differently: the
+ * microphone's own verdict, set apart from the sink's `verdict`. Used
+ * when the sink (render) came up but the microphone did not — `verdict`
+ * records the working sink, `mic_verdict` the failed microphone — so the
+ * leaf reads "sound works, mic does not" instead of a single rollup.
+ * `None` keeps the old behaviour: a duplex mark sets both directions to
+ * `verdict`.
+ */
+mic_verdict?: CodecVerdict | null, } } | { "method": "codec_test.reset", "params": { device: string, targets?: Array<CodecTestTarget> | null, } } | { "method": "codec_test.heard", "params": { device: string, codec?: string | null, preset: string, mic: boolean, game: boolean, } } | { "method": "codec_test.signal", "params": { on: boolean, } } | { "method": "codec_test.mic_level" } | { "method": "codec_test.mic_output", "params": { device?: string | null, } };

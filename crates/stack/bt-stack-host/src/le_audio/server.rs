@@ -853,4 +853,52 @@ mod tests {
         assert_eq!(ask(v, &[0x7F]), None);
         assert_eq!(ask(v, &[0x3F]), Some(vec![1, 0x3F, 0, 0, 6]));
     }
+
+    mod fuzz {
+        use proptest::collection::vec;
+        use proptest::prelude::*;
+        use proptest::sample::select;
+
+        use super::*;
+
+        /// A request, its handles mostly ones there are
+        fn pdu() -> impl Strategy<Value = Vec<u8>> {
+            let codes = [0x04u8, 0x06, 0x08, 0x0A, 0x0C, 0x0E, 0x10, 0x12, 0x16, 0x18, 0x20, 0x52];
+            let uuid = select(vec![vec![0x00, 0x28], vec![0x03, 0x28], vec![0x93, 0x2B], vec![7; 16]]);
+            let handle = || prop_oneof![5 => 0u16..20, 1 => any::<u16>()];
+            let ranged = (select(codes.to_vec()), handle(), handle(), uuid)
+                .prop_map(|(code, a, b, rest)| [&[code][..], &a.to_le_bytes(), &b.to_le_bytes(), &rest].concat());
+            let on_one = (select(codes.to_vec()), select(vec![14u16, 16, 17]), 0u16..45, vec(any::<u8>(), 0..30))
+                .prop_map(|(code, h, offset, v)| [&[code][..], &h.to_le_bytes(), &offset.to_le_bytes(), &v].concat());
+            prop_oneof![3 => ranged, 3 => on_one, 1 => Just(vec![0x18, 1]), 1 => vec(any::<u8>(), 0..30)]
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+            /// An answer fits, answers this request, and a command has none
+            #[test]
+            fn any_requests(pdus in vec((pdu(), any::<bool>()), 0..30), mtu in prop_oneof![0u16..100, any::<u16>()]) {
+                let v = &mut server();
+                let db = v.0.database();
+                for (pdu, encrypted) in &pdus {
+                    let answered = answer(&db, pdu, mtu, *encrypted, v);
+                    let Some(&code) = pdu.first() else {
+                        prop_assert_eq!(answered, None);
+                        continue;
+                    };
+                    prop_assert_eq!(answered.is_none(), code & 0x40 != 0);
+                    if let Some(a) = answered {
+                        prop_assert!(a[0] == code.wrapping_add(1) || a[..2] == [1, code], "{:02X?} {:02X?}", pdu, a);
+                        // An answer to a prepared write repeats it
+                        let fits = a.len() <= usize::from(mtu.max(ATT_DEFAULT_MTU)) || a.len() == pdu.len();
+                        prop_assert!(fits, "{:02X?} {}", pdu, a.len());
+                    }
+                }
+                v.0.take_outbox(0);
+                v.0.on_disconnected(0x40);
+                prop_assert!(v.0.clients().is_empty());
+            }
+        }
+    }
 }

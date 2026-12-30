@@ -161,4 +161,26 @@ mod tests {
         assert!(encrypted);
         assert_eq!(all, vec![p]);
     }
+
+    mod fuzz {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+            /// Any line; what is taken is written so that it is read the same
+            #[test]
+            fn any_line(line in prop_oneof![
+                "([0-9A-Fa-f]{2}[:-]?){5}[0-9A-Fa-f]{2} [0-2] ([0-9A-F]{2}[:-]){5}[0-9A-F]{2} [0-9a-f]{32} [0-9a-fé]{31,33} [0-9]{1,2} [0-9]{1,6} [0-9a-f]{16} [01] [01]",
+                "[ -~é]{0,120}",
+            ]) {
+                if let Some(p) = parse_line(&line) {
+                    let again = parse_line(&format_line(&p));
+                    prop_assert_eq!(again.map(|a| (a.classic, a.bond)), Some((p.classic, p.bond)));
+                }
+            }
+        }
+    }
 }

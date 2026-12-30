@@ -292,9 +292,48 @@ fn patched_hci(btstack: &Path) -> PathBuf {
     patch_hci_media_flush(&mut source);
     patch_hci_cig_test(&mut source);
     patch_hci_enhanced_sco(&mut source);
+    patch_hci_repeated_reset(&mut source);
     let path = PathBuf::from(env::var("OUT_DIR").unwrap()).join(FILE);
     std::fs::write(&path, source).unwrap();
     path
+}
+
+/// HCI init after a repeated HCI Reset, part of [`patched_hci`].
+///
+/// BTstack 1.8.3 sends HCI Reset again when the controller takes more than
+/// 200 ms to answer, and the controller answers each of them. HCI init then
+/// stopped for good in one of two ways, as it took an answer for the last
+/// command sent whatever its step was, and moved on by one step: from
+/// "send Read Local Version" to waiting for the answer to it.
+/// - The second answer to HCI Reset came before Read Local Version was sent.
+/// - It came after: BTstack goes back a step to send Read Local Version again
+///   (hci_initializing_event_handler_resends), and the answer to the first one
+///   came before that.
+///
+/// So each command is done once: its opcode is forgotten with its answer
+/// (0xFFFF: BlueCaster sends no such command; 0 is the opcode of a Command
+/// Complete for no command). And the answer to a command that was to be sent
+/// again counts as its answer, as hci.c does already for HCI Reset itself.
+fn patch_hci_repeated_reset(source: &mut String) {
+    const FILE: &str = "hci.c";
+    let done = "    if (command_completed){\n        switch (hci_stack->substate){\n";
+    replace_once(
+        source,
+        FILE,
+        done,
+        &format!(
+            "    if (command_completed){{\n\
+             \x20       /* BlueCaster: patched by btstack-sys build.rs (patch_hci_repeated_reset) */\n\
+             \x20       hci_stack->last_cmd_opcode = 0xffffu;\n{}\
+             \x20           case HCI_INIT_SEND_READ_LOCAL_VERSION_INFORMATION:\n\
+             \x20               hci_stack->substate = HCI_INIT_W4_SEND_READ_LOCAL_VERSION_INFORMATION;\n\
+             \x20               break;\n\
+             \x20           case HCI_INIT_READ_LOCAL_SUPPORTED_COMMANDS:\n\
+             \x20               hci_stack->substate = HCI_INIT_W4_READ_LOCAL_SUPPORTED_COMMANDS;\n\
+             \x20               break;\n",
+            "        switch (hci_stack->substate){\n"
+        ),
+    );
 }
 
 /// Game Mode CIG, part of [`patched_hci`]: a CIG of 5 or 6.25 ms SDUs

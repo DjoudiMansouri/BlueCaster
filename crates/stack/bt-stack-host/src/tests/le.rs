@@ -24,7 +24,7 @@ fn start_le(devices: bool) -> (Fake, StackHost) {
     (fake, host)
 }
 
-fn bond(ltk: [u8; 16]) -> ImportedLeBond {
+pub(super) fn bond(ltk: [u8; 16]) -> ImportedLeBond {
     ImportedLeBond {
         identity_addr_type: 1,
         identity_addr: EARBUD,

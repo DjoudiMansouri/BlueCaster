@@ -241,4 +241,26 @@ mod tests {
         assert!(stored_sets(&dir.join("missing")).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    mod fuzz {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+            /// Any line; what is taken is written so that it is read the same
+            #[test]
+            fn any_line(line in prop_oneof![
+                "([0-9A-F]{2}[:-]){5}[0-9A-F]{2} [0-2] [0-9a-fé]{31,33} [0-9]{1,3} [0-9]{1,3}",
+                "[ -~é#]{0,80}",
+            ]) {
+                if let Some(s) = parse_stored_line(&line) {
+                    let text = format_stored(std::slice::from_ref(&s));
+                    prop_assert_eq!(text.lines().filter_map(parse_stored_line).collect::<Vec<_>>(), vec![s]);
+                }
+            }
+        }
+    }
 }

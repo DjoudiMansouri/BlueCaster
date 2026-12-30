@@ -355,6 +355,9 @@ pub(crate) struct LeShared {
     /// The last stream start failed with the sinks apart from the
     /// microphone (LeStreamRequest::duplex_sinks)
     pub duplex_failed: AtomicBool,
+    /// The last stream start failed with the vendor Game Mode duplex
+    /// (StreamPlan::is_vendor_duplex)
+    pub vendor_duplex_failed: AtomicBool,
     /// The last stream start failed with a device's channels over two CIS
     /// while one CIS would do (LeStreamRequest::one_cis_per_device)
     pub split_failed: AtomicBool,
@@ -2604,6 +2607,21 @@ impl<'a> LeCtx<'a> {
         }
         *self.core.shared.supported_presets.lock().unwrap_or_else(|e| e.into_inner()) =
             le_audio::plan::supported_presets(&devs, &presets);
+        // Manual LC3 presets of the codec tester's "build any variant" panel:
+        // the full QoS by hand, under reserved names a custom force references.
+        // Added after the supported list, which is kept with the device and
+        // offered in its LC3 choices.
+        for c in bt_api::tuning::custom_presets() {
+            presets.add(le_audio::presets::custom(
+                &c.name,
+                c.rate_hz,
+                c.frame_us,
+                c.octets,
+                c.rtn,
+                c.max_transport_latency_ms,
+                c.presentation_delay_us,
+            ));
+        }
         let plan = plan_stream(&devs, request, &presets, IsoLimits { packet_length, packet_count });
         tracing::debug!(
             "LE Audio: plan for devices {:?} ({request:?}, ISO {packet_count} x {packet_length}): {plan:?}",
