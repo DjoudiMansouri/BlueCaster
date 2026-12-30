@@ -920,6 +920,8 @@ own prompt.
 
 - **Install and update**: the tool copies the files from its own folder into
   the service folder, then registers or updates the service and starts it.
+  - Install first creates the data folder, or secures the one that is there, so
+    that no other account can create it in the meantime.
   - Each copy is read back and compared before it replaces the old file.
   - A failed step undoes what the run did.
 - **Remove**: the tool stops the service, deletes it and deletes the service folder.

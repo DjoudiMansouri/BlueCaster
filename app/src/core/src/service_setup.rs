@@ -744,12 +744,13 @@ impl Setup<'_> {
         (self.say)("the files were put back");
     }
 
-    /// The data folder, if there is one, made one that only administrators
-    /// can have written to: before anything in it is used here. The service
-    /// must not run. True: something was moved aside.
-    fn secure_data(&self) -> Result<bool, Failure> {
-        let there = |d: &&PathBuf| std::fs::symlink_metadata(d).is_ok();
-        let Some(d) = self.data.as_ref().filter(there) else { return Ok(false) };
+    /// The data folder made one that only administrators can have written
+    /// to: before anything in it is used here. The service must not run.
+    /// Without a folder, one is made if `create` says so, before anybody
+    /// else can. True: something was moved aside.
+    fn secure_data(&self, create: bool) -> Result<bool, Failure> {
+        let wanted = |d: &&PathBuf| create || std::fs::symlink_metadata(d).is_ok();
+        let Some(d) = self.data.as_ref().filter(wanted) else { return Ok(false) };
         let moved = self.folder.secure_data(d).map_err(|e| {
             let what = if e.kind() == io::ErrorKind::InvalidInput {
                 "the service's data folder is a link: delete the link and try again".into()
@@ -774,13 +775,28 @@ impl Setup<'_> {
             self.scm.stop().map_err(|e| fail(EXIT_SERVICE_FAILED, io_kind(&e)))?;
             (self.say)("the service was stopped");
         }
-        if let Err(f) = self.secure_data() {
+        let had_data = self.data.as_ref().is_some_and(|d| std::fs::symlink_metadata(d).is_ok());
+        if let Err(f) = self.secure_data(true) {
             if existing.is_some() {
                 let _ = self.scm.start();
             }
             return Err(f);
         }
-        let (committed, made) = self.copy(&sources)?;
+        let installed = self.install_files(&sources, existing);
+        if installed.is_err()
+            && !had_data
+            && let Some(d) = &self.data
+        {
+            // Only while it is empty
+            let _ = std::fs::remove_dir(d);
+        }
+        installed
+    }
+
+    /// [`Setup::install`] with the data folder made: the files, then the
+    /// service
+    fn install_files(&self, sources: &[Source], existing: Option<String>) -> Result<(), Failure> {
+        let (committed, made) = self.copy(sources)?;
         // Added again over an earlier service's data: the user's files
         // since then replace it (before the service starts and reads it)
         if existing.is_none()
@@ -915,7 +931,7 @@ impl Setup<'_> {
         //
         // Nothing in the data folder is used, or deleted, before it is one
         // that only administrators can have written to
-        let secured = if adapters || data { self.secure_data() } else { Ok(false) };
+        let secured = if adapters || data { self.secure_data(false) } else { Ok(false) };
         if let Err(f) = &secured {
             (self.say)(&f.what);
         }
@@ -1207,8 +1223,8 @@ mod tests {
         fn protect(&self, dir: &Path) -> io::Result<()> {
             std::fs::create_dir_all(dir)
         }
-        fn secure_data(&self, _: &Path) -> io::Result<win_sys::acl::MovedAside> {
-            Ok(win_sys::acl::MovedAside::default())
+        fn secure_data(&self, dir: &Path) -> io::Result<win_sys::acl::MovedAside> {
+            std::fs::create_dir_all(dir).map(|()| win_sys::acl::MovedAside::default())
         }
     }
 
@@ -1251,6 +1267,36 @@ mod tests {
             match untrusted.0 {
                 Some(_) => installed.unwrap(),
                 None => assert_eq!(installed.unwrap_err().code, EXIT_TARGET_UNSAFE),
+            }
+        }
+    }
+
+    /// The data folder is there, with its access rules, before the files are
+    /// copied: nobody else can make it meanwhile. A failed installation takes
+    /// it back, and removing never makes one.
+    #[test]
+    fn the_data_folder_is_made_before_the_files_are_copied() {
+        struct Watched(PathBuf);
+        impl Folder for Watched {
+            fn protect(&self, dir: &Path) -> io::Result<()> {
+                assert!(self.0.is_dir(), "the data folder comes first");
+                std::fs::create_dir_all(dir)
+            }
+            fn secure_data(&self, dir: &Path) -> io::Result<win_sys::acl::MovedAside> {
+                PlainFolder.secure_data(dir)
+            }
+        }
+        for fail_create in [false, true] {
+            let d = Dirs::new("data-first");
+            let folder = Watched(d.data());
+            let (scm, v) = (FakeScm { fail_create, ..FakeScm::default() }, FakeVerifier(Signature::Unsigned));
+            let mut s = setup(&d, &scm, &v, Policy::Unchecked);
+            s.folder = &folder;
+            assert_eq!(s.install().is_err(), fail_create);
+            assert_eq!(d.data().is_dir(), !fail_create);
+            if fail_create {
+                s.remove(false, true).unwrap();
+                assert!(!d.data().exists());
             }
         }
     }
