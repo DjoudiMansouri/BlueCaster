@@ -7,7 +7,8 @@
 #![cfg(windows)]
 
 use std::os::windows::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -17,6 +18,7 @@ use session_host::capture::CaptureHost;
 use session_host::devices::DevicesHost;
 use session_host::render::{RenderHost, RenderTarget};
 use session_host::{Hub, HubConfig, LaunchConfig, RemoteHost};
+use win_sys::job::Tied;
 
 /// Console programs started from a test get no terminal window
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -33,21 +35,22 @@ fn instance() -> (String, String) {
     (name, pipe)
 }
 
-/// An agent started by hand (it waits for a core, and again after one)
-fn agent(instance: &str) -> Child {
-    Command::new(EXE)
-        .arg("--agent")
-        .env("BLUECASTER_INSTANCE", instance)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the agent starts")
+/// Starts a program that ends with this test, also when an assertion fails:
+/// one that stays holds this test's output open, and an agent started by
+/// hand waits for the next core forever
+fn start(command: &mut Command) -> Tied {
+    let command = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    Tied::new(command.spawn().expect("the program starts")).expect("the program is tied to this test")
 }
 
-fn end(mut child: Child) {
-    let _ = child.kill();
-    let _ = child.wait();
+/// An agent started by hand (it waits for a core, and again after one)
+fn agent(instance: &str) -> Tied {
+    start(Command::new(EXE).arg("--agent").env("BLUECASTER_INSTANCE", instance))
+}
+
+/// A process that does nothing for a minute: ping, or a copy of it
+fn waiting_program(ping: &Path) -> Tied {
+    start(Command::new(ping).creation_flags(CREATE_NO_WINDOW).args(["-n", "60", "127.0.0.1"]))
 }
 
 /// Ends a process the hub started (it is this test's)
@@ -124,7 +127,7 @@ fn an_agent_started_first_serves_devices_and_is_replaced_when_killed() {
     assert_eq!(host.mix_format(None), audio_capture::mix_format(None));
     assert_eq!(host.mix_format(Some("no such device")), None);
     // Killed while idle: the hub notices, the next agent serves the next request
-    end(first);
+    drop(first);
     assert!(hub.wait_no_agent(WAIT));
     let second = agent(&inst);
     assert_eq!(host.default_render_device(), audio_capture::default_render_device());
@@ -477,16 +480,12 @@ fn a_headless_core_serves_the_ui_and_its_agent_shows_the_tray() {
     // No update check from a test
     std::fs::write(config.join("settings.json"), r#"{"check_updates_on_startup": false}"#).unwrap();
     let with_instance = |c: &mut Command| {
-        c.env("BLUECASTER_INSTANCE", &inst)
-            .env("BLUECASTER_CONFIG_DIR", &config)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        c.env("BLUECASTER_INSTANCE", &inst).env("BLUECASTER_CONFIG_DIR", &config);
     };
     let mut cmd = Command::new(EXE);
     cmd.args(["--headless", "--test-shell"]);
     with_instance(&mut cmd);
-    let mut core = cmd.spawn().expect("the headless core starts");
+    let mut core = start(&mut cmd);
     let sid = win_sys::pipe::current_user_sid().unwrap();
     let pipe = format!(r"\\.\pipe\bluecaster-{sid}-{inst}");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -515,7 +514,7 @@ fn a_headless_core_serves_the_ui_and_its_agent_shows_the_tray() {
     let mut again = Command::new(EXE);
     again.args(["--headless", "--test-shell"]);
     with_instance(&mut again);
-    assert_eq!(again.status().unwrap().code(), Some(0));
+    assert_eq!(start(&mut again).wait().unwrap().code(), Some(0));
     // The agent asked for the tray and got the core's
     wait_for("the agent's tray", || {
         let log = log_text(&config);
@@ -532,7 +531,7 @@ fn a_headless_core_serves_the_ui_and_its_agent_shows_the_tray() {
     let mut quit = Command::new(EXE);
     quit.arg("--quit");
     with_instance(&mut quit);
-    assert_eq!(quit.status().unwrap().code(), Some(0));
+    assert_eq!(start(&mut quit).wait().unwrap().code(), Some(0));
     let deadline = Instant::now() + WAIT;
     let code = loop {
         if let Some(s) = core.try_wait().unwrap() {
@@ -587,13 +586,7 @@ fn volume_and_the_process_watch_go_through_the_agent_read_only() {
     assert_eq!(host.find_process("no-such-app-bluecaster.exe"), None);
     assert!(!host.process_exited(std::process::id()));
     // A process watched until it exits: the agent's event
-    let mut child = Command::new("cmd")
-        .creation_flags(CREATE_NO_WINDOW)
-        .args(["/c", "ping", "-n", "30", "127.0.0.1"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut child = waiting_program(Path::new("ping"));
     assert!(!host.process_exited(child.id()));
     let _ = child.kill();
     let _ = child.wait();
@@ -608,13 +601,7 @@ fn volume_and_the_process_watch_go_through_the_agent_read_only() {
         }
     }
     // Killed: a new agent gets the watches again
-    let mut other = Command::new("cmd")
-        .creation_flags(CREATE_NO_WINDOW)
-        .args(["/c", "ping", "-n", "30", "127.0.0.1"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let mut other = waiting_program(Path::new("ping"));
     assert!(!host.process_exited(other.id()));
     kill_pid(info.pid);
     wait_for("the next agent", || hub.agent().is_some_and(|a| a.generation > info.generation));
@@ -636,15 +623,12 @@ fn the_agent_holds_the_output_mute_and_gives_it_up_with_its_core() {
     let _one = VOLUME_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     // A fake output in the agent: this PC's mute is never touched
     let fake_agent = |instance: &str| {
-        Command::new(EXE)
-            .arg("--agent")
-            .env("BLUECASTER_INSTANCE", instance)
-            .env("BLUECASTER_TEST_FAKE_VOLUME", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("the agent starts")
+        start(
+            Command::new(EXE)
+                .arg("--agent")
+                .env("BLUECASTER_INSTANCE", instance)
+                .env("BLUECASTER_TEST_FAKE_VOLUME", "1"),
+        )
     };
     const FAKE: &str = "fake-output";
     let (inst, pipe) = instance();
@@ -665,7 +649,7 @@ fn the_agent_holds_the_output_mute_and_gives_it_up_with_its_core() {
     assert!(v.set_muted(true));
     wait_for("muted again", || v.muted() == Some(true));
     // The agent dies while it holds the mute: the next one mutes again
-    end(first);
+    drop(first);
     assert!(hub.wait_no_agent(WAIT));
     let second = fake_agent(&inst);
     hub.wait_agent(WAIT).expect("the next agent connects");
