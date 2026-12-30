@@ -49,11 +49,14 @@
 use std::path::{Path, PathBuf};
 
 use codec::dev::DevOverrides;
-use ipc::DevFeatures;
+use dsp::EqBand;
+use ipc::{CrossfeedSetting, DevFeatures, GaiaSettings, MicProcessing};
 use serde_json::{Map, Value};
 use session_host::migration::{AdapterLeBonds, Entry, Found, Item, MAX_ADAPTER_LE_BONDS, adapter_address, from_hex};
 
-use crate::settings::Settings;
+use crate::media_eq::MediaEq;
+use crate::profiles::{CodecValues, Profile};
+use crate::settings::{DeviceModes, Settings};
 
 /// The record that the move ran, in the service's folder
 pub const MARKER: &str = "migration.json";
@@ -500,23 +503,34 @@ fn text(data: &[u8]) -> Option<&str> {
 /// What the move does with one setting
 #[derive(Clone, Copy)]
 enum Crosses {
-    /// Taken as the user has it
+    /// Taken as the user has it. A value with fields of its own is not: it
+    /// needs a table
     Yes,
+    /// Taken only when the value passes, else as [`Crosses::No`]
+    If(fn(&Value) -> bool),
     /// Not taken: the service starts with the default
     No,
     /// An object, field by field
     Each(&'static [(&'static str, Crosses)]),
+    /// A list or a map of such objects
+    EachIn(&'static [(&'static str, Crosses)]),
+    /// A map of plain values, those whose key passes
+    Values(fn(&str) -> bool),
+    /// Not a key of its own: the codec options beside the others
+    /// ([`crate::profiles::untyped_options`])
+    CodecOptions,
 }
 
 /// A table with what happens to each field of a settings struct, by its
 /// name in settings.json (`as` where that is another one). The struct is
 /// taken apart without `..`, so a field without a row does not compile.
+/// `+`: a key that is no field any more but is still read.
 macro_rules! crossing {
     (@key $field:ident) => { stringify!($field) };
     (@key $field:ident $key:literal) => { $key };
-    ($(#[$doc:meta])* $table:ident for $ty:ident { $($field:ident $(as $key:literal)? => $crosses:expr,)* }) => {
+    ($(#[$doc:meta])* $table:ident for $ty:ident { $($field:ident $(as $key:literal)? => $crosses:expr,)* $(+ $old:literal => $old_crosses:expr,)* }) => {
         $(#[$doc])*
-        const $table: &[(&str, Crosses)] = &[$((crossing!(@key $field $($key)?), $crosses)),*];
+        const $table: &[(&str, Crosses)] = &[$((crossing!(@key $field $($key)?), $crosses),)* $(($old, $old_crosses),)*];
         const _: fn(&$ty) = |s| {
             let $ty { $($field: _),* } = s;
         };
@@ -554,7 +568,7 @@ crossing! {
         ask_device_report => Crosses::Yes,
         battery_low_percent => Crosses::Yes,
         resync_hotkey => Crosses::Yes,
-        hotkeys => Crosses::Yes,
+        hotkeys => Crosses::Values(is_hotkey),
         setup_done => Crosses::Yes,
         check_updates_on_startup => Crosses::Yes,
         last_update_check => Crosses::Yes,
@@ -572,8 +586,9 @@ crossing! {
         hifi_cable_note_hidden => Crosses::Yes,
         cables_dialog_shown => Crosses::Yes,
         unlisted_options_warned => Crosses::Yes,
-        saved_volumes => Crosses::Yes,
-        device_options => Crosses::Yes,
+        saved_volumes => Crosses::Values(any_key),
+        // Of an older version, no longer used
+        device_options => Crosses::No,
         volume_sync => Crosses::Yes,
         volume_indicator => Crosses::Yes,
         mute_output as "output_mute" => Crosses::Yes,
@@ -606,7 +621,7 @@ crossing! {
         pc_link => Crosses::No,
         // Names pc_link's output only
         stable_device_ids => Crosses::No,
-        gaia => Crosses::Yes,
+        gaia => Crosses::Each(GAIA),
         bt_chip_pid => Crosses::No,
         bt_chip_fw_stem => Crosses::No,
         realtek_custom_firmware => Crosses::No,
@@ -622,8 +637,8 @@ crossing! {
         resume_session => Crosses::Yes,
         le_audio_experimental => Crosses::Yes,
         le_mode => Crosses::Yes,
-        device_modes => Crosses::Yes,
-        adapter_labels => Crosses::Yes,
+        device_modes => Crosses::EachIn(DEVICE_MODES),
+        adapter_labels => Crosses::Values(any_key),
         hearing_aids => Crosses::Yes,
         le_audio_low_latency => Crosses::Yes,
         le_fast_realign => Crosses::Yes,
@@ -702,6 +717,172 @@ crossing! {
     }
 }
 
+crossing! {
+    /// A device's modes
+    DEVICE_MODES for DeviceModes {
+        default => Crosses::Yes,
+        classic_off => Crosses::Yes,
+        le_off => Crosses::Yes,
+        codecs_off => Crosses::Yes,
+        eq_off => Crosses::Yes,
+        no_auto_connect => Crosses::Yes,
+    }
+}
+
+crossing! {
+    GAIA for GaiaSettings {
+        eq_source => Crosses::Yes,
+        anc_source => Crosses::Yes,
+    }
+}
+
+crossing! {
+    /// What the move does with each value of a device's profile
+    PROFILE for Profile {
+        name => Crosses::Yes,
+        device_address => Crosses::Yes,
+        device_name => Crosses::Yes,
+        codec => Crosses::Yes,
+        quality => Crosses::Yes,
+        abr => Crosses::Yes,
+        lhdcv5_low_latency => Crosses::Yes,
+        earbuds_low_latency => Crosses::Yes,
+        aptxad_source_timed => Crosses::Yes,
+        codec_fallback => Crosses::Yes,
+        codec_forced => Crosses::Yes,
+        unlisted_options => Crosses::Yes,
+        sample_rate => Crosses::Yes,
+        bit_depth => Crosses::Yes,
+        capture_mode => Crosses::Yes,
+        audio_device_id => Crosses::Yes,
+        audio_device_name => Crosses::Yes,
+        auto_switch_device => Crosses::Yes,
+        app_exe => Crosses::Yes,
+        app_name => Crosses::Yes,
+        volume_sync => Crosses::Yes,
+        volume_device_id => Crosses::Yes,
+        volume_device_name => Crosses::Yes,
+        max_media_payload => Crosses::Yes,
+        sbc_bitpool => Crosses::Yes,
+        sbcxq_bitpool => Crosses::Yes,
+        sbc_min_bitpool => Crosses::Yes,
+        sbcxq_min_bitpool => Crosses::Yes,
+        sbc_blocks => Crosses::Yes,
+        sbc_subbands => Crosses::Yes,
+        sbc_allocation => Crosses::Yes,
+        sbc_channel_mode => Crosses::Yes,
+        le_audio => Crosses::Yes,
+        hearing_aid => Crosses::Yes,
+        hearing_aid_beside => Crosses::Yes,
+        hearing_aid_delay_ms => Crosses::Yes,
+        hearing_aid_volume => Crosses::Yes,
+        le_low_latency => Crosses::Yes,
+        le_game => Crosses::Yes,
+        mic_gain_db => Crosses::Yes,
+        le_preset => Crosses::Yes,
+        le_call_preset => Crosses::Yes,
+        le_call_game => Crosses::Yes,
+        le_mic_preset => Crosses::Yes,
+        le_swap_channels => Crosses::Yes,
+        le_alone_channel => Crosses::Yes,
+        headset_mic => Crosses::Yes,
+        // The service would write such a file as SYSTEM, and refuses the
+        // profile from its clients (the core program's rules)
+        mic_device_id => Crosses::If(names_no_wav_file),
+        mic_device_name => Crosses::Yes,
+        mic_muted => Crosses::Yes,
+        mic_default_input => Crosses::Yes,
+        voice_codec => Crosses::Yes,
+        mic_rate => Crosses::Yes,
+        le_mic_side => Crosses::Yes,
+        mic_processing => Crosses::Each(MIC_PROCESSING),
+        call_mic_processing => Crosses::EachIn(MIC_PROCESSING),
+        codec_settings => Crosses::EachIn(CODEC_VALUES),
+        codec_order => Crosses::Yes,
+        media_eq => Crosses::Each(MEDIA_EQ),
+        call_media_eq => Crosses::EachIn(MEDIA_EQ),
+        crossfeed => Crosses::Each(CROSSFEED),
+        stable_device_ids => Crosses::Values(any_key),
+        // The codec options without a field of their own; no other key
+        other as "" => Crosses::CodecOptions,
+    }
+}
+
+crossing! {
+    /// One codec's settings in a profile
+    CODEC_VALUES for CodecValues {
+        quality => Crosses::Yes,
+        sample_rate => Crosses::Yes,
+        bit_depth => Crosses::Yes,
+        abr => Crosses::Yes,
+        lhdcv5_low_latency => Crosses::Yes,
+        aptxad_source_timed => Crosses::Yes,
+        sbc_bitpool => Crosses::Yes,
+        sbcxq_bitpool => Crosses::Yes,
+        sbc_min_bitpool => Crosses::Yes,
+        sbcxq_min_bitpool => Crosses::Yes,
+        sbc_blocks => Crosses::Yes,
+        sbc_subbands => Crosses::Yes,
+        sbc_allocation => Crosses::Yes,
+        sbc_channel_mode => Crosses::Yes,
+        unlisted_options => Crosses::Yes,
+        // The codec options without a field of their own; no other key
+        other as "" => Crosses::CodecOptions,
+    }
+}
+
+crossing! {
+    MIC_PROCESSING for MicProcessing {
+        enabled => Crosses::Yes,
+        gain_db => Crosses::Yes,
+        suppression => Crosses::Yes,
+        gate_db => Crosses::Yes,
+        compressor => Crosses::Yes,
+        // The old switch, which older profiles are read with
+        + "noise_suppression" => Crosses::Yes,
+    }
+}
+
+crossing! {
+    MEDIA_EQ for MediaEq {
+        enabled => Crosses::Yes,
+        bands => Crosses::EachIn(EQ_BAND),
+    }
+}
+
+crossing! {
+    EQ_BAND for EqBand {
+        frequency => Crosses::Yes,
+        gain => Crosses::Yes,
+        q => Crosses::Yes,
+        band_type => Crosses::Yes,
+    }
+}
+
+crossing! {
+    CROSSFEED for CrossfeedSetting {
+        enabled => Crosses::Yes,
+        preset => Crosses::Yes,
+    }
+}
+
+fn any_key(_: &str) -> bool {
+    true
+}
+
+fn is_hotkey(key: &str) -> bool {
+    ipc::HotkeyAction::ALL.iter().any(|a| a.as_str() == key)
+}
+
+/// No fields in it, so there is nothing that a table would have to name
+fn plain(v: &Value) -> bool {
+    match v {
+        Value::Object(_) => false,
+        Value::Array(a) => a.iter().all(|v| !v.is_object() && !v.is_array()),
+        _ => true,
+    }
+}
+
 /// `from` with only what `table` lets cross; the rest as in `defaults`
 /// (left out where a default is not written)
 fn crossed(from: &Map<String, Value>, defaults: &Map<String, Value>, table: &[(&str, Crosses)]) -> Map<String, Value> {
@@ -711,7 +892,8 @@ fn crossed(from: &Map<String, Value>, defaults: &Map<String, Value>, table: &[(&
         let mine = from.get(*key);
         let default = defaults.get(*key);
         let value = match crosses {
-            Crosses::Yes => mine.cloned(),
+            Crosses::Yes => mine.filter(|v| plain(v)).cloned(),
+            Crosses::If(passes) => mine.filter(|v| plain(v) && passes(v)).or(default).cloned(),
             Crosses::No => default.cloned(),
             Crosses::Each(fields) => match mine.and_then(Value::as_object) {
                 Some(m) => {
@@ -721,6 +903,26 @@ fn crossed(from: &Map<String, Value>, defaults: &Map<String, Value>, table: &[(&
                 // serde also reads a struct from a list
                 None => default.cloned(),
             },
+            Crosses::EachIn(fields) => {
+                let one = |v: &Value| Some(Value::Object(crossed(v.as_object()?, &empty, fields)));
+                match mine {
+                    Some(Value::Array(a)) => Some(a.iter().filter_map(one).collect()),
+                    Some(Value::Object(o)) => Some(o.iter().filter_map(|(k, v)| Some((k.clone(), one(v)?))).collect()),
+                    _ => default.cloned(),
+                }
+            }
+            Crosses::Values(passes) => mine.and_then(Value::as_object).map(|o| {
+                o.iter().filter(|(k, v)| passes(k) && plain(v)).map(|(k, v)| (k.clone(), v.clone())).collect()
+            }),
+            Crosses::CodecOptions => {
+                for def in crate::profiles::untyped_options() {
+                    let value = from.get(def.key).and_then(|v| crate::profiles::option_from_json(def, v));
+                    if let Some(v) = value {
+                        out.insert(def.key.to_owned(), crate::profiles::option_to_json(&v));
+                    }
+                }
+                None
+            }
         };
         if let Some(v) = value {
             out.insert((*key).to_owned(), v);
@@ -738,28 +940,26 @@ fn settings(data: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec_pretty(&crossed(v.as_object()?, &defaults, SETTINGS)).ok()
 }
 
-/// profiles.json: {"profiles": [objects]}. A microphone output that is a
-/// file is cleared: the service would write that file as SYSTEM, and
-/// refuses such a profile from its clients (the core program's rules).
+/// profiles.json with only what may cross into the service ([`PROFILE`]).
+/// Every profile must read as one.
 fn profiles(data: &[u8]) -> Option<Vec<u8>> {
     const MAX_PROFILES: usize = 1000;
-    let mut v: Value = serde_json::from_slice(data).ok()?;
-    let list = v.get_mut("profiles")?.as_array_mut()?;
+    let v: Value = serde_json::from_slice(data).ok()?;
+    let list = v.get("profiles")?.as_array()?;
     if list.len() > MAX_PROFILES {
         return None;
     }
+    let mut out = Vec::new();
     for p in list {
-        let mic = p.as_object_mut()?.get_mut("mic_device_id");
-        if let Some(mic) = mic.filter(|m| m.as_str().is_some_and(names_a_wav_file)) {
-            *mic = Value::String(String::new());
-        }
+        serde_json::from_value::<Profile>(p.clone()).ok()?;
+        out.push(Value::Object(crossed(p.as_object()?, &Map::new(), PROFILE)));
     }
-    serde_json::to_vec_pretty(&v).ok()
+    serde_json::to_vec_pretty(&serde_json::json!({ "profiles": out })).ok()
 }
 
 /// As voice::resolve_mic_output tells a file from a device
-fn names_a_wav_file(output: &str) -> bool {
-    output.trim().to_ascii_lowercase().ends_with(".wav")
+fn names_no_wav_file(output: &Value) -> bool {
+    output.as_str().is_some_and(|o| !o.trim().to_ascii_lowercase().ends_with(".wav"))
 }
 
 /// link_keys.txt rebuilt from its valid lines only ("XX-XX-XX-XX-XX-XX
@@ -1045,6 +1245,85 @@ mod tests {
         check(serde_json::to_value(DevFeatures::default()).unwrap(), FEATURES, &[]);
     }
 
+    /// A key without a row does not cross, at any depth of a profile;
+    /// everything else does
+    #[test]
+    fn a_profile_crosses_by_its_rows_only() {
+        crate::os_hooks::os();
+        let values = |later: bool| {
+            let mut card = serde_json::json!({"quality": "sq", "sample_rate": 48000, "sbc_bitpool": 40 });
+            let mut mic = serde_json::json!({"enabled": true, "gain_db": 3, "noise_suppression": true, "gate_db": -50});
+            let mut band =
+                serde_json::json!({"frequency": 100.0, "gain": 2.0, "q": 1.0, "band_type": dsp::BandType::LowShelf});
+            let mut crossfeed = serde_json::json!({"enabled": true, "preset": "strong"});
+            if later {
+                for v in [&mut card, &mut mic, &mut band, &mut crossfeed] {
+                    v["a_later_key"] = serde_json::json!({"run": "x"});
+                }
+            }
+            let mut eq = serde_json::json!({"enabled": true, "bands": [band]});
+            let mut p = serde_json::json!({
+                "name": "a", "device_address": "00:A2:D0:00:00:02", "codec": "aac", "headset_mic": "auto",
+                "capture_mode": "virtual", "audio_device_id": "{x}", "max_media_payload": 1023, "mic_muted": true,
+                "codec_order": ["aac", "ldac"], "stable_device_ids": {"{x}": "y"}, "crossfeed": crossfeed,
+                "mic_processing": mic, "call_mic_processing": {"msbc": mic}, "codec_settings": {"ldac": card} });
+            if later {
+                eq["a_later_key"] = 1.into();
+                p["a_later_key"] = 1.into();
+                p["mute"] = serde_json::json!({"a": 1});
+            }
+            p["media_eq"] = eq.clone();
+            p["call_media_eq"] = serde_json::json!({ "msbc": eq });
+            p
+        };
+        let cross = |p: &Value| -> Value {
+            let mut file = serde_json::json!({ "profiles": [p] });
+            file["a_later_key"] = 1.into();
+            serde_json::from_slice(&check(Item::Profiles, file.to_string().as_bytes()).unwrap()).unwrap()
+        };
+        assert_eq!(cross(&values(true)), serde_json::json!({ "profiles": [values(false)] }));
+        // A codec option beside the others, of the right kind only (no codec
+        // has one now)
+        for def in crate::profiles::untyped_options() {
+            let value = match def.kind {
+                codec::OptionKind::Bool => Value::from(true),
+                codec::OptionKind::Int => Value::from(3),
+                codec::OptionKind::Text => Value::from("x"),
+            };
+            let good = serde_json::json!({"name": "a", def.key: value});
+            assert_eq!(cross(&good)["profiles"][0], good);
+            let bad = serde_json::json!({"name": "a", def.key: {"run": 1}});
+            assert_eq!(cross(&bad)["profiles"][0], serde_json::json!({"name": "a"}));
+        }
+        assert_eq!(check(Item::Profiles, br#"{"profiles": [{"codec_order": 1}]}"#), None);
+        // Each name in the tables is a key of the file
+        let written = serde_json::to_value(Profile::default()).unwrap();
+        for key in written.as_object().unwrap().keys() {
+            assert!(PROFILE.iter().any(|(row, _)| row == key), "{key} has no row");
+        }
+    }
+
+    #[test]
+    fn nested_settings_cross_by_their_rows_only() {
+        crate::os_hooks::os();
+        let cross = |v: Value| -> Value {
+            serde_json::from_slice(&check(Item::Settings, v.to_string().as_bytes()).unwrap()).unwrap()
+        };
+        let v = cross(serde_json::json!({
+            "gaia": {"eq_source": "both", "a_later_key": 1},
+            "device_modes": {"00:A2:D0:00:00:02": {"le_off": true, "codecs_off": ["sbc"], "a_later_key": 1}},
+            "device_options": {"00:A2:D0:00:00:02": {"a_later_key": 1}},
+            "hotkeys": {"volume_up": "Ctrl+Up", "a_later_key": "Ctrl+X"},
+        }));
+        assert_eq!(v["gaia"], serde_json::json!({"eq_source": "both"}));
+        assert_eq!(
+            v["device_modes"],
+            serde_json::json!({"00:A2:D0:00:00:02": {"le_off": true, "codecs_off": ["sbc"]}})
+        );
+        assert_eq!(v["hotkeys"], serde_json::json!({"volume_up": "Ctrl+Up"}));
+        assert_eq!(v.get("device_options"), None);
+    }
+
     /// The user's settings after the move
     fn moved(settings: Value) -> Settings {
         serde_json::from_slice(&check(Item::Settings, settings.to_string().as_bytes()).unwrap()).unwrap()
@@ -1164,6 +1443,7 @@ mod tests {
             Some(match key {
                 "dev_vendors" => serde_json::json!({"oppo": {"mode": "always", "options": []}}),
                 "dev_debug" => serde_json::json!({"mtk_command": "01 02", "le_keys_to_windows": true}),
+                "device_options" => serde_json::json!({"a": 1}),
                 "stable_device_ids" => serde_json::json!({"a": "b"}),
                 "shared_radio_peers" => serde_json::json!([{"address": "00:A2:D0:00:00:02"}]),
                 _ => return None,
@@ -1181,7 +1461,9 @@ mod tests {
                         assert_ne!(Some(&v), defaults.get(*key), "{key} is not forged");
                         v
                     }
-                    Crosses::Yes => continue,
+                    Crosses::Yes | Crosses::If(_) | Crosses::EachIn(_) | Crosses::Values(_) | Crosses::CodecOptions => {
+                        continue;
+                    }
                 };
                 out.insert((*key).to_owned(), value);
             }
@@ -1199,7 +1481,13 @@ mod tests {
             file.insert("a_later_key".into(), true.into());
             // It is what it claims to be: every option reads as forged
             let read: Settings = serde_json::from_value(file.clone().into()).unwrap();
-            assert!(read.debug_mode && read.hid_host && read.own_driver && read.shared_radio_enabled && !read.dev_vendors.is_empty());
+            assert!(
+                read.debug_mode
+                    && read.hid_host
+                    && read.own_driver
+                    && read.shared_radio_enabled
+                    && !read.dev_vendors.is_empty()
+            );
             assert!(read.dev_overrides.packet_dump && read.dev_features.a2dp_sink && read.bt_chip_fw_stem == stem);
             assert_eq!(moved(file.into()), fresh, "{stem}");
         }
@@ -1209,11 +1497,11 @@ mod tests {
     fn a_microphone_file_does_not_cross() {
         let data = serde_json::json!({"profiles": [
             {"name": "a", "mic_device_id": "C:\\Windows\\x.WAV "},
-            {"name": "b", "mic_device_id": "{0.0.0.00000000}.{1234}", "a_later_key": 1},
+            {"name": "b", "mic_device_id": "{0.0.0.00000000}.{1234}"},
             {"name": "c"}
         ]});
         let v: Value = serde_json::from_slice(&check(Item::Profiles, data.to_string().as_bytes()).unwrap()).unwrap();
-        assert_eq!(v["profiles"][0]["mic_device_id"], "");
+        assert_eq!(v["profiles"][0], serde_json::json!({"name": "a"}));
         for i in [1, 2] {
             assert_eq!(v["profiles"][i], data["profiles"][i]);
         }

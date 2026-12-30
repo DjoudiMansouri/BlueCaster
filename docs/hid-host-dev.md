@@ -593,8 +593,10 @@ through the agent (group `migration`):
   again in the service.
 - A profile whose microphone output is a `.wav` file loses that output. The
   service does not write files that a user names.
-- `SETTINGS`, `FEATURES` and `OVERRIDES` in `service_data.rs` have a row for
-  every setting. A new setting without a row does not compile.
+- The tables in `service_data.rs` (`SETTINGS`, `PROFILE` and the ones they
+  name) have a row for every value of the settings and the profiles. A new
+  value without a row does not compile. Keys that this version does not know
+  are left out.
 - Run `cargo test -p bluecaster-core-exe --test service_data` to test the move
   with a real agent.
 
