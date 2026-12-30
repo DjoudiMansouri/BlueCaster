@@ -286,9 +286,11 @@ pub(crate) fn run_with(args: &[String], running: Option<Running>) -> i32 {
         tracing::error!("headless: {} is a test switch of debug builds", crate::agent::TEST_SHELL_ARG);
         return 2;
     }
-    if std::env::var_os(crate::agent::TEST_SESSIONS_VAR).is_some() && !crate::agent::TEST_SWITCHES {
-        tracing::error!("headless: {} is a test switch of debug builds", crate::agent::TEST_SESSIONS_VAR);
-        return 2;
+    for var in [crate::agent::TEST_SESSIONS_VAR, crate::agent::TEST_START_DELAY_VAR] {
+        if std::env::var_os(var).is_some() && !crate::agent::TEST_SWITCHES {
+            tracing::error!("headless: {var} is a test switch of debug builds");
+            return 2;
+        }
     }
     crate::resident::run_at_full_speed();
     let _instance = match win_sys::single_instance::SingleInstance::acquire(&ipc::core_mutex_name()) {
@@ -364,6 +366,11 @@ pub(crate) fn run_with(args: &[String], running: Option<Running>) -> i32 {
     let service_mode = bluecaster_core::paths::service_mode();
     if service_mode && let Err(e) = bluecaster_core::service_data::note_pending(&config_dir) {
         tracing::warn!("migration: the folder's files were not recorded ({})", e.kind());
+    }
+    if crate::agent::TEST_SWITCHES
+        && let Some(ms) = std::env::var(crate::agent::TEST_START_DELAY_VAR).ok().and_then(|v| v.parse().ok())
+    {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
     }
     let service = crate::running::service(config_dir, tx);
     // Keyboards and mice: through the input helper (as SYSTEM on every
