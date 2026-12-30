@@ -151,6 +151,8 @@ pub struct World {
     /// The transport has a packet; packets it was given meanwhile
     busy: bool,
     pub overruns: u32,
+    /// Packets it did not say are out ([`Behaviour::sent_is_lost`])
+    pub lost: u32,
     /// The slow way of the events
     late: Option<Sender<Vec<u8>>>,
     /// Packets not reported completed
@@ -269,7 +271,9 @@ impl HciBackend for Fake {
                 w.on_packet(packet_type, &packet);
             }
             w.busy = false;
-            if !w.how.sent_is_lost {
+            if w.how.sent_is_lost {
+                w.lost += 1;
+            } else {
                 w.pc().packet_sent();
             }
             if !first {
