@@ -1,5 +1,4 @@
-//! The cases with several headphones, as `tools/emu/multi_tests.py` has them.
-//! `tests/python_table.rs` compares them.
+//! The cases with several headphones.
 
 #[derive(Debug)]
 pub struct Row {
@@ -125,8 +124,11 @@ pub const ROWS: &[Row] = &[
         never: &["the stream's headphones get the audio"],
         ..PLAIN
     },
+    // Added 2 s into the stream: added at once, they would play before or
+    // after the first audio, by chance, and there would be a pause or none
     Row {
         name: "multi-align-first",
+        core: &["-c", "sbcxq", "--also-at", "2"],
         first_delay: Some(50.0),
         second_delay: Some(150.0),
         logs: &["the stream's headphones get the audio 100 ms later"],

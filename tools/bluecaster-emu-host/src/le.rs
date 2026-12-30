@@ -11,6 +11,8 @@ use crate::{Address, Event, Extended, Failure, Host, LeChannelLimits, Link, Repl
 pub(crate) struct Le {
     /// The address this host advertises with
     own: Option<Address>,
+    /// In slots of 0.625 ms. None: [`ADVERTISING_INTERVAL`]
+    advertising_interval: Option<u16>,
     pub(crate) connecting: Option<Ticket>,
     /// A pairing makes link keys, too, with h7 if both sides can
     pub(crate) link_keys: Option<bool>,
@@ -74,6 +76,16 @@ const CONNECTION: [u8; 12] = [6, 0, 6, 0, 0, 0, 0x2C, 0x01, 0, 0, 0, 0];
 const SCAN: [u8; 4] = [0x60, 0, 0x30, 0];
 
 impl Host {
+    /// How often it advertises from the next start on, in slots of 0.625 ms
+    /// from 0x20 to 0x4000. By default, every 30 ms
+    pub fn set_advertising_interval(&mut self, slots: u16) {
+        self.le.advertising_interval = Some(slots);
+    }
+
+    fn advertising_interval(&self) -> [u8; 2] {
+        self.le.advertising_interval.map_or(ADVERTISING_INTERVAL, u16::to_le_bytes)
+    }
+
     /// Advertises until a device connects. Returns the address others see.
     pub fn start_advertising(&mut self, advertising: &Advertising) -> Address {
         let own = match advertising.own {
@@ -90,7 +102,7 @@ impl Host {
             self.start_extended_advertising(own, advertising);
             return own;
         }
-        let [low, high] = ADVERTISING_INTERVAL;
+        let [low, high] = self.advertising_interval();
         // Connectable and scannable, on all three channels, for everybody
         let mut parameters = vec![low, high, low, high, 0, own.random.into(), 0];
         parameters.extend([0; 6]);
@@ -113,7 +125,7 @@ impl Host {
     fn start_extended_advertising(&mut self, own: Address, advertising: &Advertising) {
         debug_assert!(!own.random, "a set has a random address of its own");
         const LEGACY_CONNECTABLE: u8 = 0x13;
-        let [low, high] = ADVERTISING_INTERVAL;
+        let [low, high] = self.advertising_interval();
         // Set 0, on all three channels, for everybody, no preferred power
         let mut parameters = vec![0, LEGACY_CONNECTABLE, 0, low, high, 0, low, high, 0, 7, 0];
         parameters.extend([0; 7]);

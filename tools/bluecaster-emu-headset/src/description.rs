@@ -121,6 +121,8 @@ pub struct Links {
     pub ignores_channels_until_encrypted: bool,
     /// The first channel is accepted, but they never configure it
     pub leaves_first_channel_unconfigured: bool,
+    /// They forget the PC, and the key of its pairing, once a link ended
+    pub forgets_the_pc: bool,
     /// Before they accept OPEN they reject a DISCOVER nobody sent
     pub stray_reject: bool,
 }
@@ -164,6 +166,9 @@ pub struct HandsFree {
     /// The best codec they have, with all before it. With CVSD alone they do
     /// not negotiate one
     pub codec: VoiceCodec,
+    /// The microphone has speech and a steady noise (crate::speech), not a
+    /// tone. Over CVSD alone
+    pub speech: bool,
 }
 
 /// The codecs of the Hands-Free Profile

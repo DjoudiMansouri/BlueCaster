@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::devices::{Devices, Phone, record};
-use super::{PHONE_DELAY_S, judge, sbc_stream, start_core, to_headphones, words};
+use super::{PHONE_DELAY_S, judge, sbc_stream, start_core_with, to_headphones, words};
 use crate::case::Heard;
 use crate::ipc::Client;
 use crate::peer::cases::write;
@@ -61,7 +61,7 @@ impl Scene<'_> {
         let core = &mut self.core;
         let ended = std::cell::RefCell::new(core);
         let over = || ended.borrow_mut().ended().is_some();
-        Client::connect(&self.instance, &self.sockets.0, "emu-sink/1", over)
+        Client::connect(&self.instance, &self.sockets.socket, "emu-sink/1", over)
     }
 
     /// The cores beside the first one: those it started
@@ -122,10 +122,10 @@ pub fn run(stage: &Stage, what: What) -> Result<Outcome, String> {
     let settings = json!({"debug_mode": true, "dev_features": {"a2dp_sink": true}});
     write(&stage.out.join("config/settings.json"), &settings.to_string())?;
     let instance = format!("emu-sink-{}", devices.number());
-    let sockets = SocketFolder::new(&instance)?;
-    let folder = sockets.0.to_string_lossy().into_owned();
-    let env = [("BLUECASTER_INSTANCE", instance.as_str()), ("XDG_RUNTIME_DIR", folder.as_str())];
-    let core = start_core(stage, "bluecaster", "config", &args, &env)?;
+    let sockets = SocketFolder::new(&instance, &stage.out.join("config"))?;
+    let runtime = sockets.runtime();
+    let env = [("BLUECASTER_INSTANCE", instance.as_str()), ("XDG_RUNTIME_DIR", runtime.as_str())];
+    let core = start_core_with(stage, "bluecaster", sockets.settings(), &args, &env)?;
     let mut scene = Scene { stage, core, instance: instance.clone(), sockets };
     let mut outcome = Outcome::default();
     let mut notes = Vec::new();

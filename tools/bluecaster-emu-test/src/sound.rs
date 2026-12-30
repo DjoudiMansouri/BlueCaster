@@ -1,6 +1,8 @@
 //! Looks at the course of a decoded stream: when the test tone starts, where
 //! it is missing, whether it clicks.
 
+use std::ops::Range;
+
 use crate::tone::{TEST_TONE, block};
 use crate::wav::Sound;
 
@@ -61,14 +63,17 @@ pub fn onset(sound: &Sound) -> Option<usize> {
     sound.channels.first()?.iter().position(|x| x.abs() > SILENT)
 }
 
-/// The longest silence between the start of the tone and its end, in seconds
-pub fn longest_pause_s(sound: &Sound) -> f64 {
-    let Some(left) = sound.channels.first() else { return 0.0 };
+/// The longest silence between the start of the tone and its end, in samples
+pub fn longest_pause(sound: &Sound) -> Range<usize> {
+    let Some(left) = sound.channels.first() else { return 0..0 };
     let loud = |x: &f64| x.abs() > SILENT;
-    let (Some(first), Some(last)) = (left.iter().position(loud), left.iter().rposition(loud)) else { return 0.0 };
-    let runs = left[first..last].chunk_by(|a, b| loud(a) == loud(b));
-    let longest = runs.filter(|run| !loud(&run[0])).map(<[f64]>::len).max().unwrap_or(0);
-    longest as f64 / f64::from(sound.rate)
+    let (Some(first), Some(last)) = (left.iter().position(loud), left.iter().rposition(loud)) else { return 0..0 };
+    let mut at = first;
+    let runs = left[first..last].chunk_by(|a, b| loud(a) == loud(b)).map(|run| {
+        at += run.len();
+        (at - run.len()..at, loud(&run[0]))
+    });
+    runs.filter(|(_, loud)| !loud).map(|(run, _)| run).max_by_key(Range::len).unwrap_or(0..0)
 }
 
 /// Jumps in what was played
@@ -162,9 +167,9 @@ mod tests {
         let late = sound(2.0, |t| t >= 0.1 && !(1.0..1.1).contains(&t));
         let onset = onset(&late).expect("a tone") as f64 / f64::from(RATE);
         assert!((onset - 0.1).abs() < 0.001, "{onset}");
-        assert!((longest_pause_s(&late) - 0.1).abs() < 0.001);
-        assert!(longest_pause_s(&sound(1.0, |_| true)) < 0.001);
-        assert_eq!(longest_pause_s(&sound(1.0, |_| false)), 0.0);
+        assert!(longest_pause(&late).len().abs_diff(RATE as usize / 10) < RATE as usize / 1000);
+        assert!(longest_pause(&sound(1.0, |_| true)).len() < RATE as usize / 1000);
+        assert_eq!(longest_pause(&sound(1.0, |_| false)), 0..0);
     }
 
     #[test]

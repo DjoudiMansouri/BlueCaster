@@ -85,6 +85,9 @@ pub fn to_front(hwnd: isize, cx: &App) {
     });
 }
 
+/// Windows has no such tokens: `to_front` does it
+pub fn activate_with(_window: &Window, _token: &str) {}
+
 /// Whether this Windows can capture one application (build 19041 or
 /// later); the core still refuses the stream on an older one
 pub fn captures_apps() -> bool {

@@ -8,12 +8,33 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::hci::h4;
 
+/// The times of the records: the wall clock's when the capture began, and from
+/// then on the monotonic clock's. The system may set the wall clock while the
+/// capture runs, by seconds and again and again, and the pace of a stream is
+/// taken from these times.
+struct Clock {
+    /// Since 1970
+    wall: Duration,
+    began: Instant,
+}
+
+impl Clock {
+    fn start() -> Clock {
+        Clock { wall: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default(), began: Instant::now() }
+    }
+
+    fn at(&self, now: Instant) -> Duration {
+        self.wall + now.saturating_duration_since(self.began)
+    }
+}
+
 /// The file is complete once this is dropped
 pub struct Capture {
+    clock: Clock,
     records: Option<Sender<Vec<u8>>>,
     writer: Option<JoinHandle<()>>,
     /// LE links that come up before anything is written
@@ -34,7 +55,7 @@ impl Capture {
                 }
             }
         });
-        Capture { records: Some(records), writer: Some(writer), links_to_skip: 0 }
+        Capture { clock: Clock::start(), records: Some(records), writer: Some(writer), links_to_skip: 0 }
     }
 
     /// Leaves out what comes before the LE link after `links` others
@@ -66,7 +87,7 @@ impl Capture {
             (h4::ISO, true) => 0x0D,
             _ => return,
         };
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let now = self.clock.at(Instant::now());
         let length = (packet.len() as u32 + 9).to_be_bytes();
         let seconds = (now.as_secs() as u32).to_be_bytes();
         // One write: a reader never sees half a record
@@ -89,7 +110,6 @@ impl Drop for Capture {
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
-    use std::time::{Duration, Instant};
 
     use super::*;
 
@@ -106,6 +126,18 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn the_wall_clock_only_says_when_a_capture_began() {
+        let began = Instant::now();
+        // The wall clock may be anywhere by the time of a record
+        let clock = Clock { wall: Duration::from_secs(1_000), began };
+        assert_eq!(clock.at(began), Duration::from_secs(1_000));
+        assert_eq!(clock.at(began + Duration::from_micros(10_007)), Duration::from_micros(1_000_010_007));
+        let started = Clock::start();
+        let off = started.wall.abs_diff(SystemTime::now().duration_since(UNIX_EPOCH).unwrap());
+        assert!(off < Duration::from_secs(60), "{off:?}");
     }
 
     #[test]

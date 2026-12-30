@@ -1,11 +1,11 @@
 //! The headset microphone ([`crate::voice`]): a voice link of the Hands-Free
-//! Profile beside A2DP. `tests/python_table.rs` compares the cases with
-//! `VOICE_CASES` of `tools/emu/run_test.py`.
+//! Profile beside A2DP.
 
 use bluecaster_emu_headset::description::VoiceCodec::{self, Cvsd, Lc3Swb, Msbc};
 
 use super::{Needs, Suite, needs_windows};
 use crate::case::{Case, Steps};
+use crate::pipewire;
 use crate::voice::{Agent, Mode, VoiceCase};
 
 /// Headset mode on and off, in seconds of the stream
@@ -21,9 +21,11 @@ const fn on(codec: VoiceCodec) -> VoiceCase {
         chosen: None,
         mode: Mode::On,
         gain_db: 0,
+        speech: false,
         agent: None,
         pc_link: false,
         link_policy_late: None,
+        own_microphone: false,
     }
 }
 
@@ -39,9 +41,11 @@ pub const CASES: &[(&str, VoiceCase)] = &[
     ("cvsd-roundtrip", VoiceCase { mode: ONCE, ..on(Cvsd) }),
     ("msbc-reopen", VoiceCase { mode: TWICE, link_policy_late: Some(0.05), ..on(Msbc) }),
     ("cvsd-auto", VoiceCase { mode: Mode::Auto, ..on(Cvsd) }),
+    ("msbc-own-microphone", VoiceCase { mode: Mode::Auto, own_microphone: true, ..on(Msbc) }),
     ("lc3swb-msbc", chosen(Lc3Swb, Msbc)),
     ("lc3swb-cvsd", chosen(Lc3Swb, Cvsd)),
     ("msbc-gain", VoiceCase { gain_db: 6, ..on(Msbc) }),
+    ("cvsd-noise-suppression", VoiceCase { speech: true, ..on(Cvsd) }),
     ("msbc-agent", VoiceCase { agent: Some(Agent::Stays), ..on(Msbc) }),
     ("cvsd-agent-killed", VoiceCase { agent: Some(Agent::KilledAfter(1.5)), ..on(Cvsd) }),
     ("msbc-pc-link", VoiceCase { pc_link: true, ..on(Msbc) }),
@@ -53,8 +57,11 @@ pub fn suite() -> Suite {
         name,
         folder: format!("voice-{name}"),
         // Its ports are free ones, which bluecaster-emu picks
-        port: 0,
-        skip: needs_windows(case.arguments().iter().map(String::as_str)),
+        skip: if case.own_microphone {
+            pipewire::missing()
+        } else {
+            needs_windows(case.arguments().iter().map(String::as_str))
+        },
         steps: Steps::Voice(*case),
     };
     Suite {

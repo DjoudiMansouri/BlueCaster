@@ -155,7 +155,7 @@ impl State {
                 self.on_secured(*handle);
                 false
             }
-            LeEvent::Paired { handle, result: Ok(_) } => {
+            LeEvent::Paired { handle, result: Ok(_), .. } => {
                 if let Some(l) = self.le_links.iter_mut().find(|l| l.handle == *handle) {
                     l.secured = true;
                 }

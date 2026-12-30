@@ -963,7 +963,7 @@ mod tests {
     use crate::defs::*;
     use crate::pacs_ascs::{ConfigQos, cp_config_qos, parse_pac_records};
 
-    /// The emulator's sink PAC record (tools/emu/le_audio/bap.py): LC3
+    /// The emulator's sink PAC record: LC3
     /// 16/24/32/48 kHz, 7.5 + 10 ms, 26-155 octets, `channels` (bit n =
     /// n+1 channels)
     fn emu_pacs(channels: u8) -> Vec<PacRecord> {
@@ -981,7 +981,7 @@ mod tests {
 
     const CONTEXTS: u16 = CONTEXT_MEDIA | CONTEXT_UNSPECIFIED | CONTEXT_CONVERSATIONAL | CONTEXT_GAME;
 
-    /// A sink of emu_le_audio_sink.py's LAYOUTS: (locations, sink ASEs,
+    /// A sink of the emulator: (locations, sink ASEs,
     /// channel counts)
     fn sink(id: u32, locations: u32, ases: u8, channels: u8) -> PlanDevice {
         PlanDevice {
@@ -996,7 +996,7 @@ mod tests {
         }
     }
 
-    /// The emulator's microphone (emu_le_audio_sink.py --mic): Source PAC
+    /// The emulator's microphone: Source PAC
     /// LC3 16 + 32 kHz, 10 ms, 1 channel, 40-80 octets; source ASE 3;
     /// Conversational available
     fn with_mic(mut d: PlanDevice, location: u32) -> PlanDevice {
@@ -1024,8 +1024,9 @@ mod tests {
         let (sinks, mics) = supported_presets(&[left.clone(), right.clone()], &table);
         assert!(sinks.contains(&"48_6_2".to_owned()) && sinks.contains(&"48_3_gr".to_owned()));
         assert!(!sinks.iter().any(|n| n.ends_with("_gs")));
-        // 16 + 32 kHz, 10 ms, 40-80 octets
-        assert_eq!(mics, ["16_2_1", "32_2_1", "32_2_gs"]);
+        // 16 + 32 kHz, 10 ms, 40-80 octets (the conversational `_1` sources and
+        // the GMAP `_gs` game microphones the device's rates allow)
+        assert_eq!(mics, ["16_2_1", "32_2_1", "16_2_gs", "32_2_gs"]);
         // A device that takes less narrows the list for the group
         left.sink_pacs[0].caps.sampling_frequencies = SF_BIT_16000 | SF_BIT_32000;
         let (sinks, _) = supported_presets(&[left, right], &table);
@@ -1275,7 +1276,7 @@ mod tests {
 
     const FL: u32 = LOCATION_FRONT_LEFT;
     const FR: u32 = LOCATION_FRONT_RIGHT;
-    /// Bumble's virtual controller (LE Read Buffer Size v2)
+    /// A virtual controller (LE Read Buffer Size v2)
     const EMU_ISO: IsoLimits = IsoLimits { packet_length: 960, packet_count: 64 };
 
     fn plan(devices: &[PlanDevice], request: &StreamRequest, iso: IsoLimits) -> Result<StreamPlan, String> {
@@ -1544,7 +1545,7 @@ mod tests {
             ]
         );
 
-        // earbuds with GMAP 48_3_gr (tools/emu/le_audio_tests/tmap_gmap.py:
+        // earbuds with GMAP 48_3_gr (the emulator's case expects:
         // "SDU interval 7500 us, max SDU 90, RTN 1, latency 15 ms,
         // presentation delay 10000 us")
         let request =

@@ -18,6 +18,7 @@ pub mod judge;
 pub(crate) mod pc_link;
 mod second;
 
+use std::path::Path;
 use std::time::Duration;
 
 use devices::{Devices, Phone, record};
@@ -81,9 +82,20 @@ pub fn start_core(
     args: &[String],
     env: &[(&str, &str)],
 ) -> Result<Running, String> {
+    start_core_with(stage, name, &stage.out.join(config), args, env)
+}
+
+/// The same with a settings folder anywhere
+fn start_core_with(
+    stage: &Stage,
+    name: &str,
+    settings: &Path,
+    args: &[String],
+    env: &[(&str, &str)],
+) -> Result<Running, String> {
     let out = stage.out.to_string_lossy();
     let args: Vec<String> = args.iter().map(|a| a.replace("{out}", &out)).collect();
-    stage.core(name, &stage.out.join(config), &args, env)
+    stage.core(name, settings, &args, env)
 }
 
 pub fn words(words: &[&str]) -> Vec<String> {

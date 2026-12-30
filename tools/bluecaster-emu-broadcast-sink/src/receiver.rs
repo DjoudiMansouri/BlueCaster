@@ -57,6 +57,7 @@ struct Heard {
     index: u8,
     count: u32,
     lengths: BTreeSet<usize>,
+    first: Option<u16>,
     last: Option<u16>,
     /// How often the sequence number jumped
     gaps: u32,
@@ -69,13 +70,15 @@ impl Heard {
         if self.last.is_some_and(|last| sequence != last.wrapping_add(1)) {
             self.gaps += 1;
         }
+        self.first.get_or_insert(sequence);
         self.last = Some(sequence);
     }
 
-    fn text(&self) -> String {
+    /// `early`: this many are not counted
+    fn text(&self, early: u32) -> String {
         let lengths = self.lengths.iter().map(usize::to_string).collect::<Vec<_>>().join("/");
         let gaps = if self.gaps > 0 { format!(" ({} sequence gaps)", self.gaps) } else { String::new() };
-        format!("BIS {}: {} SDUs of {lengths} octets{gaps}", self.index, self.count)
+        format!("BIS {}: {} SDUs of {lengths} octets{gaps}", self.index, self.count.saturating_sub(early))
     }
 }
 
@@ -285,6 +288,7 @@ impl Receiver {
             index,
             count: 0,
             lengths: BTreeSet::new(),
+            first: None,
             last: None,
             gaps: 0,
         };
@@ -381,8 +385,16 @@ impl Receiver {
     }
 }
 
+/// From the first SDU that all of them got. Their data paths open one after
+/// the other, and SDUs that come meanwhile reach only those that are open.
 fn counts(streams: &[Heard]) -> String {
-    streams.iter().map(Heard::text).collect::<Vec<_>>().join(", ")
+    let since = |from: u16, first: u16| u32::from(first.wrapping_sub(from));
+    let early = |h: &Heard| {
+        let ahead = streams.iter().filter_map(|other| Some(since(h.first?, other.first?)));
+        // The others may have started before it, too
+        ahead.filter(|&n| n < u32::from(u16::MAX / 2)).max().unwrap_or(0)
+    };
+    streams.iter().map(|h| h.text(early(h))).collect::<Vec<_>>().join(", ")
 }
 
 impl Application for Receiver {
@@ -430,15 +442,36 @@ impl Application for Receiver {
 mod tests {
     use super::*;
 
+    fn heard(index: u8) -> Heard {
+        Heard { handle: 1, index, count: 0, lengths: BTreeSet::new(), first: None, last: None, gaps: 0 }
+    }
+
     #[test]
     fn gaps_and_lengths_are_counted() {
-        let mut heard = Heard { handle: 1, index: 2, count: 0, lengths: BTreeSet::new(), last: None, gaps: 0 };
+        let mut heard = heard(2);
         for sequence in [65534, 65535, 0, 1] {
             heard.take(sequence, &[0; 120]);
         }
-        assert_eq!(heard.text(), "BIS 2: 4 SDUs of 120 octets");
+        assert_eq!(heard.text(0), "BIS 2: 4 SDUs of 120 octets");
         heard.take(3, &[0; 60]);
-        assert_eq!(heard.text(), "BIS 2: 5 SDUs of 60/120 octets (1 sequence gaps)");
+        assert_eq!(heard.text(0), "BIS 2: 5 SDUs of 60/120 octets (1 sequence gaps)");
+    }
+
+    #[test]
+    fn a_stream_that_opened_first_is_not_ahead() {
+        let mut streams = [heard(1), heard(2), heard(3)];
+        for (i, from) in [(0, 0u16), (1, 1), (2, 2)] {
+            (from..6).for_each(|n| streams[i].take(65534u16.wrapping_add(n), &[0; 40]));
+        }
+        assert_eq!(
+            counts(&streams),
+            "BIS 1: 4 SDUs of 40 octets, BIS 2: 4 SDUs of 40 octets, BIS 3: 4 SDUs of 40 octets"
+        );
+        // One that lost its last ones differs, and so does one without any
+        streams[1].count -= 1;
+        assert!(counts(&streams).contains("BIS 2: 3 SDUs"));
+        streams[1] = heard(2);
+        assert!(counts(&streams).contains("BIS 2: 0 SDUs"));
     }
 
     #[test]

@@ -128,7 +128,13 @@ pub(crate) fn refusal(result: u16) -> String {
 impl Host {
     /// Lets others open channels to a PSM
     pub fn listen(&mut self, psm: u16) {
-        self.psms.insert(psm);
+        self.listen_with_mtu(psm, OWN_MTU);
+    }
+
+    /// The same, with the longest payload this side takes on channels opened
+    /// from now on
+    pub fn listen_with_mtu(&mut self, psm: u16, mtu: u16) {
+        self.psms.insert(psm, mtu);
     }
 
     pub fn stop_listening(&mut self, psm: u16) {
@@ -459,7 +465,7 @@ impl Host {
         let user = match psm {
             psm::SDP => Some(User::SdpServer),
             psm::RFCOMM if !self.rfcomm_channels.is_empty() => Some(User::Rfcomm),
-            _ if self.psms.contains(&psm) => Some(User::Program),
+            _ if self.psms.contains_key(&psm) => Some(User::Program),
             _ => None,
         };
         let id = user.and_then(|user| self.add_channel(handle, psm, user, remote));
@@ -476,10 +482,11 @@ impl Host {
 
     /// Tells the other side how long payloads may be
     fn configure(&mut self, id: ChannelId) {
-        let (link, remote) = (self.channels[&id].link, self.channels[&id].remote);
+        let (link, remote, psm) = (self.channels[&id].link, self.channels[&id].remote, self.channels[&id].psm);
+        let mtu = self.psms.get(&psm).copied().unwrap_or(OWN_MTU);
         let identifier = self.next_identifier(link);
         const MTU_OPTION: u16 = 0x0201;
-        self.signal(link, code::CONFIGURE_REQUEST, identifier, &[remote, 0, MTU_OPTION, OWN_MTU]);
+        self.signal(link, code::CONFIGURE_REQUEST, identifier, &[remote, 0, MTU_OPTION, mtu]);
     }
 
     fn on_configure_request(&mut self, id: ChannelId, identifier: u8, flags: u16, mut options: &[u8]) {

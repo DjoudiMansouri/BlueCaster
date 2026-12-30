@@ -1069,17 +1069,14 @@ fn a_key_can_be_refused_once() {
 fn voice_goes_both_ways_as_fast_as_the_air_takes_it() {
     let mut two = Two::new([JUST_WORKS; 2]);
     let link = two.connect();
-    // Setup Synchronous Connection: 8000 bytes a second, 12 ms, CVSD,
-    // EV3 and 2-EV3
-    let mut ask = vec![0x28, 0x04, 17];
-    ask.extend(link.to_le_bytes());
-    ask.extend([8000u32.to_le_bytes(); 2].as_flattened());
-    ask.extend([12, 0, 0x60, 0, 2, 0x88, 3]);
-    two.ask(0, |h| h.raw_command(&ask)).unwrap();
+    assert_eq!(two.ask(0, |h| h.open_voice(link, Voice::Cvsd)), Err(Failure::Status(0x0D)));
     assert!(two.has(0, |e| matches!(e, Event::VoiceFailed { reason: 0x0D, .. })), "nobody takes voice");
 
     two.hosts[1].take_voice();
-    two.ask(0, |h| h.raw_command(&ask)).unwrap();
+    let opened = two.hosts[0].open_voice(link, Voice::Cvsd);
+    let again = two.hosts[0].open_voice(link, Voice::Cvsd);
+    assert!(matches!(two.hosts[0].result(again), Some(Err(Failure::Other(_)))), "one at a time");
+    two.run();
     assert!(two.has(1, |e| matches!(e, Event::VoiceAsked { extended: true, .. })));
     two.hosts[1].accept_voice(Address::public(A), Voice::Cvsd);
     two.run();
@@ -1090,6 +1087,7 @@ fn voice_goes_both_ways_as_fast_as_the_air_takes_it() {
         });
         up.expect("a voice connection")
     });
+    assert_eq!(two.hosts[0].result(opened), Some(Ok(Reply::Link(voice[0]))));
 
     let mut sent = 0;
     while two.hosts[1].takes_more_voice() {
@@ -1105,11 +1103,59 @@ fn voice_goes_both_ways_as_fast_as_the_air_takes_it() {
     });
     assert_eq!(heard.collect::<Vec<u8>>(), (0..sent).collect::<Vec<u8>>());
 
-    let [low, high] = voice[0].to_le_bytes();
-    two.ask(0, |h| h.raw_command(&[0x06, 0x04, 3, low, high, 0x13])).unwrap();
+    two.hosts[0].end_voice(voice[0]);
+    two.run();
     for (i, voice) in voice.into_iter().enumerate() {
         assert!(two.has(i, |e| matches!(e, Event::VoiceDown { voice: v, .. } if *v == voice)));
     }
     assert!(!two.has(1, |e| matches!(e, Event::Disconnected { .. })), "the link stays");
     two.assert_no_problems();
+}
+
+#[test]
+fn a_service_may_take_longer_payloads() {
+    const LONG: u16 = 0x0019;
+    const USUAL: u16 = 0x001B;
+    let mut two = Two::new([JUST_WORKS; 2]);
+    two.hosts[1].listen(USUAL);
+    two.hosts[1].listen_with_mtu(LONG, 48);
+    // The later one counts
+    two.hosts[1].listen_with_mtu(LONG, 1500);
+    let link = two.connect();
+    let mtu = |two: &mut Two, psm| {
+        let Ok(Reply::Channel(channel)) = two.ask(0, |h| h.open_channel(link, psm)) else { panic!("no channel") };
+        (channel, two.hosts[0].channel_mtu(channel))
+    };
+    let (usual, usual_mtu) = mtu(&mut two, USUAL);
+    let (long, long_mtu) = mtu(&mut two, LONG);
+    assert_eq!(long_mtu, 1500);
+    assert_ne!((usual, usual_mtu), (long, long_mtu));
+    two.hosts[0].send(long, &[7; 1500]);
+    two.run();
+    assert!(two.has(1, |e| matches!(e, Event::ChannelData { data, .. } if *data == [7; 1500])));
+    two.assert_no_problems();
+}
+
+#[test]
+fn le_stays_off_when_not_wanted() {
+    let mut link = Link::new();
+    let le = LeConfig { buffers: Some((27, 3)), ..LeConfig::default() };
+    let id = link.add(ControllerConfig { le: Some(le), ..ControllerConfig::new(BdAddr(A)) }).unwrap();
+    link.connect_host(id);
+    let config = Config {
+        name: "Host".into(),
+        class_of_device: 0x2540,
+        pairing: JUST_WORKS,
+        identity: Identity { address: None, key: [1; 16] },
+    };
+    let mut host = Host::new(config, KeyStore::in_memory()).without_le();
+    while let Some(packet) = host.to_controller() {
+        // The group of the LE commands is 8 (Core Vol 4 Part E, 7.8)
+        assert!(packet[2] >> 2 != 8, "{packet:02X?}");
+        // Write LE Host Support
+        assert!(packet[1..3] != [0x6D, 0x0C] || packet[4] == 0, "{packet:02X?}");
+        link.from_host(id, &packet).unwrap();
+        link.to_host(id).for_each(|p| host.from_controller(&p));
+    }
+    assert!(host.is_ready());
 }

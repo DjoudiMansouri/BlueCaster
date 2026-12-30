@@ -1,8 +1,8 @@
-//! Audio to LE Audio headphones and earbuds (`crate::le_audio`). They are the
-//! cases of `run_test.py --le-audio`.
+//! Audio to LE Audio headphones and earbuds (`crate::le_audio`).
 
 use super::{Needs, Suite, needs_windows};
 use crate::case::{Case, Steps};
+use crate::clients::Kind;
 use crate::le_audio::{Cache, Calls, Layout, LeAudioCase, MONO, Media, Microphone, Pace, STEREO, Set, Special, Volume};
 use crate::tone::MAX_START_GAP_S;
 
@@ -30,6 +30,7 @@ const CASE: LeAudioCase = LeAudioCase {
     plays_on: 0.0,
     microphone: None,
     special: &[],
+    client: None,
 };
 const TWO_ASE: LeAudioCase = LeAudioCase { layout: Layout::TwoAse, config: TWO, ..CASE };
 const EARBUDS: LeAudioCase = LeAudioCase { layout: Layout::Earbuds, config: TWO, ..CASE };
@@ -120,6 +121,19 @@ pub const CASES: &[(&str, LeAudioCase)] = &[
         },
     ),
     ("link-loss", LeAudioCase { sink: &["--drop-link-after", "3"], ..LINK_LOSS }),
+    // Sony's setting for the link (developer mode): a change ends the link,
+    // and the earbuds come back with it (issue #1183)
+    (
+        "sony-quality",
+        LeAudioCase {
+            sink: &["--sony-quality", "0"],
+            args: &["--le-app", "--wait-off", "--ipc"],
+            seconds: Some(20),
+            special: &[Special::DeviceSays("connection quality 2")],
+            client: Some(Kind::LeQuality),
+            ..LINK_LOSS
+        },
+    ),
     // BlueCaster ends the isochronous streams so that the headphones can
     // release theirs
     (
@@ -693,7 +707,6 @@ pub fn suite() -> Suite {
         name,
         folder: format!("le-{name}"),
         // Its programs choose their own
-        port: 0,
         skip: needs_windows(case.args.iter().copied()),
         steps: Steps::LeAudio(case),
     };

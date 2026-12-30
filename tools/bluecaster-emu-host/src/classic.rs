@@ -32,9 +32,20 @@ impl Host {
 
     /// The same, one by one
     pub fn set_scan(&mut self, connectable: bool, discoverable: bool) {
+        self.write_scan(connectable, discoverable, Then::Nothing);
+    }
+
+    /// The same. The result comes once the controller has done it
+    pub fn set_scan_and_tell(&mut self, connectable: bool, discoverable: bool) -> Ticket {
+        let ticket = self.tickets.new_ticket();
+        self.write_scan(connectable, discoverable, Then::Finish(ticket));
+        ticket
+    }
+
+    fn write_scan(&mut self, connectable: bool, discoverable: bool, then: Then) {
         self.classic.connectable = connectable;
         let scans = u8::from(connectable) << 1 | u8::from(discoverable);
-        self.command(cmd::WRITE_SCAN_ENABLE, &[scans], Then::Nothing);
+        self.command(cmd::WRITE_SCAN_ENABLE, &[scans], then);
     }
 
     /// What an inquiry finds: the name, and these services (16-bit UUIDs)

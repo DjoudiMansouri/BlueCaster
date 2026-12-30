@@ -21,6 +21,7 @@ pub mod event {
     pub const ENCRYPTION_CHANGE: u8 = 0x08;
     pub const READ_REMOTE_SUPPORTED_FEATURES_COMPLETE: u8 = 0x0B;
     pub const READ_REMOTE_VERSION_COMPLETE: u8 = 0x0C;
+    pub const QOS_SETUP_COMPLETE: u8 = 0x0D;
     pub const COMMAND_COMPLETE: u8 = 0x0E;
     pub const COMMAND_STATUS: u8 = 0x0F;
     pub const FLUSH_OCCURRED: u8 = 0x11;

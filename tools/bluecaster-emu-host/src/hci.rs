@@ -22,6 +22,7 @@ pub mod command {
     pub const AUTHENTICATE: u16 = 0x0411;
     pub const SET_ENCRYPTION: u16 = 0x0413;
     pub const REMOTE_NAME: u16 = 0x0419;
+    pub const SETUP_SYNCHRONOUS_CONNECTION: u16 = 0x0428;
     pub const ACCEPT_SYNCHRONOUS_CONNECTION: u16 = 0x0429;
     pub const REJECT_SYNCHRONOUS_CONNECTION: u16 = 0x042A;
     pub const IO_CAPABILITY_REPLY: u16 = 0x042B;
@@ -81,6 +82,7 @@ pub mod command {
     pub const LE_BIG_CREATE_SYNC: u16 = 0x206B;
     pub const LE_BIG_TERMINATE_SYNC: u16 = 0x206C;
     pub const LE_SETUP_ISO_DATA_PATH: u16 = 0x206E;
+    pub const LE_REMOVE_ISO_DATA_PATH: u16 = 0x206F;
     pub const LE_SET_HOST_FEATURE: u16 = 0x2074;
 }
 
@@ -146,7 +148,7 @@ pub mod error {
 }
 
 /// An error code by name (Core Vol 1 Part F). Scenarios look for parts of
-/// these names, as they came from Bumble's messages.
+/// these names.
 pub fn error_name(status: u8) -> &'static str {
     match status {
         0x00 => "SUCCESS",

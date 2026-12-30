@@ -24,6 +24,8 @@ pub enum Kind {
     OtherApp,
     /// Sets equalizer and multipoint
     Equalizer,
+    /// Turns on low latency for the LE Audio link of Sony's earbuds
+    LeQuality,
 }
 
 const ECHO: &str = "5D6A7B8C-0E1F-4A2B-9C3D-4E5F60718293";
@@ -34,8 +36,8 @@ const SHOWN: Duration = Duration::from_secs(10);
 /// The core a client talks to
 pub struct Core<'a> {
     pub instance: &'a str,
-    /// Where its socket is; not used on Windows
-    pub folder: &'a Path,
+    /// Its socket; not used on Windows
+    pub socket: &'a Path,
     /// The folder of the case, with bluecaster.log
     pub out: &'a Path,
     /// The core has ended
@@ -65,8 +67,9 @@ pub fn run(kind: Kind, core: &Core) -> Vec<String> {
         Kind::Noise(_) => "emu-noise/1",
         Kind::OtherApp => "emu-other-app/1",
         Kind::Equalizer => "emu-eq/1",
+        Kind::LeQuality => "emu-le-quality/1",
     };
-    let connected = Client::connect(core.instance, core.folder, name, || core.over.load(Ordering::Relaxed));
+    let connected = Client::connect(core.instance, core.socket, name, || core.over.load(Ordering::Relaxed));
     let mut client = match connected {
         Ok(client) => client,
         Err(e) => return vec![e],
@@ -77,6 +80,7 @@ pub fn run(kind: Kind, core: &Core) -> Vec<String> {
         Kind::Noise(offered) => noise(&mut client, core, offered, &mut failures),
         Kind::OtherApp => other_app(&mut client, core, &mut failures),
         Kind::Equalizer => equalizer(&mut client, core, &mut failures),
+        Kind::LeQuality => le_quality(&mut client, core, &mut failures),
     };
     failures.extend(result.err());
     if let Err(e) = std::fs::write(core.out.join("client.log"), &client.log) {
@@ -262,6 +266,26 @@ fn equalizer(c: &mut Client, core: &Core, failures: &mut Vec<String>) -> Result<
         } else if !core.logs(&format!("Buds: .*{shown}"), SHOWN) {
             failures.push(format!("{method}: never shown ({shown})"));
         }
+    }
+    Ok(())
+}
+
+/// The change ends the link: the mode is read again once the stream is back
+fn le_quality(c: &mut Client, core: &Core, failures: &mut Vec<String>) -> Result<(), String> {
+    if !core.logs(r"Buds: .*LE Audio quality HighReliability of \[HighReliability, LowLatencyLimitedEq\]", OFFERED) {
+        return Err("no connection quality offered".into());
+    }
+    // Not one of theirs
+    let answer = c.request("stream.set_le_quality", json!({"mode": "low_latency"}))?;
+    if !answer.as_ref().is_err_and(|e| e.code == "stream.no_le_quality") {
+        failures.push(format!("stream.set_le_quality of a mode not offered: {answer:?}"));
+    }
+    if let Err(e) = c.request("stream.set_le_quality", json!({"mode": "low_latency_limited_eq"}))? {
+        failures.push(format!("stream.set_le_quality: {e}"));
+    }
+    let again = r"LE Audio stream restored[\s\S]*Buds: .*LE Audio quality LowLatencyLimitedEq of ";
+    if !core.logs(again, Duration::from_secs(20)) {
+        failures.push("low latency never read after the stream was back".into());
     }
     Ok(())
 }

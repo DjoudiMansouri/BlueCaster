@@ -1,12 +1,14 @@
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 
 use crate::process::Priority;
 
+#[cfg(target_os = "linux")]
+const SIGINT: i32 = 2;
 const SIGKILL: i32 = 9;
 const SIGTERM: i32 = 15;
 
@@ -31,6 +33,12 @@ unsafe extern "C" {
 fn signal(process: i32, signal: i32) -> io::Result<()> {
     // SAFETY: takes no pointer
     if unsafe { send_signal(process, signal) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// A pipe for a program's output. The system gives it room for 64 KiB (less
+/// on macOS)
+pub fn log_pipe() -> io::Result<(io::PipeReader, io::PipeWriter)> {
+    io::pipe()
 }
 
 /// The processes of a case, with those they start themselves: a process
@@ -147,6 +155,17 @@ pub fn kill(id: u32) -> io::Result<()> {
     signal(id as i32, SIGTERM)
 }
 
+/// Ctrl+C for a process
+#[cfg(target_os = "linux")]
+pub fn interrupt(id: u32) -> io::Result<()> {
+    signal(id as i32, SIGINT)
+}
+
+/// The command runs as this user and its group, and in no other group
+pub fn as_user(command: &mut Command, id: u32) {
+    command.uid(id).gid(id);
+}
+
 /// Asks a program to end
 pub fn terminate(child: &mut Child) {
     let _ = signal(child.id() as i32, SIGTERM);
@@ -157,14 +176,18 @@ pub fn read_secret(path: &Path) -> Result<Vec<u8>, String> {
     Ok(std::fs::read(path).unwrap_or_default())
 }
 
+/// The socket of a core with this instance, XDG_RUNTIME_DIR and settings
+/// folder
+pub fn socket(instance: &str, runtime: &Path, settings: &Path) -> PathBuf {
+    ipc::socket::path_in(Some(runtime.to_owned()), settings, &format!("-{instance}"))
+}
+
 /// The core's Unix domain socket
 pub struct Connection(UnixStream);
 
 impl Connection {
-    /// `folder`: the core's XDG_RUNTIME_DIR
-    pub fn open(instance: &str, folder: &Path) -> io::Result<Connection> {
-        let stream = UnixStream::connect(folder.join("bluecaster").join(format!("core-{instance}.sock")))?;
-        Ok(Connection(stream))
+    pub fn open(_instance: &str, socket: &Path) -> io::Result<Connection> {
+        Ok(Connection(UnixStream::connect(socket)?))
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -188,12 +211,12 @@ impl Connection {
     }
 }
 
-#[cfg(test)]
+// Only Linux can tell which programs a case left
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn a_child_in_a_group_of_its_own_belongs_to_the_case() {
         let group = Group::new().unwrap();
         let mut shell = Command::new("/bin/sh");

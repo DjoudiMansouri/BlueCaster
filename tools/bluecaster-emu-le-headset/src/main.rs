@@ -8,6 +8,7 @@ mod ascs;
 mod client;
 mod headset;
 mod microphone;
+mod quality;
 mod roles;
 mod set;
 mod volume;
@@ -78,6 +79,8 @@ bluecaster-emu-le-headset --transport tcp:HOST:PORT [options]
   --att-mtu N                the longest ATT packet it takes
   --services-change          has one more service from the second link on
   --no-database-hash         ... and no hash that tells it
+  --sony-quality MODE        has Sony's setting for the link: 0, high reliability, or 2, low latency.
+                             A change ends the link
   --silent-gatt              answers no request for its services
   --capture FILE             writes its HCI traffic to a .pklg file, including addresses and keys
   --capture-after-links N    leaves out the first N links
@@ -213,6 +216,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, String>
             "--att-mtu" => d.att_mtu = Some(number(&value()?)?),
             "--services-change" => d.services_change = true,
             "--no-database-hash" => d.no_database_hash = true,
+            "--sony-quality" => {
+                let mode = number(&value()?)?;
+                d.quality =
+                    Some(if matches!(mode, 0 | 2) { mode } else { return Err(format!("{mode}: expected 0 or 2")) });
+            }
             "--silent-gatt" => d.silent = true,
             "--capture" => capture = Some(value()?.into()),
             "--capture-after-links" => capture_after_links = number(&value()?)?,
@@ -333,6 +341,7 @@ mod tests {
             "--transport tcp:x --reencryption never",
             "--transport tcp:x --set open",
             "--transport tcp:x --muted",
+            "--transport tcp:x --sony-quality 1",
             "--transport tcp:x --client 1849",
         ] {
             assert!(of(wrong).is_err(), "{wrong}");

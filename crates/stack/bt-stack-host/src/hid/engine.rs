@@ -13,6 +13,7 @@ use bt_api::hid::Passkey;
 use bt_api::{HidEvent, HostEvent, LeAddr};
 use bt_config::HidConfig;
 use bt_store::hid_files::{self, KeptReport};
+use bt_store::saver::Saver;
 use hid_input::{Decoder, InputEvent, InputKind};
 use hid_types::{DryRunSink, HidCounters, InputSink};
 
@@ -44,6 +45,9 @@ pub struct Engine {
     pub counters: Arc<HidCounters>,
     shared: Arc<Shared>,
     descriptor_dir: Option<PathBuf>,
+    /// Writes the files there: the stack's thread asks, or waits for the lock
+    /// this is in
+    saver: Option<Arc<Saver>>,
     /// Connected now, both kinds
     pub connected: Vec<Addr>,
     adding: Option<Target>,
@@ -66,7 +70,7 @@ fn decoder_from(descriptor: &[u8]) -> Option<Decoder> {
 }
 
 impl Engine {
-    pub fn new(c: HidConfig, counters: Arc<HidCounters>, shared: Arc<Shared>) -> Engine {
+    pub fn new(c: HidConfig, counters: Arc<HidCounters>, shared: Arc<Shared>, saver: Option<Arc<Saver>>) -> Engine {
         Engine {
             dry_run: c.dry_run,
             classic: c.devices,
@@ -74,6 +78,7 @@ impl Engine {
             counters,
             shared,
             descriptor_dir: c.descriptor_dir,
+            saver,
             connected: Vec::new(),
             adding: None,
             leds: c.leds.filter(|_| c.dry_run).map(|m| m & hid_input::leds::ALL),
@@ -125,7 +130,10 @@ impl Engine {
             *a = identity;
         }
         if let Some(dir) = &self.descriptor_dir {
-            hid_files::move_kept_files(dir, &listed.addr, &identity.addr);
+            match &self.saver {
+                Some(saver) => hid_files::move_kept_files_later(dir, &listed.addr, &identity.addr, saver),
+                None => hid_files::move_kept_files(dir, &listed.addr, &identity.addr),
+            }
         }
         tracing::info!("hid: an LE keyboard or mouse is listed with its identity address from now on");
         self.tell(HidEvent::Identity { listed, identity });
@@ -241,9 +249,8 @@ impl Engine {
         current.descriptor = descriptor.to_vec();
         if let Some(dir) = &self.descriptor_dir
             && current.decoder.is_some()
-            && let Err(e) = hid_files::write_descriptor(dir, addr, instance, descriptor)
         {
-            tracing::debug!("hid: the report descriptor was not kept ({})", e.kind());
+            hid_files::save_descriptor(dir, addr, instance, descriptor, self.saver.as_ref());
         }
     }
 
@@ -258,10 +265,8 @@ impl Engine {
         if self.kept_reports(addr) == reports {
             return;
         }
-        match hid_files::write_reports(dir, addr, reports) {
-            Ok(()) => tracing::debug!("hid: {} report handle(s) kept", reports.len()),
-            Err(e) => tracing::debug!("hid: the report handles were not kept ({})", e.kind()),
-        }
+        tracing::debug!("hid: keeping {} report handle(s)", reports.len());
+        hid_files::save_reports(dir, addr, reports, self.saver.as_ref());
     }
 
     // ---- the device being added ----

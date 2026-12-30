@@ -17,9 +17,13 @@ use bluecaster_emu_host::{
 use crate::ascs::{self, Act, CONTEXT_GAME, Direction, Endpoints, Refused};
 use crate::client::{Script, hex};
 use crate::microphone::Microphone;
+use crate::quality::Quality;
 use crate::roles::{self, Gaming};
 use crate::set::{self, Member, Set};
 use crate::volume::{Control, Volume};
+
+/// From a change of Sony's setting to the end of the link
+const QUALITY_CHANGE: Duration = Duration::from_millis(100);
 
 mod uuid {
     pub const BATTERY: u16 = 0x180F;
@@ -108,6 +112,8 @@ pub struct Description {
     pub no_database_hash: bool,
     /// It answers no request for its services
     pub silent: bool,
+    /// Sony's setting for the link, and its mode at first
+    pub quality: Option<u8>,
 }
 
 impl Description {
@@ -236,6 +242,7 @@ pub struct Headset {
     links: u32,
     set: Option<Set>,
     volume: Option<Control>,
+    quality: Option<Quality>,
     pub told: Told,
     /// The service that is only there from the second link on has come
     changed: bool,
@@ -257,6 +264,7 @@ impl Headset {
             links: 0,
             set: None,
             volume: None,
+            quality: None,
             told: Told::default(),
             changed: false,
         }
@@ -326,6 +334,7 @@ impl Headset {
         }
         self.set = self.description.member.map(|member| Set::offer(host, member));
         self.volume = self.description.volume.as_ref().map(|volume| Control::offer(host, volume));
+        self.quality = self.description.quality.map(|mode| Quality::offer(host, mode));
         host.take_streams();
         let address = host.start_advertising(&self.description.advertising());
         if self.description.out_of_range {
@@ -392,6 +401,9 @@ impl Headset {
 
     fn disconnected(&mut self, host: &mut Host) {
         self.say("LE link down");
+        if let Some(quality) = &mut self.quality {
+            quality.disconnected();
+        }
         self.told = Told::default();
         let acts = self.endpoints.reset();
         self.carry_out(host, None, acts);
@@ -498,6 +510,14 @@ impl Application for Headset {
                 let acts = self.endpoints.write(&value);
                 self.carry_out(host, Some(link.handle), acts);
             }
+            Event::Written { link, handle, value } => {
+                let written = self.quality.as_mut().map(|q| q.write(host, link.handle, handle, &value));
+                let (lines, ends) = written.unwrap_or_default();
+                lines.iter().for_each(|line| self.say(line));
+                if ends {
+                    let _ = self.later.send((QUALITY_CHANGE, Later::DropLink(link.handle)));
+                }
+            }
             Event::IsoAsked { stream, group, id, .. } => {
                 if self.endpoints.expects(group, id) {
                     self.streams.push(Stream { handle: stream, group, id, received: 0, missing: 0 });
@@ -576,6 +596,7 @@ impl Default for Description {
             services_change: false,
             no_database_hash: false,
             silent: false,
+            quality: None,
         }
     }
 }

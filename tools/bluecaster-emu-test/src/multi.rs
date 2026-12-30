@@ -12,6 +12,7 @@ use crate::sink::devices::{Around, Devices, Phone, Recorded, SECOND_HEADSET_ADDR
 use crate::sink::{PHONE_DELAY_S, judge, start_core, words};
 use crate::stage::{Outcome, Stage};
 use crate::suites::multi_table::{CONFIGS, DURATION, Row, SWITCHES_FROM};
+use crate::tone::{self, TEST_TONE};
 use crate::{SINK_ADDRESS, checks, read_text, regex, replay, sound, wav};
 
 /// The gap between the two streams that the delays ask for, and how far the
@@ -20,6 +21,8 @@ const ALIGNED_S: f64 = 0.1;
 const ALIGN_TOLERANCE_S: f64 = 0.04;
 /// `--also-for` of the case
 const JOINED_S: f64 = 4.0;
+/// `--also-at` of the case whose first stream pauses
+const JOINS_AT_S: f64 = 2.0;
 
 pub fn config(name: &str) -> &'static str {
     let found = CONFIGS.iter().find(|(n, _)| *n == name);
@@ -99,7 +102,11 @@ fn judge_all(stage: &Stage, row: &Row, duration: u32, stream: Option<&Recorded>,
     };
     // `least` says how much there must be
     let check = |config_name| StreamCheck { heard, ..StreamCheck::of(config(config_name)) };
-    let first = one("first", "sink.pklg", check(row.first), 0.9 * whole, outcome);
+    let pauses = row.name == "multi-align-first";
+    // Its tone is checked before and after the pause
+    let first_heard = if pauses { Heard::Unchecked } else { heard };
+    let first_check = StreamCheck { heard: first_heard, ..check(row.first) };
+    let first = one("first", "sink.pklg", first_check, 0.9 * whole, outcome);
     let other = if row.name == "multi-switch" {
         // Auto's stream, then one of the codec chosen after it
         let both = StreamCheck { streams: 2, heard: Heard::Unchecked, ..check(SWITCHES_FROM) };
@@ -112,7 +119,11 @@ fn judge_all(stage: &Stage, row: &Row, duration: u32, stream: Option<&Recorded>,
         }
         report
     } else {
-        let joined = if row.name == "multi-join-leave" { JOINED_S } else { whole - 1.5 };
+        let joined = match row.name {
+            "multi-join-leave" => JOINED_S,
+            _ if pauses => whole - JOINS_AT_S - 1.5,
+            _ => whole - 1.5,
+        };
         one("second", "sink2.pklg", check(row.second), 0.85 * joined, outcome)
     };
     judge_log(row, &log, &mut outcome.failures);
@@ -190,17 +201,39 @@ fn arrival_of(stream: &replay::Replay, sample: usize) -> Option<f64> {
     found.map(|(time, _)| *time)
 }
 
-/// The first stream pauses once for 100 ms
+/// The first stream pauses once for 100 ms when the second one joins, and has
+/// the tone before and after it
 fn first_pauses(report: Option<&Report>, outcome: &mut Outcome) {
     match sound_of(report) {
-        Ok(sound) => {
-            let pause = sound::longest_pause_s(&sound);
-            outcome.detail += &format!(" | first: longest pause {pause:.3} s");
-            if (pause - ALIGNED_S).abs() > ALIGN_TOLERANCE_S {
-                outcome.failures.push(format!("first: longest pause {pause:.3} s, expected {ALIGNED_S} s"));
-            }
-        }
+        Ok(sound) => judge_pause(&sound, outcome),
         Err(e) => outcome.failures.push(format!("first: {e}")),
+    }
+}
+
+fn judge_pause(sound: &wav::Sound, outcome: &mut Outcome) {
+    /// The block that the pause cuts off
+    const EDGE_S: f64 = 0.1;
+    let pause = sound::longest_pause(sound);
+    let seconds = |samples: usize| samples as f64 / f64::from(sound.rate);
+    let (start, length) = (seconds(pause.start), seconds(pause.len()));
+    outcome.detail += &format!(" | first: a pause of {length:.3} s after {start:.1} s");
+    if (length - ALIGNED_S).abs() > ALIGN_TOLERANCE_S {
+        return outcome.failures.push(format!("first: longest pause {length:.3} s, expected {ALIGNED_S} s"));
+    }
+    if start < JOINS_AT_S - 0.5 {
+        outcome.failures.push(format!("first: paused after {start:.1} s, before the second one joined"));
+    }
+    let tones = TEST_TONE.each_ref().map(std::slice::from_ref);
+    let parts = [
+        ("before", 0..pause.start, [tone::MAX_START_GAP_S, EDGE_S]),
+        ("after", pause.end..sound.length(), [EDGE_S, judge::END_GAP_S]),
+    ];
+    for (when, part, gaps) in parts {
+        let channels = sound.channels.iter().map(|c| c[part.clone()].to_vec()).collect();
+        let (ok, notes) = tone::check_stream_of(&wav::Sound { rate: sound.rate, channels }, &tones, gaps);
+        if !ok {
+            outcome.failures.push(format!("first: {when} the pause: {notes}"));
+        }
     }
 }
 
@@ -216,6 +249,38 @@ mod tests {
             assert_eq!(first.codecs, None);
             assert_eq!(second.codecs.map(|c| c.len()), Some(row.second_codecs.len()), "{}", row.name);
             assert!(!config(row.first).is_empty() && !config(row.second).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_first_stream_pauses_once() {
+        const RATE: u32 = 48000;
+        // The tone goes on where it stopped, after each pause
+        let judged = |parts: &[(f64, bool)]| {
+            let mut played = 0;
+            let mut channels = vec![Vec::new(), Vec::new()];
+            for &(seconds, loud) in parts {
+                let count = (seconds * f64::from(RATE)) as usize;
+                for (channel, freq) in channels.iter_mut().zip([1000.0, 1500.0]) {
+                    let at = |i: usize| (std::f64::consts::TAU * freq * i as f64 / f64::from(RATE)).sin() * 0.5;
+                    channel.extend((played..played + count).map(|i| if loud { at(i) } else { 0.0 }));
+                }
+                played += if loud { count } else { 0 };
+            }
+            let mut outcome = Outcome::default();
+            judge_pause(&wav::Sound { rate: RATE, channels }, &mut outcome);
+            outcome.failures
+        };
+        assert_eq!(judged(&[(2.03, true), (0.1, false), (5.9, true)]), Vec::<String>::new());
+        // None, too long, too early, and a second one
+        for wrong in [
+            &[(8.0, true)][..],
+            &[(0.1, false), (8.0, true)],
+            &[(2.0, true), (0.3, false), (5.7, true)],
+            &[(1.1, true), (0.1, false), (6.8, true)],
+            &[(2.0, true), (0.1, false), (2.0, true), (0.09, false), (3.8, true)],
+        ] {
+            assert_eq!(judged(wrong).len(), 1, "{wrong:?}");
         }
     }
 

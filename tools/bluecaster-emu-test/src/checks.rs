@@ -74,7 +74,11 @@ fn scan(log: &str, check: &ScanCheck, outcome: &mut Outcome) {
     };
     let start = first("starting inquiry");
     let mut judge = |what: &str, pattern: String, most: f64| {
-        let after = start.zip(first(&pattern)).map(|(start, at)| (at - start).rem_euclid(DAY_S));
+        let after = start.zip(first(&pattern)).map(|(start, at)| {
+            // Past midnight, or before the inquiry: the LE scan starts first
+            let after = (at - start).rem_euclid(DAY_S);
+            if after > DAY_S / 2.0 { 0.0 } else { after }
+        });
         let text = after.map_or("never".to_string(), |s| format!("{s:.2} s after the inquiry started"));
         if after.is_none_or(|s| s > most) {
             failures.push(format!("{what} {text} (at most {most} s)"));
@@ -112,6 +116,7 @@ pub fn run(stage: &Stage, checks: &[Check], exit: Exit, outcome: &mut Outcome) {
             Check::LeSide { saved, look } => outcome.failures.extend(pairing::check_le_side(out, *saved, *look)),
             Check::Stream(check) => stream(stage, check, outcome),
             Check::CoreToCore { codec } => core_to_core(out, codec, outcome),
+            Check::LeCoreToCore => le_core_to_core(out, outcome),
         }
     }
 }
@@ -215,9 +220,7 @@ pub fn stream(stage: &Stage, check: &StreamCheck, outcome: &mut Outcome) {
             or_none(received.frames)
         ));
     }
-    if check.counted {
-        failures.extend(counted(&read_text(&stage.out.join("sink.log")), &received.each_packets));
-    }
+    failures.extend(counted(&read_text(&stage.out.join("sink.log")), &received.each_packets));
     let duration = check.seconds.unwrap_or(stage.options.duration);
     if sent.audio_s.unwrap_or(0.0) < 0.9 * f64::from(duration) - check.may_lose_s {
         failures.push(format!("only {} s of audio for --duration {duration}", or_none(sent.audio_s)));
@@ -317,6 +320,31 @@ fn core_to_core(out: &Path, codec: &str, outcome: &mut Outcome) {
         failures.push(format!("{lost} lost, {errors} decoder errors"));
     }
     outcome.detail = format!("{name}: {got} packets, {lost} lost, {errors} errors, {late} late");
+    received_tone(out, outcome);
+}
+
+/// A core streamed to another over LE Audio (`Check::LeCoreToCore`)
+fn le_core_to_core(out: &Path, outcome: &mut Outcome) {
+    let receiver = read_text(&out.join("receiver.log"));
+    let totals = regex(
+        r"(?m)^le sink: totals: (LC3 \d+ Hz), (\d+) packets, \d+ bytes, (\d+) dropped, (\d+) frames, (\d+) concealed, (\d+) errors",
+    );
+    let Some(totals) = totals.captures(&receiver) else {
+        outcome.failures.push("no \"le sink: totals\" line in receiver.log".to_string());
+        return;
+    };
+    let number = |i: usize| totals[i].parse::<u64>().unwrap_or(u64::MAX);
+    let (got, dropped, frames, concealed, errors) = (number(2), number(3), number(4), number(5), number(6));
+    if got == 0 || frames == 0 || dropped > 0 || errors > 0 {
+        outcome.failures.push(format!("{got} packets, {dropped} dropped, {frames} frames, {errors} decoder errors"));
+    }
+    outcome.detail = format!("{}: {got} packets, {concealed} frames concealed, {errors} errors", &totals[1]);
+    received_tone(out, outcome);
+}
+
+/// The test tone in what the receiving core played (`sink-out.wav`)
+fn received_tone(out: &Path, outcome: &mut Outcome) {
+    let failures = &mut outcome.failures;
     let played = out.join("sink-out.wav");
     if !played.exists() {
         failures.push("no WAV written".to_string());
@@ -396,6 +424,9 @@ mod tests {
         assert_eq!(scanned(&good.replace("RSSI -55  (", "("), false, false).len(), 1);
         assert_eq!(scanned(&good.replace("Sink  CoD", "Si  CoD"), false, false).len(), 1);
         let le = row.replace("(audio)", "(LE Audio)");
+        // The LE scan started first and found them before the inquiry began
+        let early = at(0.99, "LE Audio: found BlueCaster Test Sink (00:A2:D0:00:00:02)") + &good + &le;
+        assert_eq!(scanned(&early, false, true), Vec::<String>::new());
         assert_eq!(scanned(&(good.clone() + &le), false, false).len(), 1, "with LE Audio off");
         let missing = scanned(&good, false, true);
         assert_eq!(missing.len(), 2, "{missing:?}");

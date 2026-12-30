@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 
 use crate::process::Priority;
@@ -15,6 +15,8 @@ const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const JOB_BASIC_PROCESS_ID_LIST: i32 = 3;
 const JOB_EXTENDED_LIMIT_INFORMATION: i32 = 9;
 const JOB_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+/// Bytes that a program's output pipe has room for: the default is one page
+const LOG_PIPE: u32 = 1024 * 1024;
 /// Without a user interface: a question would hang the test
 const CRYPTPROTECT_UI_FORBIDDEN: u32 = 1;
 
@@ -63,6 +65,7 @@ unsafe extern "system" {
     fn OpenProcess(access: u32, inherit: i32, id: u32) -> RawHandle;
     fn TerminateProcess(process: RawHandle, exit_code: u32) -> i32;
     fn QueryFullProcessImageNameW(process: RawHandle, flags: u32, name: *mut u16, size: *mut u32) -> i32;
+    fn CreatePipe(read: *mut RawHandle, write: *mut RawHandle, attributes: *const c_void, size: u32) -> i32;
     fn PeekNamedPipe(
         pipe: RawHandle,
         buffer: *mut c_void,
@@ -97,6 +100,16 @@ unsafe extern "system" {
 
 fn check(result: i32) -> io::Result<()> {
     if result == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// A pipe for a program's output
+pub fn log_pipe() -> io::Result<(io::PipeReader, io::PipeWriter)> {
+    let (mut read, mut write) = (std::ptr::null_mut(), std::ptr::null_mut());
+    // SAFETY: both handles can be written; no attributes: neither is inherited
+    check(unsafe { CreatePipe(&mut read, &mut write, std::ptr::null(), LOG_PIPE) })?;
+    // SAFETY: two new handles that nothing else owns
+    let (read, write) = unsafe { (OwnedHandle::from_raw_handle(read), OwnedHandle::from_raw_handle(write)) };
+    Ok((read.into(), write.into()))
 }
 
 /// The processes of a case, with those they start themselves: a job that
@@ -193,6 +206,9 @@ fn process_name(id: u32) -> Option<String> {
     Some(path.rsplit('\\').next().unwrap_or(&path).to_string())
 }
 
+/// Only Linux has cases with another user
+pub fn as_user(_: &mut Command, _: u32) {}
+
 /// Ends a process by its number
 pub fn kill(id: u32) -> io::Result<()> {
     let process = open(id, PROCESS_TERMINATE)?;
@@ -273,8 +289,13 @@ fn user_sid() -> io::Result<String> {
     Ok(sid)
 }
 
+/// Pipes need none
+pub fn socket(_instance: &str, _runtime: &Path, _settings: &Path) -> PathBuf {
+    PathBuf::new()
+}
+
 impl Connection {
-    pub fn open(instance: &str, _folder: &Path) -> io::Result<Connection> {
+    pub fn open(instance: &str, _socket: &Path) -> io::Result<Connection> {
         let path = format!(r"\\.\pipe\bluecaster-{}-{instance}", user_sid()?);
         Ok(Connection(File::options().read(true).write(true).open(path)?))
     }

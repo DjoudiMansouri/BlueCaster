@@ -58,6 +58,7 @@ commands! {
 
     SNIFF_MODE 0x0803 Some((4, 2)), Status;
     EXIT_SNIFF_MODE 0x0804 Some((4, 3)), Status;
+    QOS_SETUP 0x0807 Some((4, 6)), Status;
     ROLE_DISCOVERY 0x0809 Some((4, 7)), Complete;
     SWITCH_ROLE 0x080B Some((5, 0)), Status;
     READ_LINK_POLICY 0x080C Some((5, 1)), Complete;
@@ -93,6 +94,7 @@ commands! {
     WRITE_SYNCHRONOUS_FLOW_CONTROL_ENABLE 0x0C2F Some((10, 4)), Complete;
     READ_LINK_SUPERVISION_TIMEOUT 0x0C36 Some((11, 0)), Complete;
     WRITE_LINK_SUPERVISION_TIMEOUT 0x0C37 Some((11, 1)), Complete;
+    READ_NUMBER_OF_SUPPORTED_IAC 0x0C38 Some((11, 2)), Complete;
     READ_CURRENT_IAC_LAP 0x0C39 Some((11, 3)), Complete;
     WRITE_CURRENT_IAC_LAP 0x0C3A Some((11, 4)), Complete;
     SET_AFH_HOST_CHANNEL_CLASSIFICATION 0x0C3F Some((12, 1)), Complete;
@@ -102,6 +104,8 @@ commands! {
     WRITE_INQUIRY_MODE 0x0C45 Some((12, 7)), Complete;
     READ_PAGE_SCAN_TYPE 0x0C46 Some((13, 0)), Complete;
     WRITE_PAGE_SCAN_TYPE 0x0C47 Some((13, 1)), Complete;
+    READ_AFH_CHANNEL_ASSESSMENT_MODE 0x0C48 Some((13, 2)), Complete;
+    WRITE_AFH_CHANNEL_ASSESSMENT_MODE 0x0C49 Some((13, 3)), Complete;
     READ_EXTENDED_INQUIRY_RESPONSE 0x0C51 Some((17, 0)), Complete;
     WRITE_EXTENDED_INQUIRY_RESPONSE 0x0C52 Some((17, 1)), Complete;
     READ_SIMPLE_PAIRING_MODE 0x0C55 Some((17, 5)), Complete;

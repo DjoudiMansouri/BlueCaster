@@ -230,12 +230,16 @@ fn judge_pace(case: &LeAudioCase, seconds: u32, log: &str, config: &str, failure
 fn judge_log(case: &LeAudioCase, log: &str, failures: &mut Vec<String>) {
     // Its service for calls is there for every device
     let calls = "LE Audio: CCP: GTBS handles";
-    for step in ["Streaming LE Audio:", "unicast: Disable", "unicast: Release", "CIG 1 removed", calls] {
+    // The app's session has other lines than the command line's flow, and
+    // no statistics
+    let app = case.args.contains(&"--le-app");
+    let streaming = if app { "LE Audio streaming:" } else { "Streaming LE Audio:" };
+    for step in [streaming, "unicast: Disable", "unicast: Release", "CIG 1 removed", calls] {
         if !log.contains(step) {
             failures.push(format!("bluecaster.log: no \"{step}\""));
         }
     }
-    if !regex(r"LE Audio: \d+ SDU sets sent .*?\d+ underruns").is_match(log) {
+    if !app && !regex(r"LE Audio: \d+ SDU sets sent .*?\d+ underruns").is_match(log) {
         failures.push("no LE Audio statistics line".into());
     }
     if case.lossy {
@@ -319,6 +323,7 @@ mod tests {
         plays_on: 0.0,
         microphone: None,
         special: &[],
+        client: None,
     };
     const LOG: &str = "\
 LE Audio: CCP: GTBS handles 0x1-0x9

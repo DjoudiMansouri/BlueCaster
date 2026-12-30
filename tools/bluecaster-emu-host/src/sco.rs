@@ -1,13 +1,13 @@
-//! Voice connections on a BR/EDR link, for the side that takes them: SCO and
-//! eSCO (Core Vol 4 Part E, 7.1.27, 7.1.28, 7.7.35 and 5.4.3), with the
-//! settings of the Hands-Free Profile.
+//! Voice connections on a BR/EDR link: SCO and eSCO (Core Vol 4 Part E,
+//! 7.1.26 to 7.1.28, 7.7.35 and 5.4.3), with the settings of the Hands-Free Profile.
 
 use std::collections::BTreeMap;
 
+use crate::hci::error;
 use crate::hci::{command as cmd, h4};
 use crate::host::Then;
 use crate::wire::Reader;
-use crate::{Address, Event, Host};
+use crate::{Address, Event, Failure, Host, Reply, Ticket};
 
 const LINK_TYPE_SCO: u8 = 0;
 const LINK_TYPE_ESCO: u8 = 2;
@@ -47,9 +47,48 @@ pub(crate) struct Sco {
     pub(crate) buffers: Option<usize>,
     /// Packets in those buffers, for each connection
     connections: BTreeMap<u16, usize>,
+    /// Asked for by this host: the link, and who waits
+    pub(crate) opening: BTreeMap<u16, Ticket>,
+}
+
+/// What both the question and the answer have
+fn parameters(voice: Voice) -> Vec<u8> {
+    let (delay, setting) = voice.settings();
+    let rate = BANDWIDTH.to_le_bytes();
+    let types = PACKET_TYPES.to_le_bytes();
+    [&rate[..], &rate, &delay.to_le_bytes(), &setting.to_le_bytes(), &[QUALITY], &types].concat()
 }
 
 impl Host {
+    /// Opens a voice connection on a BR/EDR link. The reply has its handle
+    pub fn open_voice(&mut self, link: u16, voice: Voice) -> Ticket {
+        let ticket = self.tickets.new_ticket();
+        if self.links.get(&link).is_none_or(|l| l.link.le) {
+            self.fail(ticket, Failure::LinkDown);
+        } else if *self.sco.opening.entry(link).or_insert(ticket) != ticket {
+            self.fail(ticket, Failure::Other("another voice connection is being opened".into()));
+        } else {
+            let parameters = [&link.to_le_bytes()[..], &parameters(voice)].concat();
+            self.command(cmd::SETUP_SYNCHRONOUS_CONNECTION, &parameters, Then::UnlessRefused(ticket));
+        }
+        ticket
+    }
+
+    /// Ends a voice connection; its link stays. [`Event::VoiceDown`] follows
+    pub fn end_voice(&mut self, voice: u16) {
+        if self.sco.connections.contains_key(&voice) {
+            let [low, high] = voice.to_le_bytes();
+            self.command(cmd::DISCONNECT, &[low, high, error::REMOTE_USER_TERMINATED], Then::Nothing);
+        }
+    }
+
+    /// The link is gone, and with it what was being opened on it
+    pub(crate) fn voice_link_lost(&mut self, link: u16) {
+        if let Some(ticket) = self.sco.opening.remove(&link) {
+            self.fail(ticket, Failure::LinkDown);
+        }
+    }
+
     /// Lets others open voice connections, which come as
     /// [`Event::VoiceAsked`]. Otherwise all are refused.
     pub fn take_voice(&mut self) {
@@ -58,18 +97,8 @@ impl Host {
 
     /// Answers [`Event::VoiceAsked`]
     pub fn accept_voice(&mut self, from: Address, voice: Voice) {
-        let (delay, setting) = voice.settings();
-        let rate = BANDWIDTH.to_le_bytes();
-        let parameters = [
-            &from.to_wire()[..],
-            &rate,
-            &rate,
-            &delay.to_le_bytes(),
-            &setting.to_le_bytes(),
-            &[QUALITY],
-            &PACKET_TYPES.to_le_bytes(),
-        ];
-        self.command(cmd::ACCEPT_SYNCHRONOUS_CONNECTION, &parameters.concat(), Then::Nothing);
+        let parameters = [&from.to_wire()[..], &parameters(voice)].concat();
+        self.command(cmd::ACCEPT_SYNCHRONOUS_CONNECTION, &parameters, Then::Nothing);
     }
 
     /// ... or refuses, with an error code of HCI
@@ -94,6 +123,10 @@ impl Host {
     pub(crate) fn on_voice_complete(&mut self, mut r: Reader<'_>) -> Option<()> {
         let (status, voice, from) = (r.u8()?, r.handle()?, Address::from_wire(r.array()?, false));
         let link = self.classic_link(from)?;
+        if let Some(ticket) = self.sco.opening.remove(&link.handle) {
+            let result = if status == 0 { Ok(Reply::Link(voice)) } else { Err(Failure::Status(status)) };
+            self.tickets.finish(ticket, result);
+        }
         if status == 0 {
             // Link type, interval, retransmission window, two lengths
             let air_mode = r.bytes(1 + 1 + 1 + 2 + 2).and_then(|_| r.u8())?;
