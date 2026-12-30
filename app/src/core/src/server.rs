@@ -133,6 +133,12 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
     };
     // Subscribe before the snapshot so no change falls in between
     let mut events = state.subscribe();
+    // An app.quit during the start may have been carried out first. Without
+    // its Bye the window would start the core again.
+    if state.said_bye() {
+        tracing::info!("IPC: {client} came while the core ends");
+        return write_frame(&mut wr, &EventMessage::new(state.rev(), &Event::Bye)).await;
+    }
     let (rev, snap) = state.snapshot();
     write_frame(&mut wr, &ServerMessage::Snapshot { rev, state: Box::new(snap) }).await?;
 
@@ -684,6 +690,64 @@ mod tests {
             });
             assert!(quits, "after {before} requests");
         }
+    }
+
+    /// Reads until the core closes the connection -> whether it said goodbye
+    async fn hears_bye(mut client: tokio::io::DuplexStream) -> bool {
+        let mut bye = false;
+        while let Ok(Some(m)) = read_frame::<_, serde_json::Value>(&mut client).await {
+            bye = m["event"]["kind"] == "bye";
+        }
+        bye
+    }
+
+    /// The clients that stay hear of a quit during the start, whichever of
+    /// them and the quit is first once the core has started
+    #[test]
+    fn a_quit_during_the_start_says_goodbye_to_every_client() {
+        for round in 0..10 {
+            let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+            let (start, starting) = Starting::new();
+            let (state, dir) = state("goodbye");
+            let talk = async {
+                let mut stay = Vec::new();
+                for n in 0..8 {
+                    // Before and after the one that quits
+                    if n == 4 {
+                        let (mut client, _served) = welcomed(&starting, 1 << 20).await;
+                        let quit = ClientMessage::Request { id: 1, call: Method::AppQuit };
+                        write_frame(&mut client, &quit).await.unwrap();
+                    }
+                    stay.push(tokio::spawn(hears_bye(welcomed(&starting, 1 << 20).await.0)));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                start.done(&state);
+                let mut heard = 0;
+                for client in stay {
+                    heard += usize::from(client.await.unwrap());
+                }
+                assert_eq!(heard, 8, "round {round}");
+            };
+            rt.block_on(async { tokio::time::timeout(Duration::from_secs(20), talk).await.expect("they end") });
+            rt.shutdown_background();
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The same without the race: the goodbye went out before the session
+    /// could listen
+    #[test]
+    fn a_client_of_a_core_that_ends_is_told_so() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let (state, dir) = state("late");
+        state.quit();
+        rt.block_on(async {
+            let (client, _served) = welcomed(&state.clone().into(), 1 << 20).await;
+            let heard = tokio::time::timeout(Duration::from_secs(10), hears_bye(client)).await;
+            assert!(heard.expect("the connection ends"));
+        });
+        rt.shutdown_background();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Everything else goes with the client that asked for it
