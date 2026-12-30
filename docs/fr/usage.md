@@ -419,12 +419,12 @@ Sur un Mac, voici ce qui change par rapport à Windows :
 - **Réglages :** Vous pouvez aussi choisir **BlueCaster > Réglages…** dans la barre des menus ou appuyer sur Cmd+, (virgule).
 - **Raccourcis clavier :** Utilisez Contrôle, Option et Commande au lieu de Ctrl, Alt et Win.
 - **Notifications :** macOS vous demande l'autorisation lorsque BlueCaster doit afficher sa première notification. Si vous refusez les notifications, les options correspondantes n'apparaissent pas dans les **Paramètres**. Vous pouvez modifier votre choix dans **Réglages Système > Notifications**.
-- **Source de sortie :** Choisissez **Sortie par défaut du système**, une sortie audio ou un périphérique virtuel. BlueCaster ne peut pas envoyer le son d'une seule application, ni celui d'un périphérique de sortie qui possède aussi un micro, comme un micro-casque USB.
+- **Source de sortie :** Choisissez **Sortie par défaut du système**, une sortie audio, un périphérique virtuel ou une application. Une application apparaît dans la liste dès qu'elle a émis du son. Pour Safari, choisissez **com.apple.WebKit.GPU** pendant qu'une page web émet du son. L'envoi du son d'une application, ou d'un périphérique de sortie qui possède aussi un micro (comme un micro-casque USB), n'a pas encore été testé sur un Mac.
 - **Volume :** **Synchro du volume Windows** s'appelle **Synchro du volume système**.
 - **Mises à jour :** BlueCaster vous signale les nouvelles versions, mais ne peut pas les installer. Téléchargez la nouvelle version sur la page des versions ou, s'il n'y en a pas pour macOS, [compilez-la](building#macos). Ensuite, remplacez l'ancienne application.
 - **Dossier des paramètres :** BlueCaster conserve ses paramètres dans `~/Library/Application Support/BlueCaster`.
 - **Pilotes :** macOS n'a besoin d'aucun pilote. BlueCaster n'affiche donc pas les boutons de pilote et ne peut pas importer les associations de Windows.
-- **Pas encore disponible :** L'envoi du son d'une seule application, ainsi que les boutons lecture/pause et de changement de piste du casque.
+- **Pas encore disponible :** Les boutons lecture/pause et de changement de piste du casque.
 
 ## Dossier des paramètres {#settings-folder}
 

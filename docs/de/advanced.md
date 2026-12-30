@@ -837,7 +837,7 @@ Die wichtigsten Optionen von `bluecaster-core.exe --cli` (Grundlagen: [CLI-Modus
 | `--fallback` | Bieten die Kopfhörer den mit `-c` gewählten Codec nicht an, wie die App auf den besten angebotenen ausweichen, statt mit einem Fehler abzubrechen |
 | `-m <mode>` | Aufnahmemodus: `loopback` (Standard), `virtual`, `app`, `bluetooth` (mit `--a2dp-sink`), `pc_link` (siehe [PC-Audioverbindung](#pc-audio-link)) |
 | `--audio-device <id>` | Wiedergabegerät für `-m virtual` |
-| `--app <exe>` | Programmdatei der App für `-m app`, z. B. `spotify.exe` unter Windows oder `firefox` unter Linux. Unter macOS noch nicht verfügbar |
+| `--app <exe>` | Programmdatei der App für `-m app`, z. B. `spotify.exe` unter Windows, `firefox` unter Linux oder `Music` unter macOS |
 | `--headset-mic` | Headset-Mikrofon (siehe [Eingangsquelle](usage#input-source)): spielt das Mikrofon der Kopfhörer in `--mic-output`; ein klassisches Gerät spielt währenddessen in Anrufqualität. Mit `--le-audio` wird die LE-Audio-Konfiguration verwendet, die auch das Mikrofon überträgt |
 | `--mic-output <name>` | Das Ausgabegerät, in das das Mikrofon spielt, angegeben über einen Teil seines Namens (z. B. `"CABLE Input"`; Standard: die Windows-Standardausgabe), oder eine `.wav`-Datei, die geschrieben wird. Unter Linux ist ein Eingabegerät namens [BlueCaster Microphone](setup#linux-microphone) der Standard |
 | `--voice-codec <cvsd\|msbc\|lc3_swb>` | Mit `--headset-mic` bei einem klassischen Gerät: der beste zu verwendende Anrufcodec (der nächstniedrigere, wenn die Kopfhörer ihn nicht unterstützen; Standard: der beste, den beide Seiten unterstützen) |

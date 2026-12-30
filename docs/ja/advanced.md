@@ -837,7 +837,7 @@ LE のキーの入手元:
 | `--fallback` | `-c` のコーデックをヘッドホンが提示していなければ、エラーで止まらずに、アプリと同じく提示されている最良のコーデックを使う |
 | `-m <mode>` | キャプチャモード: `loopback`（既定）、`virtual`、`app`、`bluetooth`（`--a2dp-sink` と併用）、`pc_link`（[PC オーディオリンク](#pc-audio-link)を参照） |
 | `--audio-device <id>` | `-m virtual` で使う再生デバイス |
-| `--app <exe>` | `-m app` で音声を送るアプリのプログラムファイル（例: Windows では `spotify.exe`、Linux では `firefox`）。macOS ではまだ使えません |
+| `--app <exe>` | `-m app` で音声を送るアプリのプログラムファイル（例: Windows では `spotify.exe`、Linux では `firefox`、macOS では `Music`） |
 | `--headset-mic` | ヘッドセットマイク（[入力ソース](usage#input-source)を参照）: ヘッドホンのマイクを `--mic-output` に再生します。その間、クラシックのデバイスは通話品質で再生します。`--le-audio` と一緒に使うと、マイクも送れる LE Audio の構成を使います |
 | `--mic-output <名前>` | マイクを再生する出力デバイス。名前の一部で指定します（例: `"CABLE Input"`。既定: Windows の既定の出力）。`.wav` ファイルを指定するとそこに書き込みます。Linux での既定は、[BlueCaster Microphone](setup#linux-microphone) という名前の入力デバイスです |
 | `--voice-codec <cvsd\|msbc\|lc3_swb>` | `--headset-mic` と一緒に使います（クラシックのデバイス）: 使う通話コーデックの上限（ヘッドホンが対応していなければ 1 つ下のもの。既定: 双方が対応する最良のもの） |

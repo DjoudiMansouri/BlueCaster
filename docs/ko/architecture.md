@@ -221,7 +221,7 @@ flowchart LR
 
 | 폴더 | 크레이트 | 역할 |
 |:--|:--|:--|
-| `crates/audio` | `audio-capture` | WASAPI 캡처(`wasapi` 크레이트): 시스템 루프백, 가상 장치, 한 응용 프로그램(프로세스 루프백), BlueCaster 자체 가상 케이블. Linux에서는 PipeWire 캡처(`pipewire` 크레이트): 기본 출력 장치, BlueCaster 자체 출력 장치, 한 응용 프로그램. macOS에서는 Core Audio 캡처(`cpal` 크레이트): 출력 장치 또는 입력 장치. 앱 목록, 테스트 톤, 멈춘 소스 다시 열기(`supervise`) |
+| `crates/audio` | `audio-capture` | WASAPI 캡처(`wasapi` 크레이트): 시스템 루프백, 가상 장치, 한 응용 프로그램(프로세스 루프백), BlueCaster 자체 가상 케이블. Linux에서는 PipeWire 캡처(`pipewire` 크레이트): 기본 출력 장치, BlueCaster 자체 출력 장치, 한 응용 프로그램. macOS에서는 Core Audio 캡처(`cpal` 크레이트): 출력 장치, 입력 장치 또는 응용 프로그램 하나. 앱 목록, 테스트 톤, 멈춘 소스 다시 열기(`supervise`) |
 | `crates/audio` | `audio-render` | 재생: 헤드셋 마이크와 A2DP 싱크 도구의 음악을 출력 장치에서 재생(WASAPI, Core Audio 또는 PipeWire), Linux의 BlueCaster 자체 마이크 장치, WAV 파일, 두 번째 출력의 테스트 신호 |
 | `crates/audio` | `audio-devices` | 시스템의 오디오 장치: 장치 목록, 기본 장치, 출력 볼륨, 앱별 볼륨(볼륨 믹서, Windows와 Linux 전용) |
 | `crates/audio` | `audio-driver-proto` | 앱과 BlueCaster 자체 가상 오디오 드라이버 사이의 메시지 |
@@ -270,7 +270,7 @@ flowchart LR
 | `crates/transport` | `driver-logic` | BlueCaster 자체 USB 드라이버가 Windows를 호출하지 않고 내리는 판단. 드라이버 키트 없이 테스트할 수 있음. 드라이버만 사용 |
 | `crates/transport` | `driver-info` | USB 어댑터와 드라이버에 대해 Windows가 가진 정보를 담은 데이터: 장치의 ID와 상태, 드라이버 패키지의 INF, Zadig 같은 도구가 생성한 패키지, 설치된 드라이버. `win-sys`가 읽고 `bt-chips`와 코어가 사용 |
 | `crates/platform` | `win-sys` | Rust 라이브러리가 없는 Win32 API: MMCSS, 기본 오디오 장치(IPolicyConfig), WLAN API(AFH), 전원 알림, Run 키, 미디어 키, 파이프의 DACL, 권한 상승, WinUSB 드라이버 할당(SetupAPI), 그리고 Windows 자체 Bluetooth(무선 장치, 페어링된 장치, 링크 키) |
-| `crates/platform` | `mac-sys` | 안전한 Rust 라이브러리가 없는 macOS API: 오디오 스레드의 스케줄링, 오디오 장치의 연결 방식과 볼륨, 기본 장치, 장치 변경 알림, 공유 클록, 잠자기와 깨우기, 전원 공급원, macOS 버전, 프로세스의 CPU 시간과 스레드, App Nap 사용 안 함 설정, Wi-Fi 채널, 메뉴 막대 항목, 강조 색상, 녹음 중인 앱, 앱의 알림, 모든 앱에서 작동하는 바로 가기 키. 다른 시스템에서는 비어 있음 |
+| `crates/platform` | `mac-sys` | 안전한 Rust 라이브러리가 없는 macOS API: 오디오 스레드의 스케줄링, 오디오 장치의 연결 방식과 볼륨, 기본 장치, 장치 변경 알림, 공유 클록, 잠자기와 깨우기, 전원 공급원, macOS 버전, 프로세스의 CPU 시간과 스레드, App Nap 사용 안 함 설정, Wi-Fi 채널, 메뉴 막대 항목, 강조 색상, 녹음 중인 앱, 앱이나 장치가 재생하는 소리를 녹음하는 Core Audio 탭(tap), 앱의 알림, 모든 앱에서 작동하는 바로 가기 키. 다른 시스템에서는 비어 있음 |
 | `crates/platform` | `linux-sys` | 안전한 Rust 라이브러리가 없는 Linux 서비스: 오디오 스레드의 우선순위를 높이고(D-Bus를 통한 RealtimeKit 또는 커널 직접 호출), D-Bus로 절전 모드와 깨우기, 시스템에 페어링된 장치, 미디어 플레이어, 데스크톱 알림, 트레이 아이콘, Wi-Fi 주파수(NetworkManager에서 읽음)를 처리. 다른 시스템에서는 비어 있음 |
 | `crates/platform` | `os-api` | 코어가 운영 체제에서 필요로 하는 기능: 역할별 트레이트(암호화된 파일, USB 어댑터, Windows 자체 Bluetooth, Wi-Fi, 전원, 시스템 정보, 프로세스, 입력, 이름)와 그 데이터 타입 |
 | `crates/platform` | `os-host` | `os-api`의 트레이트를 구현: Windows에서는 `win-sys`, macOS에서는 `mac-sys`, Linux에서는 `linux-sys`, 커널, D-Bus 사용 |
@@ -517,7 +517,10 @@ Windows에서는 `audio-capture`가 Windows Audio Session API를 사용합니다
 - **소스**: 기본 출력 장치의 시스템 루프백, 선택한 (가상) 장치의 루프백, 또는 한 응용 프로그램과 그 하위 프로세스의 프로세스 루프백(Windows 10 빌드 19041 이상)
 - **형식**: 장치의 공유 모드 믹스 형식(보통 float32)을 그대로 넘깁니다. 파이프라인이 인코더용으로 변환합니다.
 - **응용 프로그램 모드**: 응용 프로그램이 시작되기를 기다리고, 다시 시작되면 캡처를 재개합니다.
-- **macOS**(`src/macos/`): Core Audio(`cpal` 크레이트)로 캡처합니다. 응용 프로그램 하나만 캡처하는 소스는 없습니다. 출력 장치를 캡처하려면 macOS 14.6 이상이 필요합니다.
+- **macOS**(`src/macos/`): Core Audio(`cpal` 크레이트)로 캡처합니다. 출력 장치나 앱을 캡처하려면 macOS 14.6 이상이 필요합니다.
+  - 응용 프로그램 모드는 앱 프로세스의 소리를 Core Audio 탭(tap)으로 녹음하며, 프로세스가 시작되고 끝날 때마다 이를 반영합니다. 앱 번들 안의 보조 프로그램도 그 앱에 포함됩니다.
+  - 입력도 있는 출력 장치는 `mac-sys`의 탭으로 녹음합니다. `cpal`을 사용하면 마이크가 대신 녹음되기 때문입니다.
+  - 두 가지 탭 모두 아직 Mac에서 테스트하지 않았습니다.
 - **Linux**(`src/linux/`): PipeWire(`pipewire` 크레이트)로 캡처합니다.
   - 응용 프로그램 모드는 앱의 모든 PipeWire 스트림을 캡처에 연결합니다. 앱의 소리는 원래 출력 장치에서도 계속 재생됩니다.
   - 시스템 루프백은 기본 출력 장치를 녹음하고, 기본 장치가 바뀌면 새 장치를 따라갑니다.

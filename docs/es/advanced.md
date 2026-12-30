@@ -837,7 +837,7 @@ Las opciones principales de `bluecaster-core.exe --cli` (uso básico: [Modo CLI]
 | `--fallback` | Si los auriculares no ofrecen el códec de `-c`, pasar al mejor que ofrezcan, como hace la aplicación, en lugar de detenerse con un error |
 | `-m <mode>` | Modo de captura: `loopback` (predeterminado), `virtual`, `app`, `bluetooth` (con `--a2dp-sink`), `pc_link` (consulte [Enlace de audio entre PC](#pc-audio-link)) |
 | `--audio-device <id>` | Dispositivo de reproducción para `-m virtual` |
-| `--app <exe>` | Archivo del programa para `-m app`, como `spotify.exe` en Windows o `firefox` en Linux. Aún no disponible en macOS |
+| `--app <exe>` | Archivo del programa para `-m app`, como `spotify.exe` en Windows, `firefox` en Linux o `Music` en macOS |
 | `--headset-mic` | Micrófono de los auriculares (consulte [Origen de entrada](usage#input-source)): reproduce el micrófono de los auriculares en `--mic-output`; mientras tanto, un dispositivo clásico suena con calidad de llamada. Con `--le-audio`, usa la configuración de LE Audio que también transporta el micrófono |
 | `--mic-output <name>` | El dispositivo de salida en el que se reproduce el micrófono, indicado por parte de su nombre (p. ej. `"CABLE Input"`; predeterminado: la salida predeterminada de Windows), o un archivo `.wav` en el que escribir. En Linux, el valor predeterminado es un dispositivo de entrada llamado [BlueCaster Microphone](setup#linux-microphone) |
 | `--voice-codec <cvsd\|msbc\|lc3_swb>` | Con `--headset-mic` y un dispositivo clásico: el mejor códec de llamada que se usará (el siguiente inferior si los auriculares no lo admiten; predeterminado: el mejor que admiten ambos lados) |

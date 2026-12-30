@@ -5,9 +5,11 @@
 //! - [`accent`]: the accent colour of the user's settings.
 //! - [`audio`]: what Core Audio knows about a device and cpal does not tell,
 //!   the device volume and the default device.
-//! - [`audio_notify`]: the audio devices, the default device or a volume
-//!   changing.
-//! - [`audio_process`]: the processes that record, and from which device.
+//! - [`audio_notify`]: the audio devices, the default device, a volume or the
+//!   processes that use audio changing.
+//! - [`audio_process`]: the processes that play or record, and from which
+//!   device.
+//! - [`audio_tap`]: what applications play, as a device to record.
 //! - [`clock`]: the clock every process shares, as a number.
 //! - [`hotkey`]: shortcut keys that work in every application, and what the
 //!   keys of the keyboard type.
@@ -29,6 +31,7 @@ pub mod accent;
 pub mod audio;
 pub mod audio_notify;
 pub mod audio_process;
+pub mod audio_tap;
 pub mod clock;
 pub mod hotkey;
 pub mod notifications;

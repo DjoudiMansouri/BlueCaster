@@ -837,7 +837,7 @@ Bu anahtarlara sahip olan herkes cihazın kimliğine bürünebilir. Anahtarları
 | `--fallback` | Kulaklık `-c` ile belirtilen codec'i sunmuyorsa hatayla durmak yerine, uygulamanın yaptığı gibi kulaklığın sunduğu en iyi codec'e geçer |
 | `-m <mode>` | Yakalama modu: `loopback` (varsayılan), `virtual`, `app`, `bluetooth` (`--a2dp-sink` ile), `pc_link` (bkz. [Bilgisayarlar arası ses bağlantısı](#pc-audio-link)) |
 | `--audio-device <id>` | `-m virtual` için kayıttan yürütme cihazı |
-| `--app <exe>` | `-m app` için uygulamanın program dosyası; örneğin Windows'ta `spotify.exe`, Linux'ta `firefox`. macOS'ta henüz kullanılamaz |
+| `--app <exe>` | `-m app` için uygulamanın program dosyası; örneğin Windows'ta `spotify.exe`, Linux'ta `firefox`, macOS'ta `Music` |
 | `--headset-mic` | Kulaklık seti mikrofonu (bkz. [Giriş kaynağı](usage#input-source)): Kulaklığın mikrofonunu `--mic-output` çıkışına çalar; klasik bir cihaz bu sırada arama kalitesinde çalar. `--le-audio` ile birlikte, mikrofonu da taşıyan LE Audio yapılandırmasını kullanır |
 | `--mic-output <name>` | Mikrofon sesinin gönderildiği çıkış cihazı, adının bir bölümüyle (örneğin `"CABLE Input"`; varsayılan: Windows'un varsayılan çıkışı) veya yazılacak bir `.wav` dosyası. Linux'ta varsayılan, [BlueCaster Microphone](setup#linux-microphone) adlı giriş cihazıdır |
 | `--voice-codec <cvsd\|msbc\|lc3_swb>` | `--headset-mic` ile, klasik bir cihazda: kullanılacak en iyi arama codec'i (kulaklık desteklemiyorsa bir alttaki; varsayılan: iki tarafın da desteklediği en iyisi) |

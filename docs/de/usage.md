@@ -419,12 +419,12 @@ Auf dem Mac ist Folgendes anders als unter Windows:
 - **Einstellungen:** Sie können auch in der Menüleiste **BlueCaster > Einstellungen …** wählen oder Cmd+, (Komma) drücken.
 - **Tastenkombinationen:** Statt Strg, Alt und Win verwenden Sie Control, Option und Command.
 - **Mitteilungen:** macOS fragt nach Ihrer Erlaubnis, sobald BlueCaster die erste Mitteilung anzeigen möchte. Wenn Sie Mitteilungen nicht erlauben, fehlen die Optionen dafür in den **Einstellungen**. Ihre Auswahl können Sie unter **Systemeinstellungen > Mitteilungen** ändern.
-- **Ausgabequelle:** Wählen Sie **Systemstandard**, ein Soundgerät oder ein virtuelles Gerät. Den Ton einer einzelnen App kann BlueCaster nicht senden, ebenso wenig den Ton eines Ausgabegeräts, das auch ein Mikrofon hat, zum Beispiel eines USB-Headsets.
+- **Ausgabequelle:** Wählen Sie **Systemstandard**, ein Soundgerät, ein virtuelles Gerät oder eine App. Eine App erscheint in der Liste, sobald sie Ton wiedergegeben hat. Für Safari wählen Sie **com.apple.WebKit.GPU**, während eine Webseite Ton wiedergibt. Das Senden des Tons einer App oder eines Ausgabegeräts, das auch ein Mikrofon hat (zum Beispiel eines USB-Headsets), wurde noch nicht auf einem Mac getestet.
 - **Lautstärke:** **Windows-Lautstärke-Sync** heißt hier **Systemlautstärke-Sync**.
 - **Updates:** BlueCaster weist auf eine neue Version hin, kann sie aber nicht installieren. Laden Sie die neue Version von der Release-Seite herunter. Gibt es dort keine für macOS, [bauen Sie die App selbst](building#macos). Ersetzen Sie anschließend die vorhandene App.
 - **Einstellungsordner:** BlueCaster speichert seine Einstellungen in `~/Library/Application Support/BlueCaster`.
 - **Treiber:** macOS braucht keinen Treiber. Deshalb gibt es keine Treiberschaltflächen, und Kopplungen aus Windows lassen sich nicht übernehmen.
-- **Noch nicht verfügbar:** Senden des Tons einer einzelnen App sowie die Wiedergabe- und Titeltasten der Kopfhörer.
+- **Noch nicht verfügbar:** Die Wiedergabe- und Titeltasten der Kopfhörer.
 
 ## Einstellungsordner {#settings-folder}
 
