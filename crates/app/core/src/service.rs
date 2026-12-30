@@ -715,13 +715,13 @@ fn le_config(le_on: bool, cli: Option<&LeCliOptions>, opts: &ServiceOptions) -> 
 /// The lock behind [`Service::settings_tx`]: one thread at a time, which
 /// may enter again
 #[derive(Default)]
-pub(crate) struct SettingsTx {
+pub struct SettingsTx {
     owner: Mutex<Option<(std::thread::ThreadId, usize)>>,
     free: Condvar,
 }
 
 impl SettingsTx {
-    pub(crate) fn enter(&self) -> SettingsTxGuard<'_> {
+    pub fn enter(&self) -> SettingsTxGuard<'_> {
         let me = std::thread::current().id();
         let mut owner = self.owner.lock().unwrap_or_else(|e| e.into_inner());
         loop {

@@ -21,8 +21,9 @@ use bluecaster_core::receiver::{self, ReceiverClient};
 use bluecaster_core::settings::Settings as CoreSettings;
 use bluecaster_core::vendor;
 use bluecaster_core::{
-    CodecStopKind, IdleListen, LeStreamDetails, MicTarget, ScannedDevice, Service, ServiceEvent, SourceRequest,
-    StreamRequest, StreamState as CoreStreamState, VolumeSync, devices, le_sets, measure_mic, realtek_usb_firmware,
+    CodecStopKind, IdleListen, LeStreamDetails, MicTarget, ScannedDevice, Service, ServiceEvent, SettingsTx,
+    SourceRequest, StreamRequest, StreamState as CoreStreamState, VolumeSync, devices, le_sets, measure_mic,
+    realtek_usb_firmware,
 };
 use bt_api::HeadsetMic;
 use bt_chips::chips::{self, ChipVendor};
@@ -237,8 +238,10 @@ pub struct CoreState {
     /// bluecaster_core::auracast_last)
     last_broadcast: Mutex<Option<Option<Last>>>,
     /// Held from reading the audio devices until what they change is saved
-    /// ([`CoreState::look_at_outputs`])
-    device_look: Mutex<()>,
+    /// ([`CoreState::look_at_outputs`]), and from reading the profiles until
+    /// they are saved. Entered before [`Service::settings_tx`], never while
+    /// that is held.
+    device_look: SettingsTx,
     /// The source the stream played before measure.play put the test
     /// signal in its place, and the stream's profile: measure.play off
     /// gives it back to a stream of that profile
@@ -3703,7 +3706,7 @@ impl CoreState {
             starting_profile: Mutex::new(None),
             starting_broadcast: Mutex::new(None),
             last_broadcast: Mutex::new(None),
-            device_look: Mutex::new(()),
+            device_look: SettingsTx::default(),
             measure_back: Mutex::new(None),
             measure_recorder: Mutex::new(None),
             measure_second: Mutex::new(None),
@@ -3847,7 +3850,7 @@ impl CoreState {
         if unknown {
             let me = self.clone();
             tokio::task::spawn_blocking(move || {
-                let _look = me.device_look.lock().unwrap_or_else(|e| e.into_inner());
+                let _look = me.device_look.enter();
                 if let Ok((outputs, stable)) = read_outputs() {
                     me.follow_broadcast(&outputs_with_stable_ids(&outputs, &stable), inputs_now);
                 }
@@ -4138,6 +4141,7 @@ impl CoreState {
             return None;
         }
         let dir = self.config_dir();
+        let _look = self.device_look.enter();
         let mut list = profiles::load(&dir);
         let p = list.iter().find(|p| p.name == name)?.clone();
         if p.hearing_aid {
@@ -4614,6 +4618,7 @@ impl CoreState {
     /// one ([`merge_le_set_entries`]), published
     fn merge_le_sets(&self) {
         let dir = self.config_dir();
+        let _look = self.device_look.enter();
         let _tx = self.service.settings_tx();
         let mut settings = self.service.settings();
         let (_, list, volumes) = merge_le_set_entries(&dir, &self.service.known_le_sets(), &mut settings);
@@ -4637,6 +4642,7 @@ impl CoreState {
     /// identity (issue #827): its profiles and saved volume follow
     fn move_to_identity(&self, moved: &le_sets::Merge) {
         let dir = self.config_dir();
+        let _look = self.device_look.enter();
         let _tx = self.service.settings_tx();
         let mut settings = self.service.settings();
         let merges = std::slice::from_ref(moved);
@@ -4671,12 +4677,22 @@ impl CoreState {
         Ok(())
     }
 
+    fn delete_profile(&self, name: &str) -> Result<Value, ErrorInfo> {
+        let _look = self.device_look.enter();
+        let mut list = profiles::load(&self.config_dir());
+        list.retain(|p| p.name != name);
+        let (_, s) = self.snapshot();
+        let active = s.active_profile.filter(|a| a != name);
+        self.save_profiles(&list, active)?;
+        Ok(Value::Null)
+    }
+
     /// Forgets a device: its stream ends, and its entry, profile, volume,
     /// what it offered and its link key go, so nothing can connect it again
     /// (issue #86: the tray still could, with the profile left behind)
     fn forget_device(&self, address: &str, le_audio: bool) -> Result<Value, ErrorInfo> {
         let dir = self.config_dir();
-        let mut list = profiles::load(&dir);
+        let list = profiles::load(&dir);
         // An LE Audio device of a coordinated set: every member goes (both
         // earbuds of a pair are one device)
         let mut members = vec![address.to_uppercase()];
@@ -4702,10 +4718,14 @@ impl CoreState {
             le_sets::forget(&dir, address);
             tracing::info!("device forgotten with the other {} member(s) of its coordinated set", members.len() - 1);
         }
+        // As they are now: the end of the stream was waited for
+        let look = self.device_look.enter();
+        let mut list = profiles::load(&dir);
         let gone: Vec<String> = list.iter().filter(|p| of_it(p)).map(|p| p.name.clone()).collect();
         list.retain(|p| !of_it(p));
         let active = s.active_profile.filter(|a| !gone.contains(a));
         self.save_profiles(&list, active)?;
+        drop(look);
         // Off every list now (Home, Codecs, the sidebar): what
         // follows may wait for the stack (up to seconds per entry)
         self.refresh_devices();
@@ -4787,7 +4807,7 @@ impl CoreState {
     }
 
     fn look_at<E>(&self, read: impl FnOnce() -> Result<OutputsRead, E>) -> Result<Vec<audio_capture::DeviceInfo>, E> {
-        let _look = self.device_look.lock().unwrap_or_else(|e| e.into_inner());
+        let _look = self.device_look.enter();
         let (devices, stable) = read()?;
         self.watch_cables(&devices, &stable);
         Ok(devices)
@@ -6355,7 +6375,7 @@ impl CoreState {
         let dir = self.config_dir();
         // No look at the devices between reading the profiles and saving
         // them: what it changed in the others would be lost
-        let look = self.device_look.lock().unwrap_or_else(|e| e.into_inner());
+        let look = self.device_look.enter();
         let mut list = profiles::load(&dir);
         let key = original_name.as_deref().unwrap_or(&profile.name).to_string();
         let pos = list.iter().position(|p| p.name == key);
@@ -7064,7 +7084,7 @@ impl CoreState {
         // Another microphone output for the PC audio link: its stable ID is
         // kept with it, for the time a driver update gives it a new ID
         if base.pc_link.mic_output != merged.pc_link.mic_output && !merged.pc_link.mic_output.is_empty() {
-            let _look = me.device_look.lock().unwrap_or_else(|e| e.into_inner());
+            let _look = me.device_look.enter();
             if let Ok((devices, stable)) = read_outputs() {
                 me.follow_pc_link_output(&outputs_with_stable_ids(&devices, &stable));
             }
@@ -8989,14 +9009,7 @@ impl CoreState {
                     err("media_eq.preset_save_failed", "error.settings_save")
                 })
             }
-            Method::ProfileDelete { name } => {
-                let mut list = profiles::load(&self.config_dir());
-                list.retain(|p| p.name != name);
-                let (_, s) = self.snapshot();
-                let active = s.active_profile.filter(|a| *a != name);
-                self.save_profiles(&list, active)?;
-                Ok(Value::Null)
-            }
+            Method::ProfileDelete { name } => blocking(Box::new(move |me| me.delete_profile(&name))).await,
             Method::ProfileSetActive { name } => {
                 self.set_active_profile(Some(name));
                 Ok(Value::Null)
@@ -11437,6 +11450,55 @@ mod tests {
             assert_eq!(*s.measure_back.lock().unwrap(), Some((None, plays(kind, "{fourth}"))), "{kind}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A look at the devices has read the profiles and not saved them yet
+    #[test]
+    fn a_profile_or_device_that_goes_keeps_what_a_device_check_changes() {
+        type Remove = fn(&CoreState) -> Result<Value, ErrorInfo>;
+        let removals: [(&str, Remove); 2] =
+            [("profile", |s| s.delete_profile("Gone")), ("device", |s| s.forget_device("00:11:22:33:44:66", false))];
+        crate::os::install();
+        for (what, remove) in removals {
+            let dir = std::env::temp_dir().join(format!("bluecaster-state-removes-{what}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let profile = |name: &str, address: &str, output: &str| CoreProfile {
+                name: name.into(),
+                device_address: address.into(),
+                audio_device_id: output.into(),
+                ..CoreProfile::default()
+            };
+            let (kept, gone) = ("00:11:22:33:44:55", "00:11:22:33:44:66");
+            profiles::save(&dir, &[profile("Kept", kept, "{old}"), profile("Gone", gone, "{old}")]).unwrap();
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let options = bluecaster_core::ServiceOptions {
+                config_dir: dir.clone(),
+                hci_tcp: None,
+                capture: bt_hci::capture::HciCapture::new(),
+                afh: None,
+                usb: Default::default(),
+            };
+            let state = CoreState::new(
+                Arc::new(Service::new(options, tx)),
+                Box::new(|_| {}),
+                Box::new(|| {}),
+                Box::new(|_| {}),
+            );
+            let look = state.device_look.enter();
+            let mut read = profiles::load(&dir);
+            std::thread::scope(|scope| {
+                let removal = scope.spawn(|| remove(&state).unwrap());
+                std::thread::sleep(Duration::from_millis(200));
+                read.iter_mut().for_each(|p| p.audio_device_id = "{new}".into());
+                profiles::save(&dir, &read).unwrap();
+                drop(look);
+                removal.join().unwrap();
+            });
+            let left: Vec<_> = profiles::load(&dir).into_iter().map(|p| (p.name, p.audio_device_id)).collect();
+            assert_eq!(left, [("Kept".to_owned(), "{new}".to_owned())], "{what}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
