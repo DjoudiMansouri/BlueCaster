@@ -449,6 +449,8 @@ pub struct InstallConfig {
     pub command_line: String,
     /// Automatic start; delayed (after the other automatic services) or not
     pub delayed_start: bool,
+    /// Services that Windows starts first
+    pub dependencies: Vec<String>,
     /// SERVICE_SID_TYPE_*
     pub sid_type: u32,
     /// The privileges the service keeps; every other one is removed from
@@ -506,8 +508,10 @@ pub fn install(c: &InstallConfig) -> io::Result<()> {
     let name = wide(&c.name);
     let display = wide(&c.display_name);
     let path = wide(&c.command_line);
-    // SAFETY: NUL-terminated strings alive for the call; no account (None)
-    // means LocalSystem; no dependencies or load order group.
+    let dependencies = multi_string(&c.dependencies);
+    // SAFETY: NUL-terminated strings alive for the call, the dependencies
+    // with two NULs; no account (None) means LocalSystem; no load order
+    // group.
     let service = Sc(unsafe {
         CreateServiceW(
             scm.0,
@@ -520,7 +524,7 @@ pub fn install(c: &InstallConfig) -> io::Result<()> {
             PCWSTR(path.as_ptr()),
             PCWSTR::null(),
             None,
-            PCWSTR::null(),
+            PCWSTR(dependencies.as_ptr()),
             PCWSTR::null(),
             PCWSTR::null(),
         )
@@ -532,6 +536,14 @@ pub fn install(c: &InstallConfig) -> io::Result<()> {
         let _ = unsafe { DeleteService(service.0) };
     }
     configured
+}
+
+/// Strings one after the other, each with its NUL, and one more at the end;
+/// none: two NULs, which the manager takes as an empty list
+fn multi_string(all: &[String]) -> Vec<u16> {
+    let mut out: Vec<u16> = all.iter().filter(|s| !s.is_empty()).flat_map(|s| wide(s)).collect();
+    out.resize(out.len() + if out.is_empty() { 2 } else { 1 }, 0);
+    out
 }
 
 fn configure(service: &Sc, c: &InstallConfig) -> io::Result<()> {
@@ -672,24 +684,38 @@ pub fn stop(name: &str, wait: Duration) -> io::Result<bool> {
 /// Changes only the service's program and arguments (lpBinaryPathName).
 /// Needs an administrator.
 pub fn set_command_line(name: &str, command_line: &str) -> io::Result<()> {
+    change_config(name, Some(command_line), None)
+}
+
+/// Changes only the services that Windows starts before the service `name`.
+/// Needs an administrator.
+pub fn set_dependencies(name: &str, dependencies: &[String]) -> io::Result<()> {
+    change_config(name, None, Some(dependencies))
+}
+
+/// Changes what is given, and leaves everything else as it is
+fn change_config(name: &str, command_line: Option<&str>, dependencies: Option<&[String]>) -> io::Result<()> {
     use windows::Win32::System::Services::{
         ChangeServiceConfigW, ENUM_SERVICE_TYPE, SERVICE_CHANGE_CONFIG, SERVICE_ERROR, SERVICE_NO_CHANGE,
         SERVICE_START_TYPE,
     };
     let service = open_service(name, SERVICE_CHANGE_CONFIG)?.ok_or_else(|| io::Error::from_raw_os_error(1060))?;
-    let path = wide(command_line);
-    // SAFETY: an open handle with SERVICE_CHANGE_CONFIG; SERVICE_NO_CHANGE
-    // and null strings leave everything else as it is.
+    let path = command_line.map(wide);
+    let dependencies = dependencies.map(multi_string);
+    let string = |s: &Option<Vec<u16>>| s.as_ref().map_or(PCWSTR::null(), |s| PCWSTR(s.as_ptr()));
+    // SAFETY: an open handle with SERVICE_CHANGE_CONFIG; NUL-terminated
+    // strings alive for the call, the dependencies with two NULs;
+    // SERVICE_NO_CHANGE and null strings leave everything else as it is.
     unsafe {
         ChangeServiceConfigW(
             service.0,
             ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE),
             SERVICE_START_TYPE(SERVICE_NO_CHANGE),
             SERVICE_ERROR(SERVICE_NO_CHANGE),
-            PCWSTR(path.as_ptr()),
+            string(&path),
             PCWSTR::null(),
             None,
-            PCWSTR::null(),
+            string(&dependencies),
             PCWSTR::null(),
             PCWSTR::null(),
             PCWSTR::null(),
@@ -755,6 +781,16 @@ mod tests {
         assert!(m.stopping().is_some());
         let s = m.stopped(3).unwrap();
         assert_eq!((s.exit_code, s.specific_exit_code), (ERROR_SERVICE_SPECIFIC_ERROR, 3));
+    }
+
+    #[test]
+    fn a_list_of_strings_ends_with_two_nuls() {
+        let list = |s: &[&str]| {
+            String::from_utf16(&multi_string(&s.iter().map(|s| s.to_string()).collect::<Vec<_>>())).unwrap()
+        };
+        assert_eq!(list(&["CryptSvc"]), "CryptSvc\0\0");
+        assert_eq!(list(&["CryptSvc", "", "RpcSs"]), "CryptSvc\0RpcSs\0\0");
+        assert_eq!(list(&[]), "\0\0");
     }
 
     #[test]

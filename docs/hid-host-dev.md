@@ -952,6 +952,11 @@ own prompt.
   - Install first creates the data folder or secures the existing one, so that no
     other account can create the folder in the meantime.
   - Each copy is read back and compared before it replaces the old file.
+  - The service depends on Windows' Cryptographic Services (`CryptSvc`), which it
+    needs to check firmware files. A service that an earlier version added gets
+    this dependency with its next update. If Cryptographic Services are disabled,
+    the tool removes the dependency and starts the service without them. The
+    service then cannot use the firmware of Windows drivers.
   - A failed step undoes what the run did.
 - **Remove**: the tool stops the service, deletes it and deletes the service folder.
 - `--remove-data` also deletes `%ProgramData%\BlueCaster` and the

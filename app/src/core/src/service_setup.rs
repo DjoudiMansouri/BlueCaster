@@ -609,6 +609,8 @@ pub trait Scm {
     fn command_line(&self) -> io::Result<Option<String>>;
     fn create(&self, config: &InstallConfig) -> io::Result<()>;
     fn set_command_line(&self, command_line: &str) -> io::Result<()>;
+    /// The services that Windows starts before this one
+    fn set_dependencies(&self, dependencies: &[&str]) -> io::Result<()>;
     fn start(&self) -> io::Result<()>;
     /// Stops and waits; false: there is no service
     fn stop(&self) -> io::Result<bool>;
@@ -633,6 +635,10 @@ impl Scm for RealScm {
     }
     fn set_command_line(&self, command_line: &str) -> io::Result<()> {
         win_sys::service::set_command_line(ipc::access::SERVICE_NAME, command_line)
+    }
+    fn set_dependencies(&self, dependencies: &[&str]) -> io::Result<()> {
+        let dependencies: Vec<String> = dependencies.iter().map(|d| d.to_string()).collect();
+        win_sys::service::set_dependencies(ipc::access::SERVICE_NAME, &dependencies)
     }
     fn start(&self) -> io::Result<()> {
         win_sys::service::start(ipc::access::SERVICE_NAME)
@@ -865,7 +871,10 @@ impl Setup<'_> {
             }
         };
         (self.say)(if created { "the service was registered" } else { "the service now runs from its folder" });
-        if let Err(e) = self.scm.start() {
+        if !created {
+            self.add_dependencies();
+        }
+        if let Err(e) = self.start() {
             if created {
                 let _ = self.scm.delete();
                 (self.say)("the service was deleted again");
@@ -883,6 +892,32 @@ impl Setup<'_> {
         committed.finish();
         (self.say)("the service was started");
         Ok(())
+    }
+
+    /// A service that an earlier version registered gets the dependencies of
+    /// a new one. Without them it still works, but may start too early to
+    /// use a driver's firmware.
+    fn add_dependencies(&self) {
+        if let Err(e) = self.scm.set_dependencies(crate::service_host::DEPENDENCIES) {
+            (self.say)(&format!("the services to start first were not set: {}", io_kind(&e)));
+        }
+    }
+
+    /// Starts the service with its new files. If what it depends on does not
+    /// start (someone disabled it), the service runs without: it cannot use
+    /// the firmware of Windows drivers then, but does everything else.
+    fn start(&self) -> io::Result<()> {
+        const DISABLED: i32 = 1058;
+        const DEPENDENCY_FAILED: i32 = 1068;
+        const DEPENDENCY_DELETED: i32 = 1075;
+        match self.scm.start() {
+            Err(e) if matches!(e.raw_os_error(), Some(DISABLED | DEPENDENCY_FAILED | DEPENDENCY_DELETED)) => {
+                self.scm.set_dependencies(&[])?;
+                (self.say)("Cryptographic Services did not start, so the service starts without them");
+                self.scm.start()
+            }
+            r => r,
+        }
     }
 
     pub fn update(&self) -> Result<(), Failure> {
@@ -906,7 +941,8 @@ impl Setup<'_> {
             let _ = self.scm.start();
             return Err(fail(EXIT_SERVICE_FAILED, io_kind(&e)));
         }
-        if let Err(e) = self.scm.start() {
+        self.add_dependencies();
+        if let Err(e) = self.start() {
             if old != wanted {
                 let _ = self.scm.set_command_line(&old);
             }
@@ -1275,6 +1311,8 @@ mod tests {
         command_line: RefCell<Option<String>>,
         calls: RefCell<Vec<String>>,
         fail_start: bool,
+        /// Starts only without dependencies
+        fail_dependency: bool,
         fail_create: bool,
     }
 
@@ -1295,8 +1333,15 @@ mod tests {
             *self.command_line.borrow_mut() = Some(c.into());
             Ok(())
         }
+        fn set_dependencies(&self, d: &[&str]) -> io::Result<()> {
+            self.calls.borrow_mut().push(format!("after [{}]", d.join(", ")));
+            Ok(())
+        }
         fn start(&self) -> io::Result<()> {
             self.calls.borrow_mut().push("start".into());
+            if self.fail_dependency && !self.calls.borrow().iter().any(|c| c == "after []") {
+                return Err(io::Error::from_raw_os_error(1068));
+            }
             if self.fail_start { Err(io::Error::from_raw_os_error(1053)) } else { Ok(()) }
         }
         fn stop(&self) -> io::Result<bool> {
@@ -1557,6 +1602,22 @@ mod tests {
         assert!(elsewhere.join("driver").is_dir());
     }
 
+    /// Cryptographic Services come first for a new service and for one that
+    /// is updated. Where they are disabled, the service runs without them.
+    #[test]
+    fn the_service_starts_after_what_it_needs() {
+        let config = crate::service_host::install_config(Path::new(r"C:\x\bluecaster-core.exe"));
+        assert_eq!(config.dependencies, ["CryptSvc"]);
+        let v = FakeVerifier(Signature::Unsigned);
+        let scm = FakeScm { fail_dependency: true, ..Default::default() };
+        let d = Dirs::new("depends");
+        setup(&d, &scm, &v, Policy::Unchecked).install().unwrap();
+        assert_eq!(*scm.calls.borrow(), ["create", "start", "after []", "start"]);
+        scm.calls.borrow_mut().clear();
+        setup(&d, &scm, &v, Policy::Unchecked).update().unwrap();
+        assert_eq!(*scm.calls.borrow(), ["stop", "after [CryptSvc]", "start", "after []", "start"]);
+    }
+
     /// No test here changes a driver
     struct NoAdapters;
     impl Adapters for NoAdapters {
@@ -1679,7 +1740,7 @@ mod tests {
         let calls = scm.calls.borrow();
         assert_eq!(calls[0], "stop");
         assert!(calls[1].starts_with("set \"") && calls[1].contains("BlueCaster Service"), "{calls:?}");
-        assert_eq!(calls[2], "start");
+        assert_eq!(calls[2..], ["after [CryptSvc]", "start"]);
     }
 
     #[test]
@@ -1719,13 +1780,17 @@ mod tests {
         let e = setup(&d, &scm2, &v, Policy::Unchecked).update().unwrap_err();
         assert_eq!(e.code, EXIT_SERVICE_FAILED);
         assert_eq!(read(d.dst().join("bluecaster-core.exe")), "core v2", "the old files are back");
-        assert_eq!(*scm2.calls.borrow(), ["stop", "start", "start"], "and the old service is tried again");
+        assert_eq!(
+            *scm2.calls.borrow(),
+            ["stop", "after [CryptSvc]", "start", "start"],
+            "and the old service is tried again"
+        );
         assert!(leftovers(&d.dst()).is_empty(), "{:?}", leftovers(&d.dst()));
         // Now it starts
         let scm3 = FakeScm { command_line: RefCell::new(scm.command_line.borrow().clone()), ..Default::default() };
         setup(&d, &scm3, &v, Policy::Unchecked).update().unwrap();
         assert_eq!(read(d.dst().join("bluecaster-core.exe")), "core v3");
-        assert_eq!(*scm3.calls.borrow(), ["stop", "start"]);
+        assert_eq!(*scm3.calls.borrow(), ["stop", "after [CryptSvc]", "start"]);
         assert!(leftovers(&d.dst()).is_empty());
     }
 

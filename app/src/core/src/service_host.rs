@@ -81,6 +81,11 @@ pub const EXIT_NOT_A_SERVICE: i32 = 1063;
 pub const REQUIRED_PRIVILEGES: &[&str] =
     &["SeTcbPrivilege", "SeAssignPrimaryTokenPrivilege", "SeIncreaseQuotaPrivilege", "SeChangeNotifyPrivilege"];
 
+/// Windows starts these first. Cryptographic Services: they answer whether a
+/// signed driver package lists a firmware file, and the service reads such
+/// files as soon as it runs.
+pub const DEPENDENCIES: &[&str] = &["CryptSvc"];
+
 /// In services.msc. Not in app/lang: services.msc shows one description
 /// for every user, so it stays in English.
 pub const DESCRIPTION: &str =
@@ -96,6 +101,7 @@ pub fn install_config(exe: &Path) -> InstallConfig {
         command_line: format!("\"{}\" {SERVICE_ARG}", exe.display()),
         // Keyboards and mice are wanted on the sign-in screen: not delayed
         delayed_start: false,
+        dependencies: DEPENDENCIES.iter().map(|d| d.to_string()).collect(),
         sid_type: win_sys::service::SID_TYPE_UNRESTRICTED,
         privileges: REQUIRED_PRIVILEGES.iter().map(|p| p.to_string()).collect(),
         // The only keyboard may depend on it: back within seconds

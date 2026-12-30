@@ -21,14 +21,14 @@ pub(crate) fn use_signed_firmware() {
 }
 
 #[cfg(windows)]
-fn signed_firmware(path: &std::path::Path) -> Option<Vec<u8>> {
+fn signed_firmware(path: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
     match win_sys::catalog::read_signed(path) {
-        Ok(Some(data)) => Some(data),
-        Ok(None) => std::fs::read(path).ok().filter(|d| bluecaster_core::firmware::is_download(d)),
-        Err(e) => {
-            tracing::warn!("driver files: the signature of one cannot be checked ({})", e.kind());
-            None
-        }
+        Ok(Some(data)) => Ok(Some(data)),
+        // Known without Windows
+        unsigned => match std::fs::read(path).ok().filter(|d| bluecaster_core::firmware::is_download(d)) {
+            Some(data) => Ok(Some(data)),
+            None => unsigned,
+        },
     }
 }
 
@@ -102,11 +102,11 @@ mod firmware_tests {
                 if !["sys", "dat", "bin", "hcd"].contains(&kind.as_str()) {
                     continue;
                 }
-                assert!(signed_firmware(&file).is_some(), "{}", file.display());
+                assert!(signed_firmware(&file).unwrap().is_some(), "{}", file.display());
                 let mut data = std::fs::read(&file).unwrap();
                 data.push(1);
                 std::fs::write(&copy, &data).unwrap();
-                assert!(signed_firmware(&copy).is_none(), "{}", file.display());
+                assert!(signed_firmware(&copy).unwrap().is_none(), "{}", file.display());
                 found += 1;
             }
         }

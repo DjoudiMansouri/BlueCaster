@@ -8,7 +8,9 @@
 //! WinUSB, and those outside the driver store may stay after the package
 //! itself was removed (issue #86). Callers check the content themselves.
 
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::inf::{self, Inf};
@@ -17,8 +19,9 @@ use crate::inf::{self, Inf};
 /// core's diagnostics and verbose logging match on bt_host targets)
 const LOG_TARGET: &str = "bt_host::driver_files";
 
-/// Reads a driver's file; None: it is not to be used
-type Read = fn(&Path) -> Option<Vec<u8>>;
+/// Reads a driver's file; None: it is not to be used. An error is no answer:
+/// the same file may be fine later.
+type Read = fn(&Path) -> io::Result<Option<Vec<u8>>>;
 
 static READ: OnceLock<Read> = OnceLock::new();
 
@@ -33,12 +36,33 @@ pub fn use_only(read: Read) {
 
 /// The content of a driver's file, if it is to be used ([`use_only`])
 pub(crate) fn read(path: &Path) -> Option<Vec<u8>> {
+    try_read(path).ok().flatten()
+}
+
+/// [`read`], for who keeps the answer: an error is not one to keep
+pub(crate) fn try_read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     read_with(path, READ.get().copied())
 }
 
-fn read_with(path: &Path, read: Option<Read>) -> Option<Vec<u8>> {
-    let Some(read) = read else { return std::fs::read(path).ok() };
-    let data = read(path);
+fn read_with(path: &Path, read: Option<Read>) -> io::Result<Option<Vec<u8>>> {
+    let Some(read) = read else { return std::fs::read(path).map(Some) };
+    // Said once until it works again: the screens ask often
+    static FAILED: AtomicBool = AtomicBool::new(false);
+    let data = match read(path) {
+        Ok(data) => data,
+        Err(e) => {
+            if e.kind() != io::ErrorKind::NotFound && !FAILED.swap(true, Ordering::Relaxed) {
+                tracing::warn!(
+                    target: LOG_TARGET,
+                    "driver files: whether one is to be used cannot be checked now ({}, {:?})",
+                    e.kind(),
+                    e.raw_os_error()
+                );
+            }
+            return Err(e);
+        }
+    };
+    FAILED.store(false, Ordering::Relaxed);
     if data.is_none() && path.is_file() {
         // Said once per file: the screens ask often
         static SKIPPED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -52,7 +76,7 @@ fn read_with(path: &Path, read: Option<Read>) -> Option<Vec<u8>> {
             );
         }
     }
-    data
+    Ok(data)
 }
 
 /// The file at `path` for a reader that takes a path only (BTstack's Realtek
@@ -67,7 +91,7 @@ fn path_with(path: &Path, dir: &Path, read: Option<Read>) -> Option<PathBuf> {
     if read.is_none() || path.starts_with(dir) {
         return Some(path.to_path_buf());
     }
-    let data = read_with(path, read)?;
+    let data = read_with(path, read).ok()??;
     let copy = dir.join("driver-copy").join(path.file_name()?);
     let written = std::fs::create_dir_all(copy.parent()?).and_then(|()| std::fs::write(&copy, data));
     if let Err(e) = written {
@@ -388,10 +412,10 @@ mod tests {
         std::fs::write(&good, b"signed").unwrap();
         std::fs::write(&bad, b"planted").unwrap();
         std::fs::write(&own, b"the user's").unwrap();
-        let only: Read = |p| std::fs::read(p).ok().filter(|d| d == b"signed");
-        assert_eq!(read_with(&bad, None).as_deref(), Some(&b"planted"[..]));
-        assert_eq!(read_with(&good, Some(only)).as_deref(), Some(&b"signed"[..]));
-        assert_eq!(read_with(&bad, Some(only)), None);
+        let only: Read = |p| std::fs::read(p).map(|d| Some(d).filter(|d| d == b"signed"));
+        assert_eq!(read_with(&bad, None).unwrap().as_deref(), Some(&b"planted"[..]));
+        assert_eq!(read_with(&good, Some(only)).unwrap().as_deref(), Some(&b"signed"[..]));
+        assert_eq!(read_with(&bad, Some(only)).unwrap(), None);
 
         // A reader of paths gets the checked content, not the file
         assert_eq!(path_with(&bad, &dir, None).as_ref(), Some(&bad));

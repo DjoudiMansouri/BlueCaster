@@ -13,7 +13,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Mutex;
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError, HWND, WIN32_ERROR};
 use windows::Win32::Security::Cryptography::Catalog::{
     CATALOG_INFO, CryptCATAdminAcquireContext2, CryptCATAdminEnumCatalogFromHash, CryptCATAdminReleaseCatalogContext,
     CryptCATAdminReleaseContext, CryptCATCatalogInfoFromContext,
@@ -42,6 +42,8 @@ static VOUCHED: Mutex<Option<HashSet<Vec<u8>>>> = Mutex::new(None);
 /// lists it; None for a file that none lists. A program (PE) is returned
 /// without its own signature, which no hash covers. It has to be the end of
 /// the file, and a file that only begins as a program does is refused.
+/// An error: the file or the catalogs could not be read, which says nothing
+/// about the file.
 pub fn read_signed(path: &Path) -> io::Result<Option<Vec<u8>>> {
     use std::io::Read;
     let mut data = Vec::new();
@@ -172,7 +174,8 @@ impl Drop for Admin {
     }
 }
 
-/// Whether a catalog whose signature Windows trusts holds `hash`
+/// Whether a catalog whose signature Windows trusts holds `hash`. An error
+/// is no answer: the Cryptographic Services may not run yet.
 fn in_catalog(algorithm: PCWSTR, hash: &[u8]) -> io::Result<bool> {
     let mut admin = 0isize;
     // SAFETY: the out pointer, the GUID and the constant string live for the
@@ -181,18 +184,25 @@ fn in_catalog(algorithm: PCWSTR, hash: &[u8]) -> io::Result<bool> {
         .map_err(io::Error::other)?;
     let admin = Admin(admin);
     let mut catalog = 0isize;
+    let mut unknown = None;
     loop {
         let mut previous = catalog;
         // SAFETY: an open context and the hash; `previous` is the last
         // catalog context (closed by the call) or 0
         catalog = unsafe { CryptCATAdminEnumCatalogFromHash(admin.0, hash, None, Some(&mut previous)) };
         if catalog == 0 {
-            return Ok(false);
+            // SAFETY: the last error of the call just made
+            no_more(unsafe { GetLastError() })?;
+            return unknown.map_or(Ok(false), Err);
         }
         let mut info = CATALOG_INFO { cbStruct: size_of::<CATALOG_INFO>() as u32, ..Default::default() };
         // SAFETY: the catalog context just returned; the structure has its size
-        let named = unsafe { CryptCATCatalogInfoFromContext(catalog, &mut info, 0) }.is_ok();
-        if named && verify(&admin, &info, hash) {
+        let named = unsafe { CryptCATCatalogInfoFromContext(catalog, &mut info, 0) }.map_err(io::Error::other);
+        let vouches = named.and_then(|()| verify(&admin, &info, hash)).unwrap_or_else(|e| {
+            unknown = Some(e);
+            false
+        });
+        if vouches {
             // SAFETY: the catalog context, not used after this
             unsafe {
                 let _ = CryptCATAdminReleaseCatalogContext(admin.0, catalog, 0);
@@ -202,8 +212,30 @@ fn in_catalog(algorithm: PCWSTR, hash: &[u8]) -> io::Result<bool> {
     }
 }
 
+/// What the end of the list of catalogs means: that no other one has the
+/// hash, or that they could not be asked
+fn no_more(e: WIN32_ERROR) -> io::Result<()> {
+    if e == ERROR_NOT_FOUND { Ok(()) } else { Err(io::Error::from_raw_os_error(e.0 as i32)) }
+}
+
+/// Windows' answer about a signature. Only what says that it is not valid
+/// or not trusted is a no.
+fn trusted(status: i32) -> io::Result<bool> {
+    const TRUST_E_BAD_DIGEST: u32 = 0x8009_6010;
+    // TRUST_E_* and CERT_E_*
+    const FACILITY_CERT: u32 = 0x800B;
+    // Could not be checked, though of that group
+    const TRUST_E_PROVIDER_UNKNOWN: u32 = 0x800B_0001;
+    match status as u32 {
+        0 => Ok(true),
+        TRUST_E_BAD_DIGEST => Ok(false),
+        s if s >> 16 == FACILITY_CERT && s != TRUST_E_PROVIDER_UNKNOWN => Ok(false),
+        _ => Err(io::Error::from_raw_os_error(status)),
+    }
+}
+
 /// Whether the catalog's signature is valid and trusted, and covers `hash`
-fn verify(admin: &Admin, catalog: &CATALOG_INFO, hash: &[u8]) -> bool {
+fn verify(admin: &Admin, catalog: &CATALOG_INFO, hash: &[u8]) -> io::Result<bool> {
     let tag: Vec<u16> = hash.iter().flat_map(|b| format!("{b:02X}").into_bytes()).map(u16::from).chain([0]).collect();
     let mut hash = hash.to_vec();
     let mut info = WINTRUST_CATALOG_INFO {
@@ -230,12 +262,13 @@ fn verify(admin: &Admin, catalog: &CATALOG_INFO, hash: &[u8]) -> bool {
     let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
     // SAFETY: `data`, `info` and what they point to live for both calls; no
     // window (no UI). The second closes the state the first opened.
-    unsafe {
+    let result = unsafe {
         let result = WinVerifyTrust(HWND(-1isize as *mut _), &mut action, (&raw mut data).cast());
         data.dwStateAction = WTD_STATEACTION_CLOSE;
         WinVerifyTrust(HWND(-1isize as *mut _), &mut action, (&raw mut data).cast());
-        result == 0
-    }
+        result
+    };
+    trusted(result)
 }
 
 #[cfg(test)]
@@ -422,9 +455,30 @@ mod tests {
             Some((admin, info, h))
         };
         let (admin, info, h) = store_files().iter().find_map(signed).expect("a SHA-256 catalog");
-        assert!(verify(&admin, &info, &h));
+        assert!(verify(&admin, &info, &h).unwrap());
         let mut other = h.clone();
         other[0] ^= 1;
-        assert!(!verify(&admin, &info, &other));
+        assert!(!verify(&admin, &info, &other).unwrap());
+    }
+
+    /// A lookup that failed is not the answer "in no catalog"
+    #[test]
+    fn a_failed_lookup_is_an_error() {
+        assert!(no_more(ERROR_NOT_FOUND).is_ok());
+        // Access denied, the RPC server is unavailable, no service
+        for code in [5, 1722, 1062] {
+            assert_eq!(no_more(WIN32_ERROR(code)).unwrap_err().raw_os_error(), Some(code as i32));
+        }
+        // No algorithm makes such a hash
+        assert!(in_catalog(w!("SHA256"), &[7; 5]).is_err());
+        assert!(trusted(0).unwrap());
+        // No signature, not trusted, another root, another content
+        for status in [0x800B_0100u32, 0x800B_0004, 0x800B_0109, 0x8009_6010] {
+            assert!(!trusted(status as i32).unwrap());
+        }
+        // The system could not check it, the catalog could not be read
+        for status in [0x8009_6001u32, 0x8009_2003, 0x8007_06BA, 0x800B_0001] {
+            assert!(trusted(status as i32).is_err());
+        }
     }
 }
