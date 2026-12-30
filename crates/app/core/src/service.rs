@@ -2881,14 +2881,14 @@ impl Inner {
     /// of the running stack's CSIP and those kept with the bonds
     pub fn known_le_sets(&self, host: Option<&dyn Host>) -> crate::le_sets::KnownSets {
         let dir = &self.opts.config_dir;
-        let mut sets = crate::le_sets::KnownSets::of(crate::le_sets::load(dir));
-        for members in bt_store::le_sets::stored_sets(&crate::paths::pairing_dir(dir)) {
-            sets.add(members.iter().map(bt_api::addr_str), None);
-        }
-        for (id, members) in host.map(|h| h.le_known_sets()).unwrap_or_default() {
-            sets.add(members.iter().map(bt_api::addr_str), Some(id));
-        }
-        sets
+        let texts = |members: &[[u8; 6]]| members.iter().map(bt_api::addr_str).collect::<Vec<_>>();
+        let bonds = bt_store::le_sets::stored_sets(&crate::paths::pairing_dir(dir));
+        let stack = host.map(|h| h.le_known_sets()).unwrap_or_default();
+        crate::le_sets::KnownSets::known(
+            crate::le_sets::load(dir),
+            bonds.iter().map(|m| texts(m)).collect(),
+            stack.iter().map(|(id, m)| (*id, texts(m))).collect(),
+        )
     }
 
     /// An LE Audio stream started: the coordinated set of its devices (its
@@ -2902,22 +2902,10 @@ impl Inner {
             true => host.le_devices().into_iter().filter(|d| streamed.contains(&d.id)).map(|d| d.addr.addr).collect(),
             false => Vec::new(),
         };
-        let mut members: Vec<String> = Vec::new();
-        for (_, set) in host.le_known_sets() {
-            if set.iter().any(|a| addrs.contains(a) || a == device) {
-                members.extend(set.iter().map(bt_api::addr_str));
-            }
-        }
-        if members.is_empty() {
-            return;
-        }
-        // Asked for under another address (an RPA before the bond): that
-        // one is the set's too
-        let asked = bt_api::addr_str(device);
-        if !members.iter().any(|m| m.eq_ignore_ascii_case(&asked)) {
-            members.push(asked);
-        }
-        match crate::le_sets::remember(&self.opts.config_dir, &members) {
+        let sets: Vec<Vec<[u8; 6]>> = host.le_known_sets().into_iter().map(|(_, set)| set).collect();
+        let Some(members) = learned_set(&sets, device, &addrs) else { return };
+        let sets: Vec<Vec<String>> = sets.iter().map(|s| s.iter().map(bt_api::addr_str).collect()).collect();
+        match crate::le_sets::remember(&self.opts.config_dir, &members, &sets) {
             Ok(true) => tracing::info!("LE Audio: coordinated set of {} members kept with the device", members.len()),
             Ok(false) => {}
             Err(e) => tracing::warn!("LE Audio: cannot keep the coordinated set: {e}"),
@@ -3032,6 +3020,23 @@ fn next_attempt(failure: InitFailure, attempt: u32, attempts: u32, port_reset: b
     } else {
         NextAttempt::AfterPortReset
     }
+}
+
+/// The members of the coordinated set a stream ran on, out of the stack's
+/// `sets`: the one with the `device` asked for, else the one with the
+/// `streamed` devices (none when those are in several). None: no set.
+fn learned_set(sets: &[Vec<[u8; 6]>], device: &[u8; 6], streamed: &[[u8; 6]]) -> Option<Vec<String>> {
+    let texts = |set: &[[u8; 6]]| set.iter().map(bt_api::addr_str).collect::<Vec<_>>();
+    if let Some(set) = sets.iter().find(|s| s.contains(device)) {
+        return Some(texts(set));
+    }
+    let mut with = sets.iter().filter(|s| s.iter().any(|a| streamed.contains(a)));
+    let set = with.next().filter(|_| with.next().is_none())?;
+    // Asked for under another address (an RPA before the bond): that one is
+    // the set's too
+    let mut members = texts(set);
+    members.push(bt_api::addr_str(device));
+    Some(members)
 }
 
 /// The error of a stack that did not start. A firmware loader's failure
@@ -6329,6 +6334,20 @@ mod tests {
         );
         assert_eq!(found, 5);
         assert!(list.iter().all(|d| d.le_audio && d.audio && d.class_of_device == 0));
+    }
+
+    #[test]
+    fn a_stream_teaches_the_set_of_its_device_alone() {
+        const PRIVATE: [u8; 6] = [0x5A, 0, 0, 0, 0, 9];
+        let a = |n: u8| [0xC0, 0, 0, 0, 0, n];
+        let text = |addrs: &[[u8; 6]]| Some(addrs.iter().map(bt_api::addr_str).collect::<Vec<_>>());
+        // 1 left 2 for 3
+        let sets = [vec![a(1), a(3)], vec![a(2)]];
+        assert_eq!(learned_set(&sets, &a(1), &[a(1), a(2)]), text(&[a(1), a(3)]));
+        assert_eq!(learned_set(&sets, &a(2), &[]), text(&[a(2)]));
+        assert_eq!(learned_set(&sets, &PRIVATE, &[a(3), a(1)]), text(&[a(1), a(3), PRIVATE]));
+        assert_eq!(learned_set(&sets, &PRIVATE, &[a(1), a(2)]), None, "whose address it is, is not known");
+        assert_eq!(learned_set(&sets, &a(7), &[]), None);
     }
 
     fn no_sets() -> crate::le_sets::KnownSets {

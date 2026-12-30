@@ -2193,7 +2193,7 @@ fn merge_le_set_entries(
         }
         // Kept with the device from now on
         if let Some(group) = sets.group_of(&m.keep)
-            && let Err(e) = le_sets::remember(dir, group)
+            && let Err(e) = le_sets::remember(dir, group, sets.groups())
         {
             tracing::warn!("devices: cannot keep the coordinated set: {e}");
         }
@@ -13394,7 +13394,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         devices::save(&dir, "C0:00:00:00:00:01", "Buds").unwrap();
         devices::save_le(&dir, "C0:00:00:00:00:01", "Buds").unwrap();
-        le_sets::remember(&dir, &["C0:00:00:00:00:01".into(), "C0:00:00:00:00:02".into()]).unwrap();
+        le_sets::remember(&dir, &["C0:00:00:00:00:01".into(), "C0:00:00:00:00:02".into()], &[]).unwrap();
         let list = saved_devices(&dir, &[], &BTreeMap::new());
         // Its classic side has the one address
         assert!(!list[0].le_audio && list[0].set_addresses.is_empty());
@@ -13946,7 +13946,7 @@ mod tests {
         assert_eq!(saved_le(&state), [left, right]);
 
         // A connection learned the set
-        le_sets::remember(&dir, &[left.into(), right.into()]).unwrap();
+        le_sets::remember(&dir, &[left.into(), right.into()], &[]).unwrap();
         let mut events = state.subscribe();
         state.on_service_event(ServiceEvent::LeSetLearned);
         assert_eq!(saved_le(&state), [right]);
@@ -13990,7 +13990,7 @@ mod tests {
         std::fs::create_dir_all(paths::devices_dir(&dir)).unwrap();
         let (left, right) = ("C0:00:00:00:00:11", "C0:00:00:00:00:12");
         devices::save_le(&dir, left, "Buds").unwrap();
-        le_sets::remember(&dir, &[left.into(), right.into()]).unwrap();
+        le_sets::remember(&dir, &[left.into(), right.into()], &[]).unwrap();
         let state = state_in(&dir);
         let profile = CoreProfile {
             name: "Buds LE Audio".into(),
