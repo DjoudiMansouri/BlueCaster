@@ -1144,7 +1144,7 @@ impl Runner {
                     self.bad.started(Instant::now(), addr, central, completed);
                 }
                 if stale > 0 {
-                    tracing::debug!("dropped {stale} media packet(s) queued before the stream started");
+                    tracing::info!("dropped {stale} media packet(s) queued before the stream started");
                 }
                 self.answer(addr, |r| *r == Request::Start, done);
             }
