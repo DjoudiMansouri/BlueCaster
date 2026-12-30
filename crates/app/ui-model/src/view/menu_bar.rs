@@ -4,7 +4,8 @@
 //! the tray icon's tooltip there.
 //!
 //! The window opens and quits itself; the core does what every other row is
-//! for (tray.choose). A submenu's rows are in the menu itself.
+//! for (tray.choose). A submenu's rows are in the menu itself, below its
+//! label.
 
 use ipc::{Snapshot, StreamState, TrayItem};
 
@@ -50,7 +51,8 @@ fn add(items: &[TrayItem], rows: &mut Vec<MenuRow>) {
         match i {
             TrayItem::Item { id, label, enabled } => rows.push(item(label, false, *enabled, id)),
             TrayItem::Check { id, label, enabled, checked } => rows.push(item(label, *checked, *enabled, id)),
-            TrayItem::Submenu { items, .. } => add(items, rows),
+            // TrayModel::flat_items left none
+            TrayItem::Submenu { .. } => {}
             TrayItem::Separator => rows.push(MenuRow::Separator),
         }
     }
@@ -66,7 +68,7 @@ pub fn menu_rows(snap: Option<&Snapshot>) -> Vec<MenuRow> {
     }
     rows.push(MenuRow::Separator);
     match snap.and_then(|s| s.tray_menu.as_ref()) {
-        Some(menu) => add(&menu.items, &mut rows),
+        Some(menu) => add(&menu.flat_items(), &mut rows),
         // Without the core, or before its menu: what the window does itself
         None => {
             rows.push(item(&t("tray.open"), false, true, "open"));

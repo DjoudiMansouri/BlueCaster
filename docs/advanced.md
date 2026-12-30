@@ -434,8 +434,8 @@ The tool follows the AVDTP signaling (SET_CONFIGURATION / RECONFIGURE, and wheth
 | Codec | What is checked | Output |
 |:------|:----------------|:-------|
 | SBC, SBC XQ, FastStream, AAC, aptX, aptX HD, aptX LL, Opus, Opus 05, SSC | Full decode with the reference decoders; frame parameters vs configuration; media payload header frame count | `<prefix>.<n>.<codec>.wav` to listen to |
-| LDAC | Frame headers only (sync word, sampling rate, channel mode, frame length), frame count, bitrate. No open-source LDAC decoder exists | Report only |
-| LHDC V5 | Frame headers only (media payload header frame count, sequence numbers), bitrate. No open-source decoder exists | Report only |
+| LDAC | Frame headers only (sync word, sampling rate, channel mode, frame length), frame count, bitrate. `bluecaster_decode` has no LDAC decoder | Report only |
+| LHDC V5 | Frame headers only (media payload header frame count, sequence numbers), bitrate. `bluecaster_decode` has no LHDC V5 decoder | Report only |
 | aptX Adaptive | Its own RTP header (sample count timestamp, latency mode) and the codec packet header only. No open-source decoder exists | Report only |
 
 - `bluecaster_decode --le-audio` does the same for an LE Audio capture (LC3 over CIS).
@@ -545,7 +545,7 @@ Notes:
 
 ## A2DP Sink {#a2dp-sink}
 
-A phone or another PC streams to BlueCaster, and the audio plays on a Windows output.
+A phone or another PC streams to BlueCaster, and the audio plays on the output device you choose.
 
 - Open **Tools > Choose tools** and turn on **A2DP sink**. Then turn on **Receive audio** in **Tools > A2DP sink**.
 - For 3 minutes, other devices find the PC as an audio receiver. Pair and connect from the phone. A device that paired before can connect later while the tool is on.
@@ -607,9 +607,9 @@ From the command line: add `--sink-adapter <instance ID>` to `--a2dp-sink`. The 
 
 ## LE Audio Sink {#le-audio-sink}
 
-A phone or another PC streams to BlueCaster over LE Audio, and the audio plays on a Windows output.
+A phone or another PC streams to BlueCaster over LE Audio, and the audio plays on the output device you choose.
 
-- The adapter must support LE Audio (see [LE Audio](usage#le-audio)), and **LE Audio** must be on.
+- The adapter must support LE Audio (see [LE Audio](usage#le-audio)). The tool cannot run while sharing with Windows is set up in **Tools > Peripherals**.
 - Open **Tools > Choose tools** and turn on **LE Audio sink**. Then turn on **Receive audio** in **Tools > LE Audio sink**.
 - On the phone, pair with **BlueCaster**. The PC stays discoverable while the tool is on.
 - The codec is LC3, up to 48 kHz stereo. The phone can't use the PC's microphone.

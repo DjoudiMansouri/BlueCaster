@@ -142,6 +142,7 @@ USB 전송 계층에는 v1에서 실제 어댑터 때문에 필요했던 복구 
 BlueCaster 자체 스택(`bt-stack-host`)도 같은 USB 전송 계층을 사용합니다. Windows 밖에서는 이 스택만 사용할 수 있습니다. Windows에서는 개발용으로 환경 변수 `BLUECASTER_STACK=rust`를 지정하면 이 스택이 선택됩니다.
 
 - **Linux**: 전송 계층이 usbfs를 통해 커널의 Bluetooth 드라이버에서 어댑터를 넘겨받고, 닫을 때 어댑터를 그 드라이버에 돌려줍니다. 헤드셋 마이크는 등시성 전송을 사용합니다. BlueCaster에 포함된 `nusb` 사본에 등시성 전송 지원이 추가되어 있습니다.
+- **macOS**: 전송 계층은 IOKit을 통해 어댑터에 접근합니다. 헤드셋 마이크는 Linux에서와 마찬가지로 등시성 전송을 사용합니다. 마이크는 아직 실제 어댑터로 테스트하지 않았습니다.
 - **펌웨어**: `bt-stack`은 컨트롤러를 설정하기 전에 `bt-chips`의 칩 로더를 실행합니다. `realtek_common`이 대부분의 Realtek 칩(RTL8761B 등)을 담당합니다. 로더가 없는 Realtek 칩은 `bt-stack`이 거부합니다.
 - **패킷 순서**: 이벤트와 ACL 데이터는 서로 다른 USB 엔드포인트로 들어오므로 순서가 바뀌어 도착할 수 있습니다. `bt-engine`은 새 링크를 알리는 이벤트가 도착할 때까지 그 링크의 데이터를 보류합니다.
 - **LE Audio**: `bt-stack-host`는 LE Audio, Auracast 브로드캐스트, 보청기(ASHA) 재생도 지원합니다. LE Audio 싱크 도구도 사용할 수 있습니다. 이 부분은 아직 에뮬레이터에서만 실행해 보았습니다. `bt-engine`은 벌크 파이프로 수신한 ISO 데이터를 스트림 핸들로 구분합니다.
@@ -264,7 +265,7 @@ flowchart LR
 | `crates/transport` | `bt-hci` | 스택과 HCI 전송 계층 사이의 약속: 패킷, USB 제어 요청, 스택으로 돌아가는 경로, HCI 캡처(`.pklg`) |
 | `crates/transport` | `hci-transport` | USB를 통한 HCI("H2"): `nusb`(WinUSB, macOS의 IOKit, Linux의 usbfs) 또는 BlueCaster 자체 Windows 드라이버 사용. 가상 컨트롤러(`tools/bluecaster-emu`)로의 TCP를 통한 H4. Linux에서는 `bluecaster-hci-open`이 여는 원시 소켓을 통한 HCI. 시스템 자체 Bluetooth 스택과 어댑터를 공유하는 기능도 포함(`shared`, 실험적) |
 | `crates/transport` | `bt-chips` | HCI 초기화 전 컨트롤러 준비: 칩 로더(`bringup`), 펌웨어 찾기, 칩 프로브와 칩 스크립트, 칩 감지 |
-| `crates/transport` | `hci-socket-sys` | 커널의 Bluetooth 드라이버에서 컨트롤러를 넘겨받는 Linux 시스템 호출: 소켓 열기, 컨트롤러 끄기, 바인드. `bluecaster-hci-open`만 사용 |
+| `crates/transport` | `hci-socket-sys` | 커널의 Bluetooth 드라이버에서 컨트롤러를 넘겨받는 Linux 시스템 호출: 소켓 열기, 컨트롤러 끄기, 바인드. `bluecaster-hci-open`과 테스트 수신기 `bluecaster-sink`가 사용 |
 | `crates/transport` | `hci-open-proto` | 코어가 `bluecaster-hci-open`에 넘기는 인수와 도우미의 응답 |
 | `crates/transport` | `driver-proto` | 앱과 BlueCaster 자체 USB 드라이버가 주고받는 메시지 |
 | `crates/transport` | `driver-logic` | BlueCaster 자체 USB 드라이버가 Windows를 호출하지 않고 내리는 판단. 드라이버 키트 없이 테스트할 수 있음. 드라이버만 사용 |
@@ -751,6 +752,7 @@ AAC와 SBC는 A2DP 사양에 정의된 표준 A2DP 코덱 ID를 사용합니다.
 | `eq_presets.json` | 저장된 이퀄라이저 프리셋(모든 장치 공용) |
 | `devices\devices.txt` | 알려진 장치 |
 | `devices\le_audio_devices.txt` | LE Audio: 장치 목록의 LE Audio 항목 |
+| `devices\play_record.json` | 각 장치가 문제없이 재생한 시간(코덱 및 어댑터 모델별). 장치 보고를 요청할지 판단하는 데 쓰며 PC에만 보관됨 |
 | `devices\le_audio_sets.txt` | LE Audio: 저장된 장치의 조정 세트(구성원 주소만 저장하며, 한 쌍의 이어폰은 장치 하나로 취급) |
 | `devices\device_codecs.json` | 각 클래식 장치가 마지막으로 연결했을 때 제공한 내용 (그리고 OPPO 이어폰에 Hi-Res를 요청했는지, LE Audio 지원을 확인했는지, 제조사 설정을 바꿔도 나오지 않은 코덱이 무엇인지) |
 | `pairing\link_keys.txt` | 링크 키: v1이나 2.0.x에서 페어링한 헤드폰은 다시 페어링하지 않고 다시 연결됨 |
@@ -760,7 +762,7 @@ AAC와 SBC는 A2DP 사양에 정의된 표준 A2DP 코덱 ID를 사용합니다.
 | `adapters\driver\<instance id>.json` | BlueCaster가 드라이버를 변경한 각 어댑터의 이전 드라이버 |
 | `firmware\` | 펌웨어 파일 (`*.bin`, `*.hcd`, `ibt-*`. Intel 파일은 linux-firmware의 배치처럼 `firmware\intel\`에도 둠). 이전 버전이 설정 폴더에 그냥 두었던 파일은 이곳으로 옮겨짐 |
 | `logs\<YYYY-MM-DD>\core.log`, `ui.log`, `driver.log` | 코어, 창, 드라이버 도우미의 로그. 하루에 폴더 하나(UTC). 가려지지 않음 |
-| `hci_<date>_<time>.pklg` | 직접 시작한 HCI 캡처(진단). 페어링 키가 들어 있어 진단 패키지에는 포함되지 않음 |
+| `hci_<date>_<time>.pklg` | 직접 시작한 HCI 캡처(진단). 진단 패키지에는 오디오, 주소, 이름, 페어링 키, 키보드·마우스 입력이 가려진 캡처만 포함됨 |
 | `logs\hci\*.pklg` | HCI 캡처: 스트림이 실패하거나 연결이 끊겼을 때 기록되는 플라이트 레코더의 캡처(최신 10개) |
 | `logs\probe\` | 칩 프로브와 칩 스크립트 보고서 (최신 10개) |
 | `logs\crash\` | 충돌 보고서: 충돌마다 텍스트 파일, Windows에서는 미니덤프(`*.dmp`)도 저장 (프로그램별 최신 5개) |

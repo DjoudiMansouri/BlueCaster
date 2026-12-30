@@ -435,8 +435,8 @@ bluecaster_decode "%APPDATA%\BlueCaster\hci_20260925_120000.pklg" -o C:\temp\che
 | 코덱 | 검사 내용 | 출력 |
 |:-----|:----------|:-----|
 | SBC, SBC XQ, FastStream, AAC, aptX, aptX HD, aptX LL, Opus, Opus 05, SSC | 참조 디코더로 전체 디코딩, 프레임 파라미터와 구성 비교, 미디어 페이로드 헤더의 프레임 수 | 들어 볼 수 있는 `<prefix>.<n>.<codec>.wav` |
-| LDAC | 프레임 헤더만(동기 워드, 샘플링 속도, 채널 모드, 프레임 길이), 프레임 수, 비트레이트. 오픈 소스 LDAC 디코더는 존재하지 않음 | 보고서만 |
-| LHDC V5 | 프레임 헤더만(미디어 페이로드 헤더의 프레임 수, 시퀀스 번호), 비트레이트. 오픈 소스 디코더는 존재하지 않음 | 보고서만 |
+| LDAC | 프레임 헤더만(동기 워드, 샘플링 속도, 채널 모드, 프레임 길이), 프레임 수, 비트레이트. `bluecaster_decode`에는 LDAC 디코더가 없음 | 보고서만 |
+| LHDC V5 | 프레임 헤더만(미디어 페이로드 헤더의 프레임 수, 시퀀스 번호), 비트레이트. `bluecaster_decode`에는 LHDC V5 디코더가 없음 | 보고서만 |
 | aptX Adaptive | 자체 RTP 헤더(샘플 수 타임스탬프, 지연 모드)와 코덱 패킷 헤더만. 오픈 소스 디코더는 존재하지 않음 | 보고서만 |
 
 - `bluecaster_decode --le-audio`는 LE Audio 캡처(CIS를 통한 LC3)에 대해 같은 검사를 합니다.
@@ -452,7 +452,7 @@ bluecaster_decode "%APPDATA%\BlueCaster\hci_20260925_120000.pklg" -o C:\temp\che
 
 **진단 > 무선**은 어댑터가 링크에 대해 보고하는 채널 맵(Read AFH Channel Map)을 그립니다. 따라서 Wi-Fi가 없는 PC에서도 링크가 어디서 간섭을 받는지 볼 수 있습니다.
 
-- 빨간 채널은 어댑터 자체의 AFH가 뺀 채널입니다.
+- 빨간 채널은 어댑터 자체의 AFH가 뺀 채널입니다. RTL8761BU 어댑터에서 LHDC V5를 900 또는 1000 kbps로 고정하면, 패킷 전송이 계속 실패하는 채널도 BlueCaster가 제외합니다.
 - Wi-Fi 채널 폭의 대부분이 빨가면 탭에 그 채널 이름이 표시됩니다.
 - BlueCaster가 어댑터에 피하도록 요청한 채널(자동 또는 수동, [Wi-Fi 채널 피하기](usage#avoid-wifi) 참조)에는 테두리가 그려집니다.
 
@@ -546,7 +546,7 @@ bluecaster_decode "%APPDATA%\BlueCaster\hci_20260925_120000.pklg" -o C:\temp\che
 
 ## A2DP 싱크 {#a2dp-sink}
 
-휴대폰이나 다른 PC가 BlueCaster로 보낸 오디오를 Windows 출력 장치에서 재생합니다.
+휴대폰이나 다른 PC가 BlueCaster로 보낸 오디오를 선택한 출력 장치에서 재생합니다.
 
 - **도구 > 도구 선택**에서 **A2DP 싱크**를 켭니다. 그런 다음 **도구 > A2DP 싱크**에서 **오디오 받기**를 켭니다.
 - 켠 뒤 3분 동안 다른 장치에서 이 PC가 오디오 수신기로 검색됩니다. 휴대폰에서 페어링하고 연결하세요. 이미 페어링한 장치는 도구가 켜져 있는 동안 나중에도 연결할 수 있습니다.
@@ -608,9 +608,9 @@ flowchart LR
 
 ## LE Audio 싱크 {#le-audio-sink}
 
-휴대폰이나 다른 PC가 LE Audio로 BlueCaster에 보낸 오디오를 Windows 출력 장치에서 재생합니다.
+휴대폰이나 다른 PC가 LE Audio로 BlueCaster에 보낸 오디오를 선택한 출력 장치에서 재생합니다.
 
-- LE Audio를 지원하는 어댑터가 필요하며([LE Audio](usage#le-audio) 참조), **LE Audio**가 켜져 있어야 합니다.
+- LE Audio를 지원하는 어댑터가 필요합니다([LE Audio](usage#le-audio) 참조). **도구 > 주변 장치**에서 Windows와의 공유가 설정된 동안에는 이 도구를 사용할 수 없습니다.
 - **도구 > 도구 선택**에서 **LE Audio 싱크**를 켭니다. 그런 다음 **도구 > LE Audio 싱크**에서 **오디오 받기**를 켭니다.
 - 휴대폰에서 **BlueCaster**와 페어링하세요. 도구가 켜져 있는 동안 이 PC가 계속 검색됩니다.
 - 코덱은 LC3이며 최대 48 kHz 스테레오입니다. 휴대폰에서 PC의 마이크를 쓸 수는 없습니다.

@@ -159,9 +159,13 @@ pub struct TrayView {
     pub noise: Option<ipc::NoiseMode>,
     /// The streaming device's battery level: the icon shows it (#807)
     pub battery: Option<u8>,
-    /// The headset microphone of the device in use is muted; None: it has
-    /// none to mute
-    pub mic_muted: Option<bool>,
+    /// The headset mode of the device in use, as the window's mode buttons
+    /// show it, and whether they offer On (developer mode); None: it has
+    /// no microphone output
+    pub headset: Option<(ipc::HeadsetMicMode, bool)>,
+    /// The headphone volume (0..127); None: nothing streams, or the
+    /// headphones have not reported one
+    pub volume: Option<u8>,
     /// A stream that [`Service::request_resync`] can restart
     pub resync: bool,
     /// Who the adapter can be given to; None: no such item
@@ -2928,16 +2932,32 @@ fn tool_profile<'a>(s: &'a Snapshot, name: Option<&str>) -> Result<&'a Profile, 
         .ok_or_else(|| err("profile.not_found", "ipc.error.profile_not_found"))
 }
 
+/// The headset mode the window's mode buttons show for `p`: Off while muted,
+/// and On outside developer mode as Auto
+fn headset_shown(p: &Profile, developer: bool) -> HeadsetMic {
+    match HeadsetMic::parse(&p.headset_mic) {
+        _ if p.mic_muted => HeadsetMic::Off,
+        HeadsetMic::On if !developer => HeadsetMic::Auto,
+        m => m,
+    }
+}
+
+/// The mode button after the one that shows for `p`: Off, Auto and, in
+/// developer mode, On
+fn next_headset_mode(p: &Profile, developer: bool) -> ipc::HeadsetMicMode {
+    match headset_shown(p, developer) {
+        HeadsetMic::Off => ipc::HeadsetMicMode::Auto,
+        HeadsetMic::Auto if developer => ipc::HeadsetMicMode::On,
+        _ => ipc::HeadsetMicMode::Off,
+    }
+}
+
 /// profile.set_headset_mic: `p` with the headset mode `mode` as the window's
 /// mode buttons set it (the window's ui/input_source.rs): Off mutes a profile whose mode is
 /// Auto or On, the others set the mode and unmute. None: the mode shown is
 /// `mode` already (Off while muted; On outside developer mode shows as Auto).
 fn tool_headset_mic(p: &Profile, mode: ipc::HeadsetMicMode, developer: bool) -> Result<Option<Profile>, ErrorInfo> {
-    let shown = match HeadsetMic::parse(&p.headset_mic) {
-        _ if p.mic_muted => HeadsetMic::Off,
-        HeadsetMic::On if !developer => HeadsetMic::Auto,
-        m => m,
-    };
+    let shown = headset_shown(p, developer);
     let wanted = HeadsetMic::parse(mode.as_str());
     if wanted == shown {
         return Ok(None);
@@ -3475,7 +3495,8 @@ fn tray_view(s: &Snapshot) -> TrayView {
             streaming,
             &s.settings,
         ),
-        mic_muted: tray_mic(s),
+        headset: tray_headset(s),
+        volume: s.stream.volume.filter(|_| streaming),
         // Not over LE Audio, and a broadcast has no A2DP stream
         resync: streaming && s.stream.broadcast.is_none() && s.stream.info.as_ref().is_some_and(|i| i.le.is_none()),
         // Only Windows has a driver to change
@@ -3507,13 +3528,17 @@ fn tray_eq(s: &Snapshot) -> Option<bool> {
     set.then_some(!off)
 }
 
-/// Whether the headset microphone of the device in use is muted, where
-/// Home has its button (the window's mic_shown): its mode is Auto or On and
-/// it has an output
-fn tray_mic(s: &Snapshot) -> Option<bool> {
-    let name = s.stream.profile.as_ref().filter(|_| s.stream.state != StreamState::Idle)?;
-    let p = s.profiles.iter().find(|p| p.name == *name)?;
-    (!p.mic_device_id.is_empty() && HeadsetMic::parse(&p.headset_mic) != HeadsetMic::Off).then_some(p.mic_muted)
+/// The headset mode of the device in use and whether On is offered, where
+/// the mode buttons can change it: it has a microphone output
+fn tray_headset(s: &Snapshot) -> Option<(ipc::HeadsetMicMode, bool)> {
+    let p = profile_in_use(s).filter(|p| !p.mic_device_id.is_empty())?;
+    let developer = s.settings.developer_mode;
+    let mode = match headset_shown(p, developer) {
+        HeadsetMic::Off => ipc::HeadsetMicMode::Off,
+        HeadsetMic::Auto => ipc::HeadsetMicMode::Auto,
+        HeadsetMic::On => ipc::HeadsetMicMode::On,
+    };
+    Some((mode, developer))
 }
 
 fn unix_ms() -> u64 {
@@ -7206,6 +7231,40 @@ impl CoreState {
         }
     }
 
+    /// The headset mode of the device in use, as the window's mode buttons
+    /// (None: the next one)
+    pub(crate) fn set_headset_mic(self: &Arc<Self>, mode: Option<ipc::HeadsetMicMode>, who: &str) {
+        let developer = self.service.settings().debug_mode;
+        let change =
+            |p: &Profile| tool_headset_mic(p, mode.unwrap_or_else(|| next_headset_mode(p, developer)), developer);
+        match self.save_tool_change(None, true, change) {
+            Ok(_) => tracing::info!("{who}: headset mode"),
+            Err(e) => tracing::info!("{who}: {}", e.code),
+        }
+    }
+
+    /// The headphone volume to `volume` (0..127), while they report one
+    pub(crate) fn set_volume(&self, volume: u8, who: &str) {
+        let now = self.with_snapshot(|s| s.stream.volume.filter(|_| s.stream.state == StreamState::Streaming));
+        match now {
+            Some(now) if now == volume.min(127) => {}
+            Some(_) => {
+                tracing::info!("{who}: volume {}", volume.min(127));
+                self.request_volume(volume.min(127));
+            }
+            None => tracing::info!("{who}: no volume to change"),
+        }
+    }
+
+    /// The headphone volume up or down by `delta`, as stream.volume_step
+    pub(crate) fn step_volume(&self, delta: i16, who: &str) {
+        let stream = self.with_snapshot(|s| s.stream.clone());
+        match volume_step(&stream, delta) {
+            Ok(volume) => self.set_volume(volume, who),
+            Err(e) => tracing::info!("{who}: {}", e.code),
+        }
+    }
+
     /// Turns the equalizers of the device in use off or on, as Home's EQ
     /// button (None: the other way round)
     pub(crate) fn turn_eq(self: &Arc<Self>, on: Option<bool>, who: &str) {
@@ -7373,6 +7432,9 @@ impl CoreState {
                 self.connect_unseen(&profile, &who);
             }
             HotkeyAction::MicMute => self.mute_mic(None, &who),
+            HotkeyAction::HeadsetMode => self.set_headset_mic(None, &who),
+            HotkeyAction::VolumeUp => self.step_volume(ipc::HOTKEY_VOLUME_STEP, &who),
+            HotkeyAction::VolumeDown => self.step_volume(-ipc::HOTKEY_VOLUME_STEP, &who),
             HotkeyAction::EqToggle => self.turn_eq(None, &who),
             HotkeyAction::MuteOutput => self.mute_output(None, &who),
             HotkeyAction::OpenWindow => self.show_ui(UiPage::Main),
@@ -12902,19 +12964,21 @@ mod tests {
         let mut p = tool_test_profile();
         s.profiles = vec![p.clone()];
         let idle = tray_view(&s);
-        assert_eq!((idle.mic_muted, idle.resync, idle.adapter, idle.adapter_busy), (None, false, None, false));
+        assert_eq!((idle.headset, idle.resync, idle.adapter, idle.adapter_busy), (None, false, None, false));
         assert_eq!((idle.eq, idle.mute_output), (None, None));
         s.stream = streaming_with("AAC", 256, 44100, 16, false, None);
         s.stream.profile = Some(p.name.clone());
-        assert_eq!((tray_view(&s).mic_muted, tray_view(&s).resync), (Some(false), true));
+        use ipc::HeadsetMicMode::{Auto, Off};
+        assert_eq!((tray_view(&s).headset, tray_view(&s).resync), (Some((Auto, false)), true));
+        assert_eq!(tray_view(&s).volume, s.stream.volume);
         p.mic_muted = true;
         s.profiles = vec![p.clone()];
-        assert_eq!(tray_view(&s).mic_muted, Some(true));
-        // Off, or without an output: no microphone to mute
-        s.profiles = vec![Profile { headset_mic: "off".into(), ..p.clone() }];
-        assert_eq!(tray_view(&s).mic_muted, None);
+        assert_eq!(tray_view(&s).headset, Some((Off, false)));
+        // Off as saved shows as Off too; without an output there is no mode
+        s.profiles = vec![Profile { headset_mic: "off".into(), mic_muted: false, ..p.clone() }];
+        assert_eq!(tray_view(&s).headset, Some((Off, false)));
         s.profiles = vec![Profile { mic_device_id: String::new(), ..p }];
-        assert_eq!(tray_view(&s).mic_muted, None);
+        assert_eq!(tray_view(&s).headset, None);
         // The equalizer: only with one set, on until the device's are off
         assert_eq!(tray_view(&s).eq, None);
         let mut with_eq = tool_test_profile();
