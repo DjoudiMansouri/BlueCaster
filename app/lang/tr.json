@@ -683,6 +683,7 @@
   "ui.service.add_title": "BlueCaster hizmeti eklensin mi?",
   "ui.service.add_all_users": "Hizmet bu bilgisayarın tüm kullanıcıları için çalışır ve Windows ile birlikte başlar.",
   "ui.service.add_headphones": "Bundan sonra kulaklıklarınız hizmet üzerinden bağlanır.",
+  "ui.service.add_developer_mode": "Hizmet eklendiğinde geliştirici modu kapanır. Geliştirici modunu Ayarlar'dan yeniden açabilirsiniz.",
   "ui.service.remove_title": "BlueCaster hizmeti kaldırılsın mı?",
   "ui.service.remove_text": "Klavye ve fareler oturum açma ekranında ve yönetici pencerelerinde çalışmaz hale gelir.",
   "ui.service.unneeded": "Klavye ve fare desteği kapalı olduğundan hizmete artık gerek yok.",

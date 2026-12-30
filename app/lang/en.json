@@ -685,6 +685,7 @@
   "ui.service.add_title": "Add the BlueCaster service?",
   "ui.service.add_all_users": "The service runs for all users of this PC and starts with Windows.",
   "ui.service.add_headphones": "Your headphones then connect through the service.",
+  "ui.service.add_developer_mode": "Adding the service turns off developer mode. You can turn it back on in Settings.",
   "ui.service.remove_title": "Remove the BlueCaster service?",
   "ui.service.remove_text": "Keyboards and mice will stop working on the sign-in screen and in administrator windows.",
   "ui.service.unneeded": "Keyboard and mouse support is off, so the service is no longer needed.",

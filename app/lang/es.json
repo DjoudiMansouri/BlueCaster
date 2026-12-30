@@ -683,6 +683,7 @@
   "ui.service.add_title": "¿Añadir el servicio de BlueCaster?",
   "ui.service.add_all_users": "El servicio se ejecuta para todos los usuarios de este PC y se inicia con Windows.",
   "ui.service.add_headphones": "Después, los auriculares se conectan a través del servicio.",
+  "ui.service.add_developer_mode": "Al añadir el servicio, se desactiva el modo de desarrollador. Puede volver a activarlo en Configuración.",
   "ui.service.remove_title": "¿Quitar el servicio de BlueCaster?",
   "ui.service.remove_text": "Los teclados y ratones dejarán de funcionar en la pantalla de inicio de sesión y en las ventanas de administrador.",
   "ui.service.unneeded": "La compatibilidad con teclado y ratón está desactivada, por lo que el servicio ya no es necesario.",

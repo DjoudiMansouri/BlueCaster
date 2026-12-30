@@ -107,6 +107,16 @@ enum Ask {
     Unneeded,
 }
 
+/// What adding the service means. The service starts without developer mode
+/// (bluecaster_core::service_data), which would otherwise go off unannounced.
+fn add_text(developer: bool) -> Vec<&'static str> {
+    let mut text = vec!["ui.service.add_all_users", "ui.service.add_headphones"];
+    if developer {
+        text.push("ui.service.add_developer_mode");
+    }
+    text
+}
+
 /// Asks before adding (what the service means for this PC) or removing
 /// (deleting the service's data is off unless chosen). The dialog stays,
 /// busy, until the set-up ended, then closes however it ended; `on_end`
@@ -133,12 +143,10 @@ fn ask(ask: Ask, setup: Entity<ServiceSetup>, on_end: Rc<dyn Fn(&mut App)>, wind
             let busy = setup.read(cx).busy;
             let remove_data = *data.read(cx);
             match ask {
-                Ask::Add => div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme::S3)
-                    .child(t("ui.service.add_all_users"))
-                    .child(t("ui.service.add_headphones")),
+                Ask::Add => {
+                    let developer = app::core(cx).read(cx).snap().is_some_and(|s| s.settings.developer_mode);
+                    div().flex().flex_col().gap(theme::S3).children(add_text(developer).into_iter().map(t))
+                }
                 Ask::Remove | Ask::Unneeded => {
                     let data = data.clone();
                     let text = if ask == Ask::Unneeded { "ui.service.unneeded" } else { "ui.service.remove_text" };
@@ -431,4 +439,16 @@ pub fn newer_notice(version: &str, app: &str, cx: &App) -> impl IntoElement + us
                     .on_click(|_, _, cx| host::open_url(LINKS.releases, cx)),
             ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adding_the_service_says_that_developer_mode_goes_off() {
+        let said = |developer| add_text(developer).contains(&"ui.service.add_developer_mode");
+        assert!(said(true) && !said(false));
+        assert!(add_text(true).into_iter().all(|key| t(key) != key));
+    }
 }
