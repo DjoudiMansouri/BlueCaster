@@ -367,13 +367,17 @@ fn the_media_session_and_media_keys_go_through_the_agent() {
     host.send_media_key(Key::PlayPause, true);
     assert!(started.elapsed() < Duration::from_millis(50));
     wait_for("the key in the agent", || logged("INFO [agent] media key PlayPause: dry run, not sent") == 1);
-    // Agent killed: no player until the next agent
+    // Agent killed: no player until the next agent (which may be there
+    // before this thread looks)
+    let next = || hub.agent().is_some_and(|a| a.generation == info.generation + 1);
     kill_pid(info.pid);
-    wait_for("no player", || !media.info().session);
-    // The next agent watches again: the simulated player from its start
-    wait_for("the next agent's player", || media.info().player == PLAYER);
-    assert_eq!(hub.agent().unwrap().generation, info.generation + 1);
-    assert_eq!(media.info().state, PAUSED);
+    wait_for("no player", || !media.info().session || next());
+    // The next agent watches again: the simulated player from its start,
+    // paused (the one before played)
+    wait_for("the next agent's player", || {
+        let now = media.info();
+        next() && now.player == PLAYER && now.state == PAUSED
+    });
     let (tx, rx) = std::sync::mpsc::channel();
     media.command(OP_PLAY, 0, Box::new(move |r| tx.send(r).unwrap()));
     assert_eq!(rx.recv_timeout(WAIT).unwrap(), RESULT_SUCCESS);
