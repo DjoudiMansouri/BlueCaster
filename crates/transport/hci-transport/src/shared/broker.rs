@@ -503,7 +503,6 @@ impl Broker {
     /// hears so. Returns whether the reset repeats one that has no answer yet
     fn void_commands(&mut self, io: &mut dyn Io) -> bool {
         let is_reset = |origin: Origin, op: u16| origin == Origin::Primary && op == OP_RESET;
-        self.given_up.clear();
         self.unanswered_create = false;
         let mut repeated = self.inflight.is_some_and(|(origin, op)| is_reset(origin, op));
         for (h, _) in self.leaving.drain(..) {
@@ -515,6 +514,9 @@ impl Broker {
             if origin == Origin::Guest {
                 self.refuse_unsent(io, op);
             }
+        }
+        if !repeated {
+            self.given_up.clear();
         }
         repeated
     }
@@ -535,14 +537,18 @@ impl Broker {
     /// This host got no answer to its HCI Reset and sends it again, as a host
     /// does to an adapter that was not ready for the first one. It goes to
     /// the adapter at once: in the queue it would wait for the answer that
-    /// does not come. An adapter that was only slow answers both, and this
-    /// host gets both answers, as without sharing
+    /// does not come. An adapter that was only slow answers each of them.
+    /// This host gets the first answer only: a late one can stop BTstack's
+    /// start-up for good.
     fn repeat_reset(&mut self, io: &mut dyn Io, packet: &[u8]) {
         tracing::info!(target: "shared_radio", "no answer to HCI Reset: sent again");
         io.decided("reset repeated");
-        if let Some((Origin::Guest, op)) = self.inflight {
+        match self.inflight {
             // The first one waited behind this command, whose answer is lost
-            self.refuse_unsent(io, op);
+            Some((Origin::Guest, op)) => self.refuse_unsent(io, op),
+            // Its answer, if it still comes, is one too many
+            Some((Origin::Primary, OP_RESET)) => self.given_up.push((Origin::Internal, OP_RESET)),
+            _ => {}
         }
         self.inflight = Some((Origin::Primary, OP_RESET));
         self.sent = (self.clock)();
@@ -1375,12 +1381,18 @@ mod tests {
         // None is left over
         r.primary(&cmd(0x1001, &[]));
         assert_eq!(r.io.phy[3..], [cmd(0x1001, &[])]);
-        // One that was only slow answers each. The host's next command is on
-        // its way by then
-        r.controller(&complete(OP_RESET, 0));
-        assert_eq!(r.io.primary.last(), Some(&complete(OP_RESET, 0)));
+        // One that was only slow answers each: the host does not hear it twice
+        for _ in 0..2 {
+            r.controller(&complete(OP_RESET, 0));
+        }
+        assert_eq!(r.io.primary.len(), 1);
         r.controller(&complete(0x1001, 0));
         assert_eq!(r.io.primary.last(), Some(&complete(0x1001, 0)));
+        // The next reset has an answer of its own
+        r.primary(&reset);
+        r.controller(&complete(OP_RESET, 0));
+        assert_eq!(r.io.primary.len(), 3);
+        assert_eq!(r.io.primary.last(), Some(&complete(OP_RESET, 0)));
     }
 
     /// A chip that restarts by a command does not answer it
