@@ -1588,12 +1588,6 @@ mod tests {
         // mode on
         assert!(moved.dev_features.peripherals);
         moved.dev_features.peripherals = false;
-        // The adapter's chip and radio: it may not start without them
-        assert_eq!((moved.bt_chip_pid, moved.afh.as_str()), (0x8771, "6,11"));
-        moved.bt_chip_pid = fresh.bt_chip_pid;
-        moved.bt_chip_fw_stem.clear();
-        moved.realtek_custom_firmware = fresh.realtek_custom_firmware;
-        moved.afh.clone_from(&fresh.afh);
         assert!(!needs_admin(&moved));
         assert!(!moved.hid_host && !moved.own_driver && !moved.dev_overrides.packet_dump);
     }

@@ -502,8 +502,6 @@ fn text(data: &[u8]) -> Option<&str> {
 enum Crosses {
     /// Taken as the user has it
     Yes,
-    /// Taken only when the value passes, else as [`Crosses::No`]
-    If(fn(&Value) -> bool),
     /// Not taken: the service starts with the default
     No,
     /// An object, field by field
@@ -539,8 +537,9 @@ crossing! {
     /// its tools once an administrator turned it on. What the user chose
     /// inside it and that harms nobody crosses, without effect until then.
     ///
-    /// One exception that needs an administrator there does cross: the
-    /// adapter's chip, firmware and AFH choices.
+    /// The adapter's chip and firmware choices do not cross, because the
+    /// firmware files they name do not: the adapter would start without its
+    /// firmware. Automatic finds the chip and its driver's firmware.
     SETTINGS for Settings {
         schema_version => Crosses::Yes,
         language => Crosses::Yes,
@@ -608,16 +607,15 @@ crossing! {
         // Names pc_link's output only
         stable_device_ids => Crosses::No,
         gaia => Crosses::Yes,
-        bt_chip_pid => Crosses::Yes,
-        // Names the firmware file the service reads
-        bt_chip_fw_stem => Crosses::If(plain_file_name),
-        realtek_custom_firmware => Crosses::Yes,
+        bt_chip_pid => Crosses::No,
+        bt_chip_fw_stem => Crosses::No,
+        realtek_custom_firmware => Crosses::No,
         adapter_id => Crosses::Yes,
         adapter_way => Crosses::Yes,
         auracast_adapter_id => Crosses::Yes,
         auracast_assist_adapter_id => Crosses::Yes,
         adapter_filter => Crosses::Yes,
-        afh => Crosses::Yes,
+        afh => Crosses::No,
         // Audio sent to a host on the network
         remote_sink => Crosses::No,
         last_profile => Crosses::Yes,
@@ -704,11 +702,6 @@ crossing! {
     }
 }
 
-/// A firmware name that stays in the firmware folder
-fn plain_file_name(v: &Value) -> bool {
-    v.as_str().is_some_and(bt_chips::chips::stem_stays_in_its_folder)
-}
-
 /// `from` with only what `table` lets cross; the rest as in `defaults`
 /// (left out where a default is not written)
 fn crossed(from: &Map<String, Value>, defaults: &Map<String, Value>, table: &[(&str, Crosses)]) -> Map<String, Value> {
@@ -719,7 +712,6 @@ fn crossed(from: &Map<String, Value>, defaults: &Map<String, Value>, table: &[(&
         let default = defaults.get(*key);
         let value = match crosses {
             Crosses::Yes => mine.cloned(),
-            Crosses::If(passes) => mine.filter(|v| passes(v)).or(default).cloned(),
             Crosses::No => default.cloned(),
             Crosses::Each(fields) => match mine.and_then(Value::as_object) {
                 Some(m) => {
@@ -1123,9 +1115,6 @@ mod tests {
             volume_mixer: true,
             adapter_id: r"USB\VID_0BDA&PID_8771\1".into(),
             adapter_labels: [("00:A2:D0:00:00:01".to_owned(), "Desk".to_owned())].into(),
-            bt_chip_pid: 0x8771,
-            bt_chip_fw_stem: "rtl8761bu".into(),
-            afh: "6,11".into(),
             last_profile: "Headphones | LDAC".into(),
             hearing_aids: true,
             auto_codec: false,
@@ -1134,13 +1123,22 @@ mod tests {
         assert_eq!(moved(serde_json::to_value(&s).unwrap()), s);
     }
 
-    /// Firmware is code the adapter runs: the service reads it from its own
-    /// folder only
+    /// The firmware files stay with the user, so the adapter goes back to
+    /// Automatic: a chip chosen by hand would wait for a file that is not
+    /// there
     #[test]
-    fn a_firmware_name_that_leaves_the_folder_does_not_cross() {
+    fn a_firmware_choice_without_its_files_does_not_cross() {
         crate::os_hooks::os();
-        for name in [r"..\..\x", "../x", r"C:\Users\x", "C:x", ".."] {
-            assert_eq!(moved(serde_json::json!({ "bt_chip_fw_stem": name })).bt_chip_fw_stem, "", "{name}");
+        assert_eq!(classify("firmware/").unwrap().moved, Moved::No);
+        let chosen = [
+            serde_json::json!({"bt_chip_pid": 0x8771, "bt_chip_fw_stem": "rtl8761bu", "realtek_custom_firmware": true}),
+            serde_json::json!({"bt_chip_pid": bt_chips::chips::CUSTOM_CHIP_PID}),
+            serde_json::json!({"bt_chip_fw_stem": "rtl8723bu"}),
+        ];
+        for file in chosen {
+            let s = moved(file);
+            assert!(bt_chips::chips::is_auto_chip(s.bt_chip_pid, &s.bt_chip_fw_stem));
+            assert!(!s.realtek_custom_firmware);
         }
     }
 
@@ -1183,7 +1181,7 @@ mod tests {
                         assert_ne!(Some(&v), defaults.get(*key), "{key} is not forged");
                         v
                     }
-                    Crosses::Yes | Crosses::If(_) => continue,
+                    Crosses::Yes => continue,
                 };
                 out.insert((*key).to_owned(), value);
             }

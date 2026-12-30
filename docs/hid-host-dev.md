@@ -586,8 +586,11 @@ through the agent (group `migration`):
     commands or change pairing keys, the adapter or a cable
   - settings that this version does not know
 - The choice of tools in developer mode stays, so **Peripherals** is there again
-  once developer mode is on. The adapter's chip, firmware and AFH choices also
-  stay, because some adapters do not start without them.
+  once developer mode is on.
+- The adapter's chip, firmware and channel (AFH) choices go back to automatic.
+  The firmware files stay with the user, so an adapter with a chosen file would
+  start without firmware. An administrator can add the file and choose the chip
+  again in the service.
 - A profile whose microphone output is a `.wav` file loses that output. The
   service does not write files that a user names.
 - `SETTINGS`, `FEATURES` and `OVERRIDES` in `service_data.rs` have a row for
