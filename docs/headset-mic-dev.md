@@ -1048,6 +1048,7 @@ The other cases:
 | `cvsd-auto` | `--headset-mic auto` |
 | `lc3swb-msbc`, `lc3swb-cvsd` | `--voice-codec` picks a lower codec than the HF offers |
 | `msbc-gain` | `--mic-gain 6` |
+| `cvsd-noise-suppression` | `--mic-noise-suppression`, with synthetic speech and constant background noise instead of the tone. The speech in mic.wav must match the source. The noise in the pauses must be at least 12 dB quieter |
 | `msbc-agent`, `cvsd-agent-killed` | The microphone output runs in the session agent, and the agent is killed |
 | `msbc-pc-link`, `msbc-pc-link-agent` | A paired sending PC uses the microphone |
 
@@ -1611,7 +1612,8 @@ Easy-MIC-Booster (same author, MIT OR Apache-2.0).
   suppression, Noise gate and Compressor (left end: Off, except for Gain).
   Sliders save when let go.
 - **Emulator**: `bluecaster-emu-test voice/msbc-gain` (`--mic-gain 6`: mic.wav's
-  tone 6 dB louder). With `--mic-noise-suppression`, the steady 1.5 kHz test
-  tone is removed (as noise), so no case checks it.
+  tone 6 dB louder). Noise suppression removes the steady 1.5 kHz test tone, so
+  `voice/cvsd-noise-suppression` uses synthetic speech with constant background noise
+  (`tools/bluecaster-emu-headset/src/speech.rs`).
 - **Not verified**: real headsets (the sound of noise suppression on CVSD's
   narrow band, the gate's hold on speech), CPU on slow ARM64 machines.

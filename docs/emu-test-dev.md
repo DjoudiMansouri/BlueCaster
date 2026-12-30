@@ -162,6 +162,11 @@ BlueCaster sends:
 The headphones print the result every second in a line that starts with
 `HFP rx:`.
 
+Noise suppression would remove a steady tone, so the
+`cvsd-noise-suppression` case uses a different microphone sound: synthetic speech
+with pauses and constant background noise (`src/speech.rs`). The runner checks
+that BlueCaster keeps the speech and makes the noise in the pauses much quieter.
+
 ## The emulated phone
 
 `bluecaster-emu-phone` finds BlueCaster, pairs with it and plays audio to the
