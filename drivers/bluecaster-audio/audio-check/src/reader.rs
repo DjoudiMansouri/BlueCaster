@@ -11,11 +11,11 @@ use audio_driver_proto::rate::MAX_PPB;
 use audio_driver_proto::{
     Format, MAX_READ, MAX_TARGET_US, MAX_WRITE, PacketHeader, Status, VersionInfo, WriteHeader, Written, ioctl,
 };
-use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE, OPEN_EXISTING};
 use windows::Win32::System::IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+    CreateEventW, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL, WaitForSingleObject,
 };
 use windows::core::{HRESULT, PCWSTR, Result};
 
@@ -153,6 +153,12 @@ impl Slot {
         // SAFETY: start() used this structure.
         unsafe { GetOverlappedResult(device.0, &raw const *self.0, &mut bytes, true)? };
         Ok(bytes as usize)
+    }
+
+    /// Whether the request ends within `ms`, in whatever way
+    fn ended(&self, ms: u32) -> bool {
+        // SAFETY: the event is this slot's.
+        unsafe { WaitForSingleObject(self.0.hEvent, ms) == WAIT_OBJECT_0 }
     }
 }
 
@@ -329,6 +335,70 @@ pub fn misuse() -> std::result::Result<(), String> {
         recorder.finish()?;
     }
     println!("PASS: 200 rounds of 16 cancelled reads");
+    late_reads()
+}
+
+/// Handles that close under threads which still send reads: none of the reads
+/// may stay behind, and the closed handle must not keep the cable
+fn late_reads() -> std::result::Result<(), String> {
+    const ROUNDS: u64 = 3_000;
+    /// Reads of one thread at most
+    const MOST: usize = 200;
+    let watcher = Device::open()?;
+    let (mut stuck, mut owners, mut sent) = (0, 0, 0);
+    for round in 0..ROUNDS {
+        let device = Device::open()?;
+        // Until the handle is gone. Nothing else opens one meanwhile
+        let handle = device.0.0 as usize;
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                std::thread::spawn(move || {
+                    // Closed by the main thread
+                    let device = ManuallyDrop::new(Device(HANDLE(handle as *mut _)));
+                    let mut reads = Vec::with_capacity(MOST);
+                    while reads.len() < MOST {
+                        let (mut slot, mut buffer) = (Slot::new()?, vec![0; 4096]);
+                        // SAFETY: both live until the request is complete, or
+                        // for ever if it does not end.
+                        if unsafe { slot.start(&device, ioctl::READ, &[], buffer.as_mut_ptr(), buffer.len()) }.is_err()
+                        {
+                            break;
+                        }
+                        reads.push((slot, buffer));
+                    }
+                    let sent = reads.len();
+                    let mut stuck = 0;
+                    for (slot, buffer) in reads {
+                        if !slot.ended(2_000) {
+                            stuck += 1;
+                            std::mem::forget((slot, buffer));
+                        }
+                    }
+                    Result::Ok((sent, stuck))
+                })
+            })
+            .collect();
+        // Not at the same moment every time
+        let until = now() + 500 + round % 100 * 50;
+        while now() < until {
+            std::hint::spin_loop();
+        }
+        drop(device);
+        for thread in threads {
+            let (more, left) = thread.join().map_err(|_| "a reading thread panicked")?.map_err(|e| e.to_string())?;
+            sent += more;
+            stuck += left;
+        }
+        owners += u32::from(watcher.status()?.reader);
+    }
+    println!("{sent} reads sent");
+    if stuck > 0 || owners > 0 {
+        return Err(format!(
+            "handles that closed under reading threads left {stuck} reads and kept the cable {owners} times, \
+             in {ROUNDS} rounds"
+        ));
+    }
+    println!("PASS: {ROUNDS} handles closed under 4 threads that sent reads");
     Ok(())
 }
 

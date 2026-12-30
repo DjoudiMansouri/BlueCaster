@@ -16,11 +16,11 @@
 //! device: [`Reader`] holds the queue only while the child is started.
 
 use core::cell::UnsafeCell;
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use core::mem::size_of;
 use core::ptr::null_mut;
 use core::slice;
-use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 
 use audio_driver_proto::check::{self, Invalid};
 use audio_driver_proto::{
@@ -28,10 +28,10 @@ use audio_driver_proto::{
 };
 use wdk_sys::{
     _WDF_FILEOBJECT_CLASS, _WDF_IO_QUEUE_DISPATCH_TYPE, _WDF_TRI_STATE, GUID, NTSTATUS, PVOID, PWDFDEVICE_INIT,
-    STATUS_BUFFER_TOO_SMALL, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_DEVICE_REQUEST, STATUS_INVALID_PARAMETER,
-    STATUS_SHARING_VIOLATION, STATUS_SUCCESS, ULONG, UNICODE_STRING, WDF_DEVICE_PNP_CAPABILITIES,
-    WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_PNPPOWER_EVENT_CALLBACKS, WDFCMRESLIST, WDFDEVICE, WDFFILEOBJECT,
-    WDFQUEUE, WDFREQUEST, WDFSPINLOCK, call_unsafe_wdf_function_binding,
+    STATUS_BUFFER_TOO_SMALL, STATUS_CANCELLED, STATUS_INSUFFICIENT_RESOURCES, STATUS_INVALID_DEVICE_REQUEST,
+    STATUS_INVALID_PARAMETER, STATUS_SHARING_VIOLATION, STATUS_SUCCESS, ULONG, UNICODE_STRING,
+    WDF_DEVICE_PNP_CAPABILITIES, WDF_FILEOBJECT_CONFIG, WDF_IO_QUEUE_CONFIG, WDF_PNPPOWER_EVENT_CALLBACKS,
+    WDFCMRESLIST, WDFDEVICE, WDFFILEOBJECT, WDFQUEUE, WDFREQUEST, WDFSPINLOCK, call_unsafe_wdf_function_binding,
 };
 
 use crate::cable::Cable;
@@ -141,16 +141,23 @@ impl Reader {
         unsafe { locked(self.lock, || owns().then(act)) }
     }
 
-    /// Runs `act` if `file` has this role, which it gets if nobody has either.
-    fn claim<R>(&self, file: WDFFILEOBJECT, role: Role, act: impl FnOnce() -> R) -> Option<R> {
+    /// Runs `act` if `file` has this role, which it gets if nobody has either
+    /// and its handle is still open.
+    ///
+    /// # Safety
+    /// As [`closed`].
+    unsafe fn claim<R>(&self, file: WDFFILEOBJECT, role: Role, act: impl FnOnce() -> R) -> Option<R> {
         let (own, other) = match role {
             Role::Reads => (&self.owner, &self.writer),
             Role::Writes => (&self.writer, &self.owner),
         };
-        let file = file.cast();
-        // SAFETY: as in as_owner().
+        // SAFETY: as in as_owner(); the caller guarantees the file.
         unsafe {
             locked(self.lock, || {
+                if closed(file) {
+                    return None;
+                }
+                let file = file.cast();
                 let owner = own.load(Ordering::Acquire);
                 let free = owner.is_null() && other.load(Ordering::Acquire).is_null();
                 if free {
@@ -161,14 +168,19 @@ impl Reader {
         }
     }
 
-    /// `file` was closed. Runs `end` with what it did, if it owned the cable.
-    fn release(&self, file: WDFFILEOBJECT, end: impl FnOnce(Role)) {
+    /// `file` was closed, and gets nothing from now on. Runs `end` with what
+    /// it did, if it owned the cable.
+    ///
+    /// # Safety
+    /// `file` is a live file of the child that reads and writes.
+    unsafe fn release(&self, file: WDFFILEOBJECT, end: impl FnOnce(Role)) {
         let released = |owner: &AtomicPtr<c_void>| {
             owner.compare_exchange(file.cast(), null_mut(), Ordering::AcqRel, Ordering::Acquire).is_ok()
         };
-        // SAFETY: as in as_owner().
+        // SAFETY: as in claim().
         unsafe {
             locked(self.lock, || {
+                (*file_context(file.cast())).closed.store(true, Ordering::Release);
                 if released(&self.owner) {
                     end(Role::Reads);
                 } else if released(&self.writer) {
@@ -197,6 +209,19 @@ impl Reader {
 
     /// The oldest pending read, if there is one. At IRQL <= DISPATCH_LEVEL.
     pub fn take(&self) -> Option<Read> {
+        loop {
+            let request = self.next_request()?;
+            // SAFETY: the driver has the request, so its file is live.
+            if unsafe { closed(call_unsafe_wdf_function_binding!(WdfRequestGetFileObject, request)) } {
+                // The audio is for the next program
+                complete(request, STATUS_CANCELLED, 0);
+                continue;
+            }
+            return Read::new(request);
+        }
+    }
+
+    fn next_request(&self) -> Option<WDFREQUEST> {
         // SAFETY: as in set_queue(). A queue in the cell is live: the child
         // clears the cell before its queues go.
         let request = unsafe {
@@ -210,9 +235,23 @@ impl Reader {
                 request
             })
         };
-        if request.is_null() {
-            return None;
-        }
+        (!request.is_null()).then_some(request)
+    }
+}
+
+/// A read the driver has to complete with [`Read::finish`]
+#[must_use]
+pub struct Read {
+    request: WDFREQUEST,
+    buffer: *mut u8,
+    /// Bytes the buffer holds, header included
+    pub length: usize,
+}
+
+impl Read {
+    /// `request`: a read that is the driver's. Completes it if its buffer
+    /// cannot be used.
+    fn new(request: WDFREQUEST) -> Option<Self> {
         let (mut buffer, mut length): (PVOID, usize) = (null_mut(), 0);
         // SAFETY: the request is the driver's until it completes it; both
         // pointers are valid.
@@ -230,23 +269,12 @@ impl Reader {
             complete(request, found, 0);
             return None;
         }
-        Some(Read { request, buffer: buffer.cast(), length })
+        Some(Self { request, buffer: buffer.cast(), length })
     }
-}
 
-/// A read the driver has to complete with [`Read::finish`]
-#[must_use]
-pub struct Read {
-    request: WDFREQUEST,
-    buffer: *mut u8,
-    /// Bytes the buffer holds, header included
-    pub length: usize,
-}
-
-impl Read {
     /// Room for audio, behind the header
     pub fn audio(&self) -> *mut u8 {
-        // take() asked for a buffer that holds the header
+        // new() asked for a buffer that holds the header
         self.buffer.wrapping_add(PacketHeader::SIZE)
     }
 
@@ -273,6 +301,23 @@ struct ChildContext {
     pending: WDFQUEUE,
 }
 context!(ChildContext, CHILD_CONTEXT_INFO, child_context);
+
+/// Of every file of the child that reads and writes. WDF fills it with zeros.
+struct FileContext {
+    /// The last handle is closed. Requests that were on their way then still
+    /// come afterwards.
+    closed: AtomicBool,
+}
+context!(FileContext, FILE_CONTEXT_INFO, file_context);
+
+/// Whether the last handle of `file` is closed; also if there is no file.
+///
+/// # Safety
+/// `file` is null, or a live file of the child that reads and writes.
+unsafe fn closed(file: WDFFILEOBJECT) -> bool {
+    // SAFETY: guaranteed by the caller.
+    file.is_null() || unsafe { (*file_context(file.cast())).closed.load(Ordering::Acquire) }
+}
 
 fn string(text: &'static [u16]) -> UNICODE_STRING {
     let bytes = size_of_val(text) as u16;
@@ -341,13 +386,11 @@ unsafe fn create_child(init: &mut PWDFDEVICE_INIT, kind: Child) -> Result<WDFDEV
     let mut files = WDF_FILEOBJECT_CONFIG {
         Size: size_of::<WDF_FILEOBJECT_CONFIG>() as ULONG,
         EvtFileCleanup: Some(evt_file_cleanup),
-        // Again when no request is left: one that was on its way when the
-        // handle closed may have made it the owner after the cleanup
-        EvtFileClose: Some(evt_file_cleanup),
         AutoForwardCleanupClose: _WDF_TRI_STATE::WdfUseDefault,
         FileObjectClass: _WDF_FILEOBJECT_CLASS::WdfFileObjectWdfCannotUseFsContexts,
         ..Default::default()
     };
+    let mut file_attributes = attributes_with(&FILE_CONTEXT_INFO);
     let mut attributes = attributes_with(&CHILD_CONTEXT_INFO);
     let mut child: WDFDEVICE = null_mut();
     // SAFETY: init is valid until WdfDeviceCreate takes it over; WDF copies
@@ -360,7 +403,12 @@ unsafe fn create_child(init: &mut PWDFDEVICE_INIT, kind: Child) -> Result<WDFDEV
         call_unsafe_wdf_function_binding!(WdfDeviceInitSetCharacteristics, *init, FILE_DEVICE_SECURE_OPEN, 1);
         // The status has no queue of reads and no owner to keep
         if kind == Child::Audio {
-            call_unsafe_wdf_function_binding!(WdfDeviceInitSetFileObjectConfig, *init, &mut files, null_mut());
+            call_unsafe_wdf_function_binding!(
+                WdfDeviceInitSetFileObjectConfig,
+                *init,
+                &mut files,
+                &mut file_attributes
+            );
             call_unsafe_wdf_function_binding!(WdfDeviceInitSetPnpPowerEventCallbacks, *init, &mut callbacks);
         }
         check(call_unsafe_wdf_function_binding!(WdfDeviceCreate, init, &mut attributes, &mut child))?;
@@ -470,11 +518,8 @@ unsafe extern "C" fn evt_release_hardware(child: WDFDEVICE, _translated: WDFCMRE
     STATUS_SUCCESS
 }
 
-/// The last handle of a file closed. WDF cancels the reads it left behind.
-///
-/// This is the callback for the cleanup and for the close. A request that was
-/// on its way during the cleanup can make the file the owner once more; the
-/// close comes after all of them.
+/// The last handle of a file closed. WDF calls this first, and then cancels
+/// the reads the file has in the queues.
 unsafe extern "C" fn evt_file_cleanup(file: WDFFILEOBJECT) {
     // SAFETY: the file belongs to the child, which is live.
     unsafe {
@@ -492,18 +537,8 @@ unsafe extern "C" fn evt_file_cleanup(file: WDFFILEOBJECT) {
 unsafe extern "C" fn evt_ioctl(queue: WDFQUEUE, request: WDFREQUEST, output: usize, input: usize, code: ULONG) {
     let refused = match check::request(code, input, output) {
         Ok(()) if code == ioctl::READ => {
-            // SAFETY: the queue's device is the child; WDF keeps the request
-            // cancelable while it waits in the other queue.
-            status(unsafe {
-                let child = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
-                let file = call_unsafe_wdf_function_binding!(WdfRequestGetFileObject, request);
-                if reader_of(child).claim(file, Role::Reads, || ()).is_some() {
-                    let pending = (*child_context(child.cast())).pending;
-                    check(call_unsafe_wdf_function_binding!(WdfRequestForwardToIoQueue, request, pending))
-                } else {
-                    Err(STATUS_SHARING_VIOLATION)
-                }
-            })
+            // SAFETY: as for SET_RATE.
+            status(unsafe { read(queue, request) })
         }
         Ok(()) if code == ioctl::SET_RATE => {
             // SAFETY: the queue's device is the child, and the request is the
@@ -563,6 +598,42 @@ fn refusal(why: Invalid) -> NTSTATUS {
         Invalid::Code => STATUS_INVALID_DEVICE_REQUEST,
         Invalid::Parameter => STATUS_INVALID_PARAMETER,
         Invalid::BufferTooSmall => STATUS_BUFFER_TOO_SMALL,
+    }
+}
+
+/// Lets a read wait for audio. If this fails, the request is still the
+/// driver's.
+///
+/// # Safety
+/// `queue` belongs to the child; `request` is the driver's.
+unsafe fn read(queue: WDFQUEUE, request: WDFREQUEST) -> Result<(), NTSTATUS> {
+    /// Who holds the reference, for WDF's debugging aids
+    const HERE: &CStr = c"reader.rs";
+    // SAFETY: guaranteed by the caller. The reference keeps the file and its
+    // context while the request may already be complete.
+    unsafe {
+        let child = call_unsafe_wdf_function_binding!(WdfIoQueueGetDevice, queue);
+        let file = call_unsafe_wdf_function_binding!(WdfRequestGetFileObject, request);
+        reader_of(child).claim(file, Role::Reads, || ()).ok_or(STATUS_SHARING_VIOLATION)?;
+        let pending = (*child_context(child.cast())).pending;
+        call_unsafe_wdf_function_binding!(WdfObjectReferenceActual, file.cast(), null_mut(), 0, HERE.as_ptr());
+        // Not under the reader's lock: WDF may call evt_ioctl with the next
+        // request before this returns. WDF keeps the request cancelable while
+        // it waits.
+        let forwarded = check(call_unsafe_wdf_function_binding!(WdfRequestForwardToIoQueue, request, pending));
+        // So the handle may have closed meanwhile, and WDF may have looked for
+        // its reads before this one was in the queue
+        while closed(file) {
+            let mut late: WDFREQUEST = null_mut();
+            let found =
+                call_unsafe_wdf_function_binding!(WdfIoQueueRetrieveRequestByFileObject, pending, file, &mut late);
+            if found < 0 || late.is_null() {
+                break;
+            }
+            complete(late, STATUS_CANCELLED, 0);
+        }
+        call_unsafe_wdf_function_binding!(WdfObjectDereferenceActual, file.cast(), null_mut(), 0, HERE.as_ptr());
+        forwarded
     }
 }
 

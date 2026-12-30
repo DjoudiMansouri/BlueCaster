@@ -174,7 +174,7 @@ need someone signed in to the guest, because Windows plays silence until then.
 | `rate exclusive\|shared event\|timer <seconds> <ppm>` | As `play`, while a reader makes the cable faster by this many ppm (at most 1000, slower if negative) |
 | `status <seconds>` | Shows what every cable does, once a second. Checks that the status device refuses everything else. Needs no administrator rights |
 | `access` | Checks who may open the private devices, as Windows applies it. Needs administrator rights |
-| `misuse` | Sends requests the driver must refuse, tries a second reader or writer and a rate from another program, writes from 4 threads and cancels pending reads, 200 times each. Closes a handle 3,000 times while 4 threads still use it |
+| `misuse` | Sends requests the driver must refuse, tries a second reader or writer and a rate from another program, writes from 4 threads and cancels pending reads, 200 times each. Closes a handle 3,000 times while 4 threads still write, and 3,000 times while they still read |
 | `write <seconds> [<format> [<ppm> [play]]]` | Writes a known pattern to the microphone, from a clock that is faster than the PC's by this many ppm. Records the pattern, compares every frame and measures the delay. With `play`, also plays to the speaker, which nobody should hear |
 | `write-ends <seconds>` | Plays to the speaker and writes to the microphone for the middle third. Checks that the recording changes to the writer and back |
 | `write-hang <seconds>` | Writes to the microphone for this long while the program that plays hangs. Checks that the recording continues when the writing program leaves |
@@ -336,17 +336,26 @@ microphone, and BlueCaster's own code.
 | `cable_microphone microphone` for 30 to 60 s, recorded at 44.1, 48 and 96 kHz, with 0, 120 and −200 ppm | No break in the tone |
 | `cable_microphone speaker` for 10 s, with 0 and 250 ppm, beside `loop` | No gap. `loop` stays identical |
 | `bluecaster-driver audio-cable` with `list`, `add`, `rename`, `remove` | Works |
+| `write` for 5 minutes, 48 kHz, 16-bit, from a clock 80 ppm faster, on 2026-12-31 | All 14,400,000 frames identical in 3 runs of 4. **The fourth lost 1 packet of 10 ms** |
+| `loop` for 30 minutes, event-driven, 48 kHz, 24-bit, on 2026-12-31 | **Lost 2 packets of 10 ms in the first run and 1 in the second.** The second run was on an idle host. Each time, one processor of the VM had stalled for 16 to 83 ms |
+| `loop` for 10 minutes, timer-driven, 48 kHz, 24-bit, on 2026-12-31 | All 28,800,000 frames identical. The cable waited 3.2 s |
+| `both` for 20 s, timer-driven, 6 times, on 2026-12-31 | All frames identical in 5 runs. The sixth lost audio when all four processors stalled for 65 ms |
+| `rate` with 500 ppm, timer-driven, 60 s, 3 times, on 2026-12-31 | Within 10 ppm of the wanted value |
+| `rate` with -500 ppm, timer-driven, 60 s, on 2026-12-31 | **Failed once**: wrong speed. Not repeated with this version |
+| `write` for 30 s, 96 kHz, 24-bit, while another program plays, on 2026-12-31 | **Left out 91 ms once.** 131 ms of audio were waiting after a stall. The cable's buffer holds 171 ms in this format, and the cable leaves audio out above 128 ms |
+| The same tests the evening before, host 55 to 100 % busy | **Lost audio** in all 4 runs of `write` for 5 minutes that finished, and 0.35 s in 13 places in 30 minutes of `loop` |
 | A program without administrator rights opens the audio device | **Was allowed before protocol 2.3. Now refused** (error 5) |
 | Update the driver from protocol 2.2 to 2.3 with 2 cables, without uninstalling the old driver, then `access` | Before the update, everyone could open all 4 private devices. Afterwards, only the intended users can. The class entries were already in the registry from an earlier test |
 | `write-hang` with 5, 20 and 60 s | The recording continues after 0.11 s. **Before the fix, the recording stopped** for 4.9 s after a 5 s hang and for 20.0 s after a 20 s hang |
-| Close a handle 3,000 times while 4 threads use it (`misuse`) | No writer left behind in 6 runs. **Before the fix, 3 were left behind** in one run |
+| Close a handle 3,000 times while 4 threads write and set the rate (`misuse`) | No writer left behind in 11 runs. **Before the fix, 3 were left behind** in one run |
+| The same while 4 threads send reads | No read left behind in 4 runs. The version before this fix also passed its only run |
 
 ### Lost audio in the VM
 
-**Lost audio is now much rarer, but still happens on a busy host.** A recording
+**Lost audio is now much rarer, but still happens, even on an idle host.** A recording
 program that is late while the rest of the PC runs normally still loses packets. In
 three hours on a busy host, the loss was 0.3 s of audio. An hour on an idle host
-lost nothing. With a 3 ms period, the program has less time, so losses are more
+lost nothing, but on 2026-12-31 a run of 30 minutes on an idle host lost 10 ms. With a 3 ms period, the program has less time, so losses are more
 common. [Cable time](../../docs/virtual-audio-driver-dev.md#cable-time)
 explains why. Before the cable could wait, event-driven runs of 20 s or more often
 lost audio in the VM. No sample ever had a wrong value. Some samples arrived too
@@ -368,13 +377,14 @@ seconds earlier. Pausing the VM for 3 s stops the test with the same message, so
 whole VM probably stalled. Afterwards, the cable worked again without a restart.
 
 The VM itself stalls at times. `audio-check stalls` measures this without
-any audio. Each time, all four processors stop together.
+any audio. Often all four processors stop together, but sometimes only one does.
 
 | `stalls` | 10 ms or more | Longest |
 |---|---|---|
 | 60 s, driver not loaded, two runs | 4 and 7 times | 17 ms |
 | 70 s, while recording silence | 11 times | 85 ms; the recording lost 12 packets |
 | 70 s, while recording silence, second run | 6 times | 29 ms; the recording lost 4 packets |
+| 10 minutes on 2026-12-31, driver loaded but no audio, host idle | 308 to 318 times on each processor | 131 ms |
 
 An event-driven program has 10 ms for each packet, so the program is late when the
 VM stalls for longer. The VM also stalls without the driver.

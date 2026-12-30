@@ -713,6 +713,8 @@
   "ui.dev.silence_behind_hint": "避免音频恢复时延迟增加。从下一个串流起生效。",
   "ui.dev.low_latency_capture": "录音设备使用最短捕获周期",
   "ui.dev.low_latency_capture_hint": "音频驱动程序支持时可降低延迟。可能导致断音。从下一个串流起生效。",
+  "ui.dev.leave_bad_channels": "避开丢包的信道",
+  "ui.dev.leave_bad_channels_hint": "仅限 RTL8761BU 适配器。切换信道时可能短暂断音。从下一个串流起生效。",
   "ui.dev.media_flush_off": "发送迟到的音频而不丢弃",
   "ui.dev.media_flush_off_hint": "迟到的音频会增加延迟，并持续到音频流重新开始。下次连接耳机时生效。",
   "ui.dev.encode_at_send": "发送时编码",
