@@ -32,15 +32,15 @@ What the driver has today:
 - streams that run on the PC's clock. To match the headphones' clock, the program that
   reads the private device can make the streams up to 0.1 % faster or slower. If a
   program is late, the cable waits for it. The microphone delivers silence while nothing plays
-- a private device per cable that hands the audio to one program directly. The
+- a private device per cable that lets one program read the audio directly, or write the
+  audio that others record from the microphone. The
   contract is in the crate
   [`audio-driver-proto`](../../crates/audio/audio-driver-proto).
 
 Only SYSTEM and Administrators can open the private device.
 
 **Every signed-in user can see what a cable does.** A second private device per cable
-reports only the status, such as formats, volume and counters. This part has been
-built but never loaded.
+reports only the status, such as formats, volume and counters.
 
 **Both ends need the same sample rate.** The driver does not convert it. If the
 rates differ, the recording is silent or does not start. You can limit a cable
@@ -51,7 +51,7 @@ setting changes this.
 
 **The speaker has its own volume and mute.** Recordings from the microphone have
 that volume. The private device gets the unchanged samples and the volume as a
-number. This part has only been built, never loaded.
+number.
 
 No installer contains the driver.
 
@@ -137,7 +137,7 @@ this driver too. Build the package, then the tools with
 
 ```powershell
 .\vm.ps1 install -Driver audio       # sign, copy, add the first cable or update all
-.\vm.ps1 verifier on -Driver audio   # restarts the guest
+.\vm.ps1 verifier now -Driver audio  # Driver Verifier, until the driver is replaced
 .\vm.ps1 run 'C:\bc-test\audio\audio-check.exe play exclusive event 60'
 .\vm.ps1 run 'C:\bc-test\audio\audio-cable.exe add Second'
 .\vm.ps1 remove -Driver audio        # remove all cables and the package
@@ -153,7 +153,7 @@ test-signed package into a `driver` folder beside the tools.
 The [VM checklist](../../docs/virtual-audio-driver-dev.md#vm-checklist) lists what
 is still open.
 
-`audio-check.exe` runs over SSH. Only `compare`, `pause` and `loop` in shared mode
+`audio-check.exe` runs over SSH. Only `compare`, `pause`, `loop` and `tone` in shared mode
 need someone signed in to the guest, because Windows plays silence until then.
 
 | Command | What it does |
@@ -173,8 +173,13 @@ need someone signed in to the guest, because Windows plays silence until then.
 | `protected copy\|digital\|both` with the options of `play` | Plays a known pattern that is copy-protected in the middle, and checks that this part is silent at both ends. Up to half a second more may be silent. In shared mode, checks several players instead |
 | `rate exclusive\|shared event\|timer <seconds> <ppm>` | As `play`, while a reader makes the cable faster by this many ppm (at most 1000, slower if negative) |
 | `status <seconds>` | Shows what every cable does, once a second. Checks that the status device refuses everything else. Needs no administrator rights |
-| `misuse` | Sends requests the driver must refuse, tries a second reader and a rate from another program, and cancels pending reads 200 times |
-| `abandon` | Exits with reads pending |
+| `access` | Checks who may open the private devices, as Windows applies it. Needs administrator rights |
+| `misuse` | Sends requests the driver must refuse, tries a second reader or writer and a rate from another program, writes from 4 threads and cancels pending reads, 200 times each. Closes a handle 3,000 times while 4 threads still use it |
+| `write <seconds> [<format> [<ppm> [play]]]` | Writes a known pattern to the microphone, from a clock that is faster than the PC's by this many ppm. Records the pattern, compares every frame and measures the delay. With `play`, also plays to the speaker, which nobody should hear |
+| `write-ends <seconds>` | Plays to the speaker and writes to the microphone for the middle third. Checks that the recording changes to the writer and back |
+| `write-hang <seconds>` | Writes to the microphone for this long while the program that plays hangs. Checks that the recording continues when the writing program leaves |
+| `tone` with the options of `play` | Records the tone of `cable_microphone` (see below) and looks for breaks |
+| `abandon [write]` | Exits with reads pending, or while it owns the microphone |
 | `meter <seconds>` | Shows the loudest sample any program plays |
 | `cycle <times>` | Opens, starts, stops, resets and closes streams of every kind |
 | `stalls <seconds>` | Shows how often the PC itself stalls. Needs no audio device |
@@ -188,6 +193,19 @@ then also watches the PC, and shows whether the PC stalled just before each loss
 `loop` and `restarts` always show where Windows skipped recorded packets, and how
 late the recording program was.
 
+**BlueCaster's own code** runs in the VM through an example of the crate `audio-render`.
+The example needs no headphones. Build it, and copy `cable_microphone.exe` from
+`target\release\examples` to the guest:
+
+```powershell
+cargo build --release -p audio-render --example cable_microphone
+```
+
+- `cable_microphone microphone <seconds> [<ppm>]` writes a tone into the first cable, as
+  BlueCaster does with the headset's microphone. Start `audio-check tone` right after it.
+- `cable_microphone speaker <seconds> [<ppm>]` reads a cable as BlueCaster does. Run
+  `audio-check loop` at the same time.
+
 ## Test results
 
 Windows 11 build 26300.10251 in VMware on 2026-12-24 and 25, with the standard checks
@@ -195,8 +213,8 @@ and I/O verification of Driver Verifier on. Windows used 4 virtual processors. T
 driver caused no blue screen. The guest froze several times, even without the
 driver. See [Freezes of the guest](#freezes-of-the-guest).
 
-The results are from the newest version we have tested, commit `5c0b35143`, on
-2026-12-25. Results marked with ‡ are from the version just before it. Results marked
+Unless a section says otherwise, the results are from commit `5c0b35143`, tested on
+2026-12-25. [Protocol 2.3](#protocol-23) has the results of the newest version. Results marked with ‡ are from the version just before `5c0b35143`. Results marked
 with † are even older, from before the cable waited for late programs.
 
 Nobody was signed in to the guest. This limits what we know about shared mode;
@@ -291,6 +309,38 @@ ends at once:
   runs were identical with the previous version, and 28 of 32 with this one. All
   failures happened while the host was at least 80 % busy.
 
+### Protocol 2.3
+
+Tested on 2026-12-30, with Driver Verifier on. This was the first run of everything
+since protocol 2.0: volume and mute, the rate correction, the status device, writing to the
+microphone, and BlueCaster's own code.
+
+| Test | Result |
+|---|---|
+| `write` for 5 minutes, 48 kHz, 16-bit, from a clock 80 ppm faster | All 14,400,000 frames identical. Median delay to the recording 49 ms, of which 40 ms are the requested delay |
+| `write` for 30 minutes, 48 kHz, 16-bit, from a clock 60 ppm faster, while `loop` runs on another cable | All 86,400,000 frames identical. The correction settled at 60.1 ppm |
+| That `loop`, 48 kHz, 24-bit, 30 minutes | **Lost one packet of 10 ms.** Windows skipped it, as in the [earlier losses](#lost-audio-in-the-vm). The cable waited 11.8 s |
+| `write` for 60 s with 24-bit at 48 kHz (200 ppm, while the speaker plays) and 96 kHz, and with 16-bit at 44.1 kHz (−150 ppm, while the speaker plays) | All frames identical. In one run, up to 168 ms of audio waited after a stall |
+| `write` for 20 s, 88.2 kHz, 32-bit, while the speaker plays | **Lost audio once:** the cable waited 104 ms, and the driver dropped 109 ms. The buffer is short for this format |
+| `write-ends 15` | The recording changes to the writer and back |
+| `rate` with 1000, −1000, 100, 0 and, timer-driven, 500 ppm, 60 s each | Within 4 ppm of the wanted value |
+| `volume`, event-driven and timer-driven, and with 16 and 32 bits | Both ways out follow the volume and the mute |
+| `loop` and `compare` in all 12 formats | All frames identical, except in one timer-driven `loop` on a busy host. That format then passed 6 times |
+| `restarts`, 50 times each | Event-driven identical. Timer-driven, 3 runs of 4 identical, and 322 frames missing in the other |
+| `loop` on one cable while `rate` runs on another one, and while `status` runs | All frames identical |
+| `loop` on one cable and `write` on another, while a third is added, renamed, limited and removed | All frames identical |
+| Different volumes on two cables, one of them muted, then a driver update | Both kept |
+| Disable the device while BlueCaster's code reads or writes | Done after 42 and 55 ms, without a restart of Windows |
+| Update the driver while BlueCaster's code writes | Done without a restart of Windows. The write ends |
+| Remove a cable directly after `status` | No restart of Windows needed |
+| `cable_microphone microphone` for 30 to 60 s, recorded at 44.1, 48 and 96 kHz, with 0, 120 and −200 ppm | No break in the tone |
+| `cable_microphone speaker` for 10 s, with 0 and 250 ppm, beside `loop` | No gap. `loop` stays identical |
+| `bluecaster-driver audio-cable` with `list`, `add`, `rename`, `remove` | Works |
+| A program without administrator rights opens the audio device | **Was allowed before protocol 2.3. Now refused** (error 5) |
+| Update the driver from protocol 2.2 to 2.3 with 2 cables, without uninstalling the old driver, then `access` | Before the update, everyone could open all 4 private devices. Afterwards, only the intended users can. The class entries were already in the registry from an earlier test |
+| `write-hang` with 5, 20 and 60 s | The recording continues after 0.11 s. **Before the fix, the recording stopped** for 4.9 s after a 5 s hang and for 20.0 s after a 20 s hang |
+| Close a handle 3,000 times while 4 threads use it (`misuse`) | No writer left behind in 6 runs. **Before the fix, 3 were left behind** in one run |
+
 ### Lost audio in the VM
 
 **Lost audio is now much rarer, but still happens on a busy host.** A recording
@@ -365,8 +415,9 @@ waiting works, and what waiting cannot fix.
 - **Sleep and wake-up on a real PC.** One attempt in the VM showed no crash, but the
   test programs gave up. The [checklist](../../docs/virtual-audio-driver-dev.md#vm-checklist)
   says why the VM is not suitable.
-- **The speaker's volume and mute, the rate correction, and the status without
-  administrator rights.** All three are newer than the results above.
+- **The status for a standard user who is signed in.** `audio-check access` shows that
+  Windows allows it.
+- **BlueCaster with real headphones and a cable.** The VM has no Bluetooth adapter.
 - **Windows 10, ARM64 and a real PC.**
 
 ### Freezes of the guest
