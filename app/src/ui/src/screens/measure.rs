@@ -21,12 +21,12 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, AsyncWindowContext, Context, Div, Entity, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, WeakEntity, Window, div, px, relative,
+    AnyElement, App, AppContext as _, AsyncWindowContext, Context, Entity, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, WeakEntity, Window, div, px, relative,
 };
 use ipc::{
-    AudioDevice, CodecTestStore, MeasureAnalysis, MeasureMic, MeasureRecorder, MeasureSecondOutput, MeasureSpectrum,
-    Method, Profile, StreamState,
+    AudioDevice, MeasureAnalysis, MeasureMic, MeasureRecorder, MeasureSecondOutput, MeasureSpectrum, Method, Profile,
+    StreamState,
 };
 use test_signal::{Channels, Signal};
 use ui_model::i18n::t;
@@ -148,9 +148,6 @@ pub struct Measure {
     recorder_ms: Entity<InputState>,
     /// The last WAV saved (its path), or why it was not
     saved: Option<Result<String, String>>,
-    /// The Codec tester's results, fetched once on open; the codec block marks
-    /// known-working codecs with it (highlight only — nothing is restricted).
-    store: CodecTestStore,
 }
 
 impl Measure {
@@ -210,7 +207,6 @@ impl Measure {
             logged_at: Instant::now(),
             recorder_ms,
             saved: None,
-            store: CodecTestStore::default(),
         };
         // The form starts as the core's signal
         let task = app::request::<String>(Method::MeasureSignal, cx);
@@ -227,7 +223,6 @@ impl Measure {
         .detach();
         this.refresh_playing(cx);
         this.read_recorders(cx);
-        this.load_store(cx);
         // The microphone's state is the stream's; a device plugged in or
         // out shows in the list of recorders
         cx.observe(&app::core(cx), |this: &mut Measure, core, cx| {
@@ -1651,51 +1646,6 @@ fn diff_view(bands_hz: &[f32], d: Option<&ui_model::view::measure::Difference>, 
         .child(key_labels)
 }
 
-impl Measure {
-    /// Fetch the Codec tester store once; the codec block reads it to highlight
-    /// known-working codecs.
-    fn load_store(&self, cx: &mut Context<Self>) {
-        let task = app::request::<CodecTestStore>(Method::CodecTestStore, cx);
-        cx.spawn(async move |this: WeakEntity<Self>, cx| {
-            if let Ok(store) = task.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.store = store;
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    /// The codec picker for the streaming headphone plus the Codec tester's
-    /// highlight row, so the codec can be chosen here without opening Codecs.
-    /// Every codec the picker offers stays selectable; the tester only marks
-    /// them. A hint stands in when nothing is streaming.
-    fn codec_block(&self, cx: &mut Context<Self>) -> Div {
-        let core = app::core(cx);
-        let core = core.read(cx);
-        let body = match core.snap() {
-            Some(snap) => {
-                let entries = ui_model::profile::audio_entries(snap);
-                let streaming = (snap.stream.state != StreamState::Idle).then(|| snap.stream.profile.clone()).flatten();
-                let profile = streaming.and_then(|n| snap.profiles.iter().find(|p| p.name == n));
-                match ui_model::profile::entry_of(&entries, profile).cloned() {
-                    Some(entry) => div()
-                        .flex()
-                        .flex_col()
-                        .gap(theme::S3)
-                        .child(ui::hint(t("ui.codec_test.codec_hint"), cx))
-                        .child(crate::screens::home::codec_picker(&entry, cx))
-                        .child(crate::ui::codec_tester::rollup_row(&entry, &self.store, cx)),
-                    None => ui::hint(t("ui.codec_test.no_stream"), cx),
-                }
-            }
-            None => ui::hint(t("ui.codec_test.no_stream"), cx),
-        };
-        ui::section(t("ui.codec_test.codec_section"), None, cx).child(body)
-    }
-}
-
 impl Render for Measure {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let signal = self.signal(cx);
@@ -1703,7 +1653,6 @@ impl Render for Measure {
         let spectrum = self.spectrum_section(cx);
         let mic = self.mic_section(cx);
         let b = self.wav_section(&signal, cx);
-        let codec = self.codec_block(cx);
-        div().flex().flex_col().gap(theme::S4).child(a).child(spectrum).child(mic).child(b).child(codec)
+        div().flex().flex_col().gap(theme::S4).child(a).child(spectrum).child(mic).child(b)
     }
 }

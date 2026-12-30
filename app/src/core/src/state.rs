@@ -219,6 +219,10 @@ pub struct CoreState {
     /// What the stream moved over the last second (the sampler), for the
     /// flow's "Audio sending" step
     rates: Mutex<Option<AudioRates>>,
+    /// The codec tester's microphone-output override (the mic row's "another
+    /// sound card"): a Windows output id a forced duplex renders the test
+    /// microphone to, instead of the profile's own device. None: normal routing.
+    tester_mic_out: Mutex<Option<String>>,
     /// The profile the last stream.start asked for: the session stopped for
     /// it reports Idle after it, which clears the snapshot's profile
     starting_profile: Mutex<Option<String>>,
@@ -3621,6 +3625,7 @@ impl CoreState {
             receiver: ReceiverClient::new(),
             started: Instant::now(),
             rates: Mutex::new(None),
+            tester_mic_out: Mutex::new(None),
             starting_profile: Mutex::new(None),
             starting_broadcast: Mutex::new(None),
             last_broadcast: Mutex::new(None),
@@ -9455,9 +9460,9 @@ impl CoreState {
                 self.developer_only()?;
                 Ok(json(&codec_preset_catalogue()))
             }
-            Method::CodecTestMark { device, target, verdict, played } => {
+            Method::CodecTestMark { device, target, verdict, played, mic_verdict } => {
                 self.developer_only()?;
-                Ok(json(&self.codec_test_mark(&device, &target, verdict, played.as_deref())))
+                Ok(json(&self.codec_test_mark(&device, &target, verdict, played.as_deref(), mic_verdict)))
             }
             Method::CodecTestReset { device, targets } => {
                 self.developer_only()?;
@@ -9470,6 +9475,19 @@ impl CoreState {
             Method::CodecTestSignal { on } => {
                 self.developer_only()?;
                 Ok(Value::Bool(self.codec_test_signal(on)?))
+            }
+            Method::CodecTestMicLevel => {
+                self.developer_only()?;
+                Ok(json(&pipeline::mic_monitor::mic_level().map(|l| ipc::CodecMicLevel {
+                    peak_dbfs: l.peak_dbfs,
+                    rms_dbfs: l.rms_dbfs,
+                })))
+            }
+            Method::CodecTestMicOutput { device } => {
+                self.developer_only()?;
+                *self.tester_mic_out.lock().unwrap_or_else(|e| e.into_inner()) =
+                    device.filter(|d| !d.trim().is_empty());
+                Ok(Value::Null)
             }
         }
     }
@@ -9656,11 +9674,9 @@ impl CoreState {
                     ipc::CodecAudioContext::Game => Some(CONTEXT_GAME),
                 },
                 ipc::CodecTestTarget::Classic { .. } => None,
-                // LC3-SWB is an LE telephony codec: Conversational. Classic
-                // voice codecs (CVSD / mSBC) have no LE context.
-                ipc::CodecTestTarget::Voice { codec } => {
-                    codec.trim().eq_ignore_ascii_case("lc3_swb").then_some(CONTEXT_CONVERSATIONAL)
-                }
+                // Voice codecs (CVSD / mSBC / LC3-SWB) go over the classic SCO
+                // call link, which has no LE Audio context.
+                ipc::CodecTestTarget::Voice { .. } => None,
             }
         }
         let settings = self.service.settings();
@@ -9684,11 +9700,32 @@ impl CoreState {
                 capture_mode: "loopback".into(),
                 ..CoreProfile::default()
             });
-        // Transient and non-disruptive: no saved name, no active-profile change,
-        // no volume sync, leave Windows' default output alone.
+        // The device's own profile name, kept so the live stream still reports
+        // which headphones it belongs to. The tray and Home resolve the active
+        // device by this name, and begin_stream applies that device's EQ,
+        // crossfeed and LE channels by it — exactly as an ordinary connection
+        // does. Without it the stream looks device-less, so the tray showed an
+        // empty picker and could fall back to a stale codec, worse still when
+        // the device's Output Source is not the Windows default.
+        let profile_name = (!p.name.trim().is_empty()).then(|| p.name.clone());
+        // The device's own "make it the default output" choice is kept, so the
+        // test behaves like an ordinary connection — if the profile's Default
+        // toggle is on, Windows switches its default output to the device, just
+        // as a normal session would. Only the saved name is dropped from the
+        // request (the live profile is passed to begin_stream below instead) and
+        // the volume sync is left off so a probe never yanks the volume.
         p.name = String::new();
-        p.auto_switch_device = false;
         p.volume_sync = "off".into();
+        // The tester's microphone-output override: render the test microphone to
+        // the chosen Windows output (another sound card) instead of the profile's
+        // own device. Applied before the mic-routing block below reads
+        // `mic_device_id`; empty keeps the normal routing.
+        if let Some(dev) = self.tester_mic_out.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            if !dev.trim().is_empty() {
+                p.mic_device_id = dev;
+                p.mic_device_name = String::new();
+            }
+        }
         match target {
             ipc::CodecTestTarget::Classic { codec } => {
                 p.le_audio = false;
@@ -9756,23 +9793,16 @@ impl CoreState {
             ipc::CodecTestTarget::Voice { codec } => {
                 let key = codec.trim().to_ascii_lowercase();
                 p.hearing_aid = false;
-                if key == "lc3_swb" {
-                    // LE Audio super-wideband telephony: a 32 kHz LC3 duplex in
-                    // the Conversational context (the sink rendered while the
-                    // source ASE — the call microphone — captures).
-                    p.le_audio = true;
-                    p.le_preset = "32_2_1".into();
-                    p.le_mic_preset = "32_2_1".into();
-                    p.le_call_preset = String::new();
-                } else {
-                    // Classic HFP: force the SCO voice codec (CVSD / mSBC). The
-                    // call link comes up when the microphone opens below.
-                    p.le_audio = false;
-                    p.voice_codec = key;
-                }
-                // Open the headset microphone so the call link is established;
-                // its audio goes to a throwaway WAV (never judged — the test
-                // checks only that the call codec plays on the downlink).
+                // Classic HFP/SCO call codec (CVSD / mSBC / LC3-SWB). LC3-SWB
+                // here is the HFP 1.9 super-wideband codec (HFP codec id 3), the
+                // same group as the "Calls and microphone" cards — the call link
+                // is a classic SCO link, not an LE Audio stream. The LE Audio
+                // LC3 32 kHz conversational duplex is a different capability,
+                // covered by the LE Audio 32_2_1 presets in their own branch.
+                p.le_audio = false;
+                p.voice_codec = key;
+                // Open the headset microphone so the call (SCO) link is
+                // established; the forced codec is pinned on the request below.
                 p.headset_mic = "on".into();
             }
         }
@@ -9787,38 +9817,43 @@ impl CoreState {
         req.mute_output = settings.mutes_output();
         // Keep the microphone up for any test that needs the call/source link —
         // an LC3 microphone/game duplex, or a voice (call) codec test, which
-        // brings up the HFP SCO / LE call link by opening the microphone. Its
-        // audio goes to a throwaway WAV — MicTarget::Wav never conflicts with
-        // the loopback source and needs no output device, and the voice test
-        // never judges it (downlink-only).
+        // brings up the HFP SCO / LE call link by opening the microphone. The
+        // tester is meant to behave like an ordinary connection (only the codec
+        // is forced), so the microphone routes the normal way — to the device's
+        // own mic output (its profile's mic device) — exactly as a real headset-
+        // mic / call session would. Only when no mic device is configured does
+        // it fall back to a throwaway WAV, so a voice codec is still testable
+        // without first setting a monitor up.
         let wants_mic =
             matches!(target, ipc::CodecTestTarget::Lc3 { mic: true, .. } | ipc::CodecTestTarget::Voice { .. });
         if wants_mic {
-            let wav = dir.join("codec_test_mic.wav").to_string_lossy().into_owned();
-            // Classic (HFP) path: the request's own headset mode drives the SCO
-            // voice link with the forced voice_codec.
-            req.headset_mic = HeadsetMic::On;
-            req.mic_output = Some(wav.clone());
-            // LE path: the microphone is on the LeRequest instead.
-            if let Some(le) = req.le.as_mut() {
-                le.headset_mic = HeadsetMic::On;
-                le.mic_output = Some(wav);
+            if p.mic_device_id.trim().is_empty() {
+                let wav = dir.join("codec_test_mic.wav").to_string_lossy().into_owned();
+                req.headset_mic = HeadsetMic::On;
+                req.mic_output = Some(wav.clone());
+                if let Some(le) = req.le.as_mut() {
+                    le.headset_mic = HeadsetMic::On;
+                    le.mic_output = Some(wav);
+                }
+            } else {
+                set_headset_mic(&mut req, HeadsetMic::On, &p.mic_device_id);
             }
+            // The call microphone's codec, chosen as in a normal session.
+            set_mic_codec(&mut req, &p, settings.auto_codec);
         }
-        // A forced classic voice codec is pinned on the request so it holds even
-        // when Auto-select is on: to_request leaves voice_codec None, and without
-        // this the AG renegotiates (a forced CVSD came up mSBC). LC3-SWB is an LE
-        // telephony codec, not an HFP one, so it is left to the LE path above.
+        // A forced classic HFP call codec is pinned on the request so it holds
+        // even when Auto-select is on: to_request leaves voice_codec None, and
+        // without this the AG renegotiates (a forced CVSD came up mSBC). All
+        // three — CVSD, mSBC and LC3-SWB (HFP codec id 3) — go over the classic
+        // SCO link, so each is pinned here.
         if let ipc::CodecTestTarget::Voice { codec } = target {
             let key = codec.trim().to_ascii_lowercase();
-            if key != "lc3_swb" {
-                req.voice_codec = bluecaster_core::VoiceCodec::from_name(&key);
-                // Present a virtual active call so the headset enters call mode
-                // and plays the forced codec on its speaker (opening the SCO
-                // alone leaves the call indicator at 0 — the headset stays idle
-                // and silent, only its microphone streams).
-                req.voice_as_call = true;
-            }
+            req.voice_codec = bluecaster_core::VoiceCodec::from_name(&key);
+            // Present a virtual active call so the headset enters call mode and
+            // plays the forced codec on its speaker (opening the SCO alone
+            // leaves the call indicator at 0 — the headset stays idle and
+            // silent, only its microphone streams).
+            req.voice_as_call = true;
         }
         // Test exactly the forced preset: no descent to another codec, so the
         // user hears and the tree records only the codec under test (a forced
@@ -9830,7 +9865,7 @@ impl CoreState {
             le.audio_context = codec_test_context(target);
         }
         tracing::info!("codec tester: force {target:?} onto {device}");
-        self.begin_stream(req, None);
+        self.begin_stream(req, profile_name);
         Ok(())
     }
 
@@ -9886,8 +9921,13 @@ impl CoreState {
                 capture_mode: "loopback".into(),
                 ..CoreProfile::default()
             });
+        // Keep the device's profile name so the live stream stays tied to the
+        // right headphones (tray/Home resolve the device by it, and the device's
+        // EQ/routing apply) — passed to begin_stream below.
+        let profile_name = (!p.name.trim().is_empty()).then(|| p.name.clone());
         p.name = String::new();
-        p.auto_switch_device = false;
+        // Keep the profile's default-output choice (behave like a normal
+        // connection); only the volume sync is left off during a probe.
         p.volume_sync = "off".into();
         p.le_audio = true;
         p.hearing_aid = false;
@@ -9933,7 +9973,7 @@ impl CoreState {
             h.release_classic_link(addr);
         }
         tracing::info!("codec tester: force custom {test:?} onto {device}");
-        self.begin_stream(req, None);
+        self.begin_stream(req, profile_name);
         Ok(())
     }
 
@@ -9947,6 +9987,7 @@ impl CoreState {
         target: &ipc::CodecTestTarget,
         verdict: ipc::CodecVerdict,
         played: Option<&str>,
+        mic_verdict: Option<ipc::CodecVerdict>,
     ) -> ipc::DeviceScans {
         use bluecaster_core::codec_test as ct;
         let dir = self.config_dir();
@@ -9981,12 +10022,20 @@ impl CoreState {
                     // a Failed verdict (a wrong-codec outcome), cleared otherwise
                     // so a later result does not keep a stale "played".
                     cell.played = (resolved == ipc::CodecVerdict::Failed).then(|| played.map(str::to_owned)).flatten();
-                    // A duplex leaf's mark covers both directions: an unstable or
-                    // failed duplex is unstable/failed for the microphone too, and
-                    // the force path's own Unstable/Failed override reaches the
-                    // source this way. "Not tested" (Untested) clears the mic back
-                    // to never-evaluated (None).
-                    if *mic && *game {
+                    // A duplex leaf's two directions. An explicit `mic_verdict`
+                    // sets the microphone apart from the sink (sink up, mic down:
+                    // `verdict` is the working sink, `mic_verdict` the failed mic),
+                    // for any duplex cell (game or conversational). Without it, the
+                    // mark covers both directions: an unstable or failed duplex is
+                    // unstable/failed for the microphone too (the force path's own
+                    // Unstable/Failed override reaches the source this way), and
+                    // "Not tested" (Untested) clears the mic back to never-evaluated
+                    // (None).
+                    if let Some(mv) = mic_verdict {
+                        if *mic {
+                            cell.mic_verdict = Some(mv);
+                        }
+                    } else if *mic && *game {
                         cell.mic_verdict = (resolved != ipc::CodecVerdict::Untested).then_some(resolved);
                     }
                 }

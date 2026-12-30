@@ -3023,6 +3023,17 @@ pub struct CodecTestStore {
     pub devices: std::collections::BTreeMap<String, DeviceScans>,
 }
 
+/// A live microphone level (dBFS), the codec tester's quick signal meter. The
+/// microphone is up only while a duplex test holds it, so there is a reading
+/// only then.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+pub struct CodecMicLevel {
+    /// The latest frame's peak (dBFS; 0 = full scale, silence ≈ -120)
+    pub peak_dbfs: f32,
+    /// The latest frame's RMS (dBFS)
+    pub rms_dbfs: f32,
+}
+
 /// A crossfeed preset (issue #699): how much of each channel the other ear
 /// hears, for headphones: the cut frequency and how far under the channel's
 /// own the other one arrives below it. Default, ChuMoy and JanMeier are
@@ -5721,6 +5732,15 @@ pub enum Method {
         /// take (verdict `Failed` from a wrong-codec outcome); `None` otherwise.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         played: Option<String>,
+        /// A duplex (sink×mic) leaf whose two directions ended differently: the
+        /// microphone's own verdict, set apart from the sink's `verdict`. Used
+        /// when the sink (render) came up but the microphone did not — `verdict`
+        /// records the working sink, `mic_verdict` the failed microphone — so the
+        /// leaf reads "sound works, mic does not" instead of a single rollup.
+        /// `None` keeps the old behaviour: a duplex mark sets both directions to
+        /// `verdict`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mic_verdict: Option<CodecVerdict>,
     },
     /// Codec tester: reset `device`'s recorded verdicts before a fresh run, so
     /// the next run measures from scratch (a plain run only raises). Every LC3
@@ -5757,6 +5777,20 @@ pub enum Method {
     /// nothing is streaming.
     #[serde(rename = "codec_test.signal")]
     CodecTestSignal { on: bool },
+    /// Codec tester, L3: the live microphone level, for a quick signal meter.
+    /// The microphone is up only while a duplex test holds it. -> CodecMicLevel
+    /// | null (null: no microphone path running).
+    #[serde(rename = "codec_test.mic_level")]
+    CodecTestMicLevel,
+    /// Codec tester, L3: route the test microphone to this Windows output
+    /// device (another sound card), applied on the next forced duplex. None (or
+    /// empty) clears it — the microphone then routes the normal way (the
+    /// device's own mic output, or a throwaway WAV). -> null
+    #[serde(rename = "codec_test.mic_output")]
+    CodecTestMicOutput {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

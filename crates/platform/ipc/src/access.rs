@@ -268,7 +268,9 @@ pub fn access(m: &Method) -> Access {
         | Method::CodecTestMark { .. }
         | Method::CodecTestReset { .. }
         | Method::CodecTestHeard { .. }
-        | Method::CodecTestSignal { .. } => Open,
+        | Method::CodecTestSignal { .. }
+        | Method::CodecTestMicLevel
+        | Method::CodecTestMicOutput { .. } => Open,
     }
 }
 

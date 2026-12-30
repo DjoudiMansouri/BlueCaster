@@ -156,9 +156,19 @@ struct SavedUi {
     selected: Option<String>,
     contexts: BTreeMap<String, CodecAudioContext>,
     manual: ManualTest,
+    mic_monitor: bool,
+    meter: bool,
+    mic_out: Option<String>,
 }
 
 static SAVED_UI: Mutex<Option<SavedUi>> = Mutex::new(None);
+
+/// The headphone mic-monitor level (dB): a fixed, comfortable level for a quick
+/// listen — Measurements has the fine control.
+const MIC_MONITOR_DB: i8 = -6;
+
+/// How often to refresh the microphone level meter.
+const METER_POLL: Duration = Duration::from_millis(120);
 
 /// How many times to force a leaf before giving up. LE Audio (CIS) often fails
 /// the first attempt and comes up on a retry, exactly as a manual connection
@@ -257,6 +267,21 @@ pub struct CodecTest {
     busy: bool,
     /// The L3 test signal is playing.
     playing: bool,
+    /// Mic monitoring: send the live microphone straight to the headphones (over
+    /// the sink audio). A passive routing preference — it only sounds while a
+    /// test has the microphone up; it never opens the microphone itself.
+    mic_monitor: bool,
+    /// Mic level meter: show a live dBFS reading of the headset microphone. A
+    /// passive display — it reads nothing unless a test has the microphone up.
+    meter: bool,
+    /// The latest meter reading (dBFS): peak and RMS. -120 = silence / no mic.
+    meter_peak: f32,
+    meter_rms: f32,
+    /// Mic → another sound card: the Windows output a forced duplex renders the
+    /// test microphone to (None: the normal routing). Applied at force time.
+    mic_out: Option<String>,
+    /// Windows output devices, for the mic-out picker.
+    outputs: Vec<ipc::AudioDevice>,
     /// The open right-click menu for a leaf and where it is anchored.
     menu: Option<(Entity<PopupMenu>, Point<Pixels>)>,
     /// Keeps the open menu's dismiss subscription alive.
@@ -293,6 +318,12 @@ impl CodecTest {
             catalogue: Vec::new(),
             busy: false,
             playing: false,
+            mic_monitor: false,
+            meter: false,
+            meter_peak: -120.0,
+            meter_rms: -120.0,
+            mic_out: None,
+            outputs: Vec::new(),
             menu: None,
             menu_sub: None,
             sweep: None,
@@ -311,11 +342,85 @@ impl CodecTest {
             this.selected = saved.selected;
             this.contexts = saved.contexts;
             this.manual = saved.manual;
+            this.mic_monitor = saved.mic_monitor;
+            this.meter = saved.meter;
+            this.mic_out = saved.mic_out;
         }
+        // Re-apply a restored mic-output override (a core-side tester preference).
+        if let Some(dev) = this.mic_out.clone() {
+            app::request::<serde_json::Value>(Method::CodecTestMicOutput { device: Some(dev) }, cx).detach();
+        }
+        // Re-apply a restored monitor preference, and make sure the monitor is
+        // turned off again when the screen is left (it is a global pipeline
+        // setting shared with Measurements).
+        if this.mic_monitor {
+            app::request::<serde_json::Value>(Method::MeasureMicMonitor { on: true, level_db: MIC_MONITOR_DB }, cx)
+                .detach();
+        }
+        cx.on_release(|_this: &mut CodecTest, cx| {
+            app::request::<serde_json::Value>(Method::MeasureMicMonitor { on: false, level_db: MIC_MONITOR_DB }, cx)
+                .detach();
+        })
+        .detach();
         this.pick_default_device(cx);
         this.reload_store(cx);
         this.load_catalogue(cx);
+        this.load_outputs(cx);
+        this.start_meter_poll(cx);
         this
+    }
+
+    /// Fetch Windows' output devices once, for the mic-output picker.
+    fn load_outputs(&self, cx: &mut Context<Self>) {
+        let task = app::run(app::request::<Vec<ipc::AudioDevice>>(Method::AudioDevices, cx), cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            if let Some(list) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.outputs = list;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Poll the live microphone level while the meter is on. One loop for the
+    /// screen's life (it ends when the screen is dropped); it reads nothing
+    /// unless a test has the microphone up, and makes no request while the meter
+    /// is off.
+    fn start_meter_poll(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(METER_POLL).await;
+                let want = match this.update(cx, |this, _| this.meter) {
+                    Ok(m) => m,
+                    Err(_) => break,
+                };
+                if !want {
+                    continue;
+                }
+                let Ok(task) = this.update(cx, |_this, cx| {
+                    app::run(app::request::<Option<ipc::CodecMicLevel>>(Method::CodecTestMicLevel, cx), cx)
+                }) else {
+                    break;
+                };
+                let level = task.await.flatten();
+                if this
+                    .update(cx, |this, cx| {
+                        let (peak, rms) = level.map_or((-120.0, -120.0), |l| (l.peak_dbfs, l.rms_dbfs));
+                        if this.meter_peak != peak || this.meter_rms != rms {
+                            this.meter_peak = peak;
+                            this.meter_rms = rms;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Fetch the built-in LC3 preset catalogue once (the manual panel's filters
@@ -343,7 +448,49 @@ impl CodecTest {
             selected: self.selected.clone(),
             contexts: self.contexts.clone(),
             manual: self.manual.clone(),
+            mic_monitor: self.mic_monitor,
+            meter: self.meter,
+            mic_out: self.mic_out.clone(),
         });
+    }
+
+    /// Toggle the headphone mic-monitor: a passive routing preference that only
+    /// sounds while a test has the microphone up (it never opens the mic). The
+    /// sink audio keeps playing; the mic mixes over it.
+    fn toggle_mic_monitor(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.mic_monitor = on;
+        app::request::<serde_json::Value>(Method::MeasureMicMonitor { on, level_db: MIC_MONITOR_DB }, cx).detach();
+        cx.notify();
+    }
+
+    /// Toggle the microphone level meter: a passive display. The poll loop
+    /// (started in `new`) reads the live level only while this is on; it never
+    /// opens the microphone.
+    fn toggle_meter(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.meter = on;
+        if !on {
+            self.meter_peak = -120.0;
+            self.meter_rms = -120.0;
+        }
+        cx.notify();
+    }
+
+    /// Choose the Windows output the test microphone renders to (another sound
+    /// card), or None for the normal routing. A passive preference — it takes
+    /// effect on the next forced duplex; it never opens the microphone itself.
+    fn set_mic_out(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        self.mic_out = id.clone();
+        app::request::<serde_json::Value>(Method::CodecTestMicOutput { device: id }, cx).detach();
+        self.persist();
+        cx.notify();
+    }
+
+    /// End a running test: stop the forced stream, so the microphone (and the
+    /// forced codec) goes down. Lets the user hold a test as long as they like
+    /// instead of only the stability dwell, then end it by hand.
+    fn end_test(&mut self, cx: &mut Context<Self>) {
+        app::request::<serde_json::Value>(Method::StreamStop, cx).detach();
+        cx.notify();
     }
 
     /// The Audio Context typical for an LE branch's profile — what `Auto`
@@ -851,11 +998,21 @@ impl CodecTest {
             .collect()
     }
 
-    /// Picks the first headphone when none is chosen yet or the chosen one is
-    /// gone.
+    /// Picks a headphone when none is chosen yet or the chosen one is gone:
+    /// the device streaming/connected right now (what the tray reflects) if it
+    /// is in the list, else the first one. Starting on the headphones actually
+    /// in use keeps the tester in step with the live connection, so it never
+    /// tests a different device than the one playing.
     fn pick_default_device(&mut self, cx: &Context<Self>) {
         let devices = self.devices(cx);
         if devices.iter().any(|(a, _)| a.eq_ignore_ascii_case(&self.device)) {
+            return;
+        }
+        let active = self.core.read(cx).snap().and_then(ui_model::profile::side_in_use);
+        if let Some((addr, _)) = active
+            && devices.iter().any(|(a, _)| a.eq_ignore_ascii_case(&addr))
+        {
+            self.device = addr;
             return;
         }
         self.device = devices.into_iter().next().map(|(a, _)| a).unwrap_or_default();
@@ -988,6 +1145,46 @@ impl CodecTest {
                 }
                 this.busy = false;
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// "Start test sound" on a leaf: force that leaf's own codec onto the device
+    /// first, then play the exploring tone over it — so the tone is heard on
+    /// exactly the codec the menu was opened on, not on whatever happened to be
+    /// streaming (or nothing). `on` false just stops the tone and restores the
+    /// source. A sweep owns the stream, so this is inert during one.
+    fn play_leaf(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.sweep.is_some() {
+            return;
+        }
+        if !on {
+            self.play(false, cx);
+            return;
+        }
+        let Some(target) = self.selected_target(cx) else { return };
+        if self.device.is_empty() || self.busy {
+            return;
+        }
+        self.busy = true;
+        // Forcing restarts the stream, which clears any tone; reflect that.
+        self.playing = false;
+        cx.notify();
+        let device = self.device.clone();
+        let stability = self.stability_dwell(cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let never = AtomicBool::new(false);
+            let (outcome, _played) = force_streaming(&this, cx, &device, &target, &never, stability).await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                // Only play the tone if the forced codec actually came up and
+                // stayed; otherwise there is no stream to put it on.
+                if outcome == ForceOutcome::Stable {
+                    this.play(true, cx);
+                } else {
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -1184,7 +1381,10 @@ impl CodecTest {
     /// marker on a branch, the label, and the verdict word for a known leaf.
     /// Branch rows toggle collapse; leaf rows select.
     fn tree_row(&self, n: CodecNode, palette: theme::Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let color = rollup_color(n.color, palette);
+        // The leading dot shows the leaf as a whole: a duplex whose sink works but
+        // whose microphone does not reads half (yellow), even though the sink word
+        // beside it stays "negotiated". The sink and mic words name each direction.
+        let color = rollup_color(row_overall(n.color, n.mic_color), palette);
         let indent = px(f32::from(n.depth) * 18.);
         // The leaf a running sweep is testing right now: its row gets an accent
         // border and a ▶ marker so it is easy to follow which codec is live.
@@ -1437,13 +1637,18 @@ impl CodecTest {
                     let target = target.clone();
                     let played = played.clone();
                     app::run(
-                        app::request::<DeviceScans>(Method::CodecTestMark { device, target, verdict, played }, cx),
+                        app::request::<DeviceScans>(
+                            Method::CodecTestMark { device, target, verdict, played, mic_verdict: None },
+                            cx,
+                        ),
                         cx,
                     )
                 });
                 if let Ok(marked) = marked {
                     marked.await;
                 }
+            } else if outcome == ForceOutcome::Stable && is_lc3_duplex(&target) {
+                mark_duplex(&this, cx, &target).await;
             }
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
@@ -1477,7 +1682,10 @@ impl CodecTest {
         cx.notify();
         let device = self.device.clone();
         let task = app::run(
-            app::request::<DeviceScans>(Method::CodecTestMark { device, target, verdict, played: None }, cx),
+            app::request::<DeviceScans>(
+                Method::CodecTestMark { device, target, verdict, played: None, mic_verdict: None },
+                cx,
+            ),
             cx,
         );
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
@@ -1643,13 +1851,18 @@ impl CodecTest {
                         let target = target.clone();
                         let played = played.clone();
                         app::run(
-                            app::request::<DeviceScans>(Method::CodecTestMark { device, target, verdict, played }, cx),
+                            app::request::<DeviceScans>(
+                                Method::CodecTestMark { device, target, verdict, played, mic_verdict: None },
+                                cx,
+                            ),
                             cx,
                         )
                     }) else {
                         return;
                     };
                     marked.await;
+                } else if outcome == ForceOutcome::Stable && is_lc3_duplex(&target) {
+                    mark_duplex(&this, cx, &target).await;
                 }
                 let Ok(store) = this.update(cx, |_, cx| app::request::<CodecTestStore>(Method::CodecTestStore, cx))
                 else {
@@ -1813,7 +2026,7 @@ impl CodecTest {
                     },
                 ))
                 .item(menu_command(sound_label.into(), busy).on_click(move |_: &ClickEvent, _, cx| {
-                    let _ = wsound.update(cx, |this, cx| this.play(!playing, cx));
+                    let _ = wsound.update(cx, |this, cx| this.play_leaf(!playing, cx));
                 }))
                 .separator();
             // Every status the user may set by hand, except Advertised/Declared
@@ -1909,6 +2122,50 @@ impl CodecTest {
         });
         div().flex().flex_col().gap(theme::S1).children(lines)
     }
+}
+
+/// A duplex LC3 leaf (its microphone direction is tested alongside the sink):
+/// only these can end up half-working — the sink (render) up, the microphone
+/// down.
+fn is_lc3_duplex(target: &CodecTestTarget) -> bool {
+    matches!(target, CodecTestTarget::Lc3 { mic: true, .. })
+}
+
+/// Record a Stable duplex onto its own sink×mic leaf, read from the live link:
+/// the sink is Negotiated (sound plays), and the microphone is Negotiated when
+/// the source link came up over LE Audio or Failed when it did not (then the
+/// leaf reads half-working — yellow, "mic does not work"). Marking the forced
+/// `target` directly lands on the exact cell `(preset, mic, mic_preset)`: the
+/// Quick scan can only name a `_gr` (GMAP) microphone, so for a BAP
+/// conversational pairing it records the wrong (auto, unpaired) cell and leaves
+/// the explicit duplex leaf blank.
+async fn mark_duplex(this: &WeakEntity<CodecTest>, cx: &mut AsyncApp, target: &CodecTestTarget) {
+    let mic_up = this
+        .update(cx, |this, cx| {
+            this.core.read(cx).snap().is_some_and(|s| s.stream.voice.as_ref().is_some_and(|v| v.link == "le"))
+        })
+        .unwrap_or(false);
+    let mic_verdict = if mic_up { CodecVerdict::Negotiated } else { CodecVerdict::Failed };
+    let Ok(marked) = this.update(cx, |this, cx| {
+        let device = this.device.clone();
+        let target = target.clone();
+        app::run(
+            app::request::<DeviceScans>(
+                Method::CodecTestMark {
+                    device,
+                    target,
+                    verdict: CodecVerdict::Negotiated,
+                    played: None,
+                    mic_verdict: Some(mic_verdict),
+                },
+                cx,
+            ),
+            cx,
+        )
+    }) else {
+        return;
+    };
+    marked.await;
 }
 
 /// Force `target` onto `device` and wait for the stream to come up, retrying up
@@ -2058,6 +2315,23 @@ fn dot(known: bool, color: Hsla) -> Div {
     if known { base.bg(color) } else { base.border_1().border_color(color) }
 }
 
+/// The leading-dot colour of a tree row, folding a duplex leaf's two directions.
+/// When the sink (render) plays but the microphone has a real problem (failed or
+/// unstable), the leaf is half-working — shown yellow — even though its sink
+/// colour is green. Every other case keeps the sink colour: a mic that was never
+/// evaluated (grey/None) or came up (green) does not pull a working sink down,
+/// and a sink that itself failed (red) stays red.
+fn row_overall(
+    color: ui_model::view::codec_test::RollupColor,
+    mic: Option<ui_model::view::codec_test::RollupColor>,
+) -> ui_model::view::codec_test::RollupColor {
+    use ui_model::view::codec_test::RollupColor::{Green, Orange, Red, Yellow};
+    match (color, mic) {
+        (Green, Some(Red | Orange | Yellow)) => Yellow,
+        _ => color,
+    }
+}
+
 /// A short language-key label for a rollup colour (for the tree's leaf word).
 fn color_word(c: ui_model::view::codec_test::RollupColor) -> &'static str {
     use ui_model::view::codec_test::RollupColor;
@@ -2077,38 +2351,40 @@ impl Render for CodecTest {
         self.persist();
         let devices = self.devices(cx);
         let palette = *cx.palette();
-        // Device picker.
+        // Device picker ("Receiver"), shown at the right edge of the top row.
         let choices: Vec<Choice<String>> =
             devices.iter().map(|(address, name)| Choice::new(address.clone(), name.clone())).collect();
         let has_devices = !choices.is_empty();
-        let picker = ui::field(
-            t("ui.codec_test.device"),
-            None,
-            None,
-            ui::select(
-                "codec-test-device",
-                &self.device,
-                choices,
-                self.busy || !has_devices,
-                cx.listener(|this, v: &String, _, cx| {
-                    this.device = v.clone();
-                    this.selected = None;
-                    // Fill the tree for a device not seen yet (declared scan,
-                    // no audio); otherwise just redraw.
-                    if !this.device.is_empty() && !this.busy && this.scans().is_none() {
-                        this.scan(CodecScanMode::Declared, cx);
-                    } else {
-                        cx.notify();
-                    }
-                }),
-            ),
-            cx,
+        let device_select = ui::select(
+            "codec-test-device",
+            &self.device,
+            choices,
+            self.busy || !has_devices,
+            cx.listener(|this, v: &String, _, cx| {
+                this.device = v.clone();
+                this.selected = None;
+                // Fill the tree for a device not seen yet (declared scan,
+                // no audio); otherwise just redraw.
+                if !this.device.is_empty() && !this.busy && this.scans().is_none() {
+                    this.scan(CodecScanMode::Declared, cx);
+                } else {
+                    cx.notify();
+                }
+            }),
         );
-        // Adapter-in-use line.
-        let adapter_line = match self.adapter_name(cx) {
-            Some(name) => ui::hint(t!("ui.codec_test.adapter", name), cx),
-            None => ui::hint(t("ui.codec_test.no_adapter"), cx),
-        };
+        let picker_group = div()
+            .flex()
+            .items_center()
+            .gap(theme::S2)
+            .child(
+                div().text_size(theme::FS_SMALL).text_color(palette.text_2).child(ui::text(t("ui.codec_test.device"))),
+            )
+            .child(device_select);
+        // The adapter in use, shown as the module name in the middle of the row.
+        let adapter_mid = div()
+            .text_size(theme::FS_SMALL)
+            .text_color(palette.text_2)
+            .child(ui::text(self.adapter_name(cx).unwrap_or_else(|| t("ui.codec_test.no_adapter"))));
         // Scan actions: Declared / Quick / Full.
         let busy = self.busy;
         let no_device = self.device.is_empty();
@@ -2120,14 +2396,36 @@ impl Render for CodecTest {
                 .disabled(busy || no_device)
                 .on_click(cx.listener(move |this, _, _, cx| this.scan(mode, cx)))
         };
-        let actions = ui::inline()
-            .child(scan_btn("codec-test-declared", t("ui.codec_test.scan_declared"), CodecScanMode::Declared, cx))
+        // The Declared / All filter over the tree, hoisted into the top row.
+        let show_all = self.show_all;
+        let fkind = |active: bool| if active { ButtonKind::Default } else { ButtonKind::Subtle };
+        // L3 play toggle, folded into the same row.
+        let play_on = !self.playing;
+        let play_label = if self.playing { t("ui.codec_test.stop_signal") } else { t("ui.codec_test.play_signal") };
+        // One unified row of controls: the Declared/All view filter, a thin
+        // divider, then the Quick / Full scans, Reset, the stability watch and
+        // the test-signal toggle — all the same button style, always visible.
+        let buttons = ui::inline()
+            .child(
+                ui::button("codec-test-filter-declared", t("ui.codec_test.filter_declared"), fkind(!show_all))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_all = false;
+                        cx.notify();
+                    })),
+            )
+            .child(ui::button("codec-test-filter-all", t("ui.codec_test.filter_all"), fkind(show_all)).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.show_all = true;
+                    cx.notify();
+                }),
+            ))
+            .child(div().w(px(1.)).h(px(20.)).bg(palette.border))
             .child(scan_btn("codec-test-quick", t("ui.codec_test.scan_quick"), CodecScanMode::Quick, cx))
             .child(scan_btn("codec-test-full", t("ui.codec_test.scan_full"), CodecScanMode::Full, cx))
             .child(
                 // Clear recorded results so the next run measures from scratch
                 // (a plain run only ever raises a cell, never lowers it).
-                ui::button("codec-test-reset", t("ui.codec_test.reset"), ButtonKind::Subtle)
+                ui::button("codec-test-reset", t("ui.codec_test.reset"), ButtonKind::Default)
                     .loading(busy)
                     .disabled(busy || no_device)
                     .tooltip(t("ui.codec_test.reset_hint"))
@@ -2147,16 +2445,24 @@ impl Render for CodecTest {
                         app::save_settings(move |s| s.codec_test_stability_secs = v, cx);
                     },
                 ),
+            )
+            .child(
+                ui::button("codec-test-signal", play_label, ButtonKind::Default)
+                    .loading(self.busy)
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| this.play(play_on, cx))),
             );
-        // L3 play toggle.
-        let play = {
-            let on = !self.playing;
-            let label = if self.playing { t("ui.codec_test.stop_signal") } else { t("ui.codec_test.play_signal") };
-            ui::button("codec-test-signal", label, ButtonKind::Subtle)
-                .loading(self.busy)
-                .disabled(self.busy)
-                .on_click(cx.listener(move |this, _, _, cx| this.play(on, cx)))
-        };
+        // Top row: buttons on the left, then the adapter module name, and the
+        // receiver picker pushed to the far right. Wraps when the window is
+        // too narrow to fit one line.
+        let top_row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .gap(theme::S3)
+            .child(div().flex().items_center().flex_wrap().gap(theme::S3).child(buttons).child(adapter_mid))
+            .child(picker_group);
 
         let intro = ui::banner(BannerKind::Info, Some(t("ui.codec_test.intro").into()), None, None, None, cx);
         let legend = div().flex().flex_wrap().gap_x(theme::S4).gap_y(theme::S2).children(
@@ -2182,40 +2488,12 @@ impl Render for CodecTest {
         // A plain "Scanning…" line while a scan runs (the buttons also spin);
         // the results updating below is the "done".
         let scanning = self.busy.then(|| ui::hint(t("ui.codec_test.scanning"), cx));
-        let l2_hint = ui::hint(t("ui.codec_test.l2_hint"), cx);
-        let mut page = div().flex().flex_col().gap(theme::S4).child(intro).child(
-            ui::card(cx).child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme::S3)
-                    .child(picker)
-                    .child(adapter_line)
-                    .child(actions)
-                    .children(scanning)
-                    .child(l2_hint)
-                    .child(play),
-            ),
-        );
-
-        // The Declared / All filter over the tree.
-        let show_all = self.show_all;
-        let kind = |active: bool| if active { ButtonKind::Default } else { ButtonKind::Subtle };
-        let filter = ui::inline()
-            .child(
-                ui::button("codec-test-filter-declared", t("ui.codec_test.filter_declared"), kind(!show_all)).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.show_all = false;
-                        cx.notify();
-                    }),
-                ),
-            )
-            .child(ui::button("codec-test-filter-all", t("ui.codec_test.filter_all"), kind(show_all)).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.show_all = true;
-                    cx.notify();
-                }),
-            ));
+        let mut page = div()
+            .flex()
+            .flex_col()
+            .gap(theme::S4)
+            .child(intro)
+            .child(ui::card(cx).child(div().flex().flex_col().gap(theme::S2).child(top_row).children(scanning)));
 
         // Stage 2: test the selected leaf by forcing its codec/preset.
         let can_test = self.selected_target(cx).is_some();
@@ -2224,21 +2502,8 @@ impl Render for CodecTest {
             Some(name) => t!("ui.codec_test.test_selected", name.clone()),
             None => t("ui.codec_test.test_pick"),
         };
-        let test_bar = ui::inline()
-            .child(
-                ui::button("codec-test-force", t("ui.codec_test.test_run"), ButtonKind::Default)
-                    .loading(busy)
-                    .disabled(busy || !can_test)
-                    .on_click(cx.listener(|this, _, _, cx| this.test_leaf(cx))),
-            )
-            .child(div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(test_hint)));
-
         // A live read of the current mode (codec/preset, source, test marker).
         let (now_text, now_live) = self.now_streaming(cx);
-        let now_line = div()
-            .text_size(theme::FS_SMALL)
-            .text_color(if now_live { palette.good } else { palette.text_3 })
-            .child(ui::text(now_text));
 
         // Stage 3: a branch sweep in progress — Stop and the progress line.
         let sweep_line = self.sweep.as_ref().map(|s| {
@@ -2259,6 +2524,136 @@ impl Render for CodecTest {
             .clone()
             .map(|note| div().text_size(theme::FS_SMALL).text_color(palette.warn).child(ui::text(note)));
 
+        // The control row under the scan controls. Left column: the test
+        // buttons and live status. Right column (right of centre): the
+        // microphone block — a large level meter above its tools, at a fixed
+        // width so nothing jumps. The mic block wraps under the left column
+        // when the window is too narrow for one line.
+        let controls_row = {
+            // Left: Test selected + End test (one row, same style; End test
+            // stays visible, disabled until a test is live), then the selected
+            // leaf and the now-streaming line.
+            let buttons_row = ui::inline()
+                .child(
+                    ui::button("codec-test-force", t("ui.codec_test.test_run"), ButtonKind::Default)
+                        .loading(busy)
+                        .disabled(busy || !can_test)
+                        .on_click(cx.listener(|this, _, _, cx| this.test_leaf(cx))),
+                )
+                .child(
+                    ui::button("codec-test-end", t("ui.codec_test.end_test"), ButtonKind::Default)
+                        .disabled(!now_live)
+                        .on_click(cx.listener(|this, _, _, cx| this.end_test(cx))),
+                );
+            let left = div()
+                .flex()
+                .flex_col()
+                .gap(theme::S2)
+                .flex_1()
+                .min_w(px(260.))
+                .child(buttons_row)
+                .child(div().text_size(theme::FS_SMALL).text_color(palette.text_3).child(ui::text(test_hint)))
+                .child(
+                    div()
+                        .text_size(theme::FS_SMALL)
+                        .text_color(if now_live { palette.good } else { palette.text_3 })
+                        .child(ui::text(now_text)),
+                );
+
+            // Right: the microphone block, fixed width. The level meter is as
+            // tall as the buttons and as wide as the tools row beneath it; it is
+            // always present, showing a live RMS fill, a peak tick and the dB
+            // figure only while the meter is on and has signal.
+            let mic_w = 380.0_f32;
+            let bar_w = 320.0_f32;
+            let frac = |db: f32| ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+            let live = self.meter && self.meter_rms > -119.0;
+            let rms_w = if live { bar_w * frac(self.meter_rms) } else { 0.0 };
+            let peak_x = if live { (bar_w * frac(self.meter_peak) - 1.0).max(0.0) } else { 0.0 };
+            let figure = if live { format!("{:.0} dB", self.meter_rms) } else { "—".to_string() };
+            let meter_row = div()
+                .flex()
+                .items_center()
+                .gap(theme::S2)
+                .child(
+                    div()
+                        .relative()
+                        .w(px(bar_w))
+                        .h(px(28.))
+                        .rounded(theme::RADIUS)
+                        .bg(palette.border)
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top_0()
+                                .h_full()
+                                .w(px(rms_w))
+                                .rounded(theme::RADIUS)
+                                .bg(palette.accent_fill),
+                        )
+                        .child(div().absolute().top_0().h_full().left(px(peak_x)).w(px(2.)).bg(palette.good)),
+                )
+                .child(
+                    div()
+                        .w(px(52.))
+                        .text_size(theme::FS_SMALL)
+                        .text_color(palette.text_3)
+                        .child(ui::text(SharedString::from(figure))),
+                );
+
+            let weak = cx.entity().downgrade();
+            let headphones = ui::check(
+                "codec-test-mic-monitor",
+                t("ui.codec_test.mic_monitor"),
+                self.mic_monitor,
+                false,
+                move |v: &bool, _w, cx| {
+                    let v = *v;
+                    let _ = weak.update(cx, |this, cx| this.toggle_mic_monitor(v, cx));
+                },
+            );
+            let weak_m = cx.entity().downgrade();
+            let meter_check =
+                ui::check("codec-test-meter", t("ui.codec_test.meter"), self.meter, false, move |v: &bool, _w, cx| {
+                    let v = *v;
+                    let _ = weak_m.update(cx, |this, cx| this.toggle_meter(v, cx));
+                });
+            // Mic → another sound card: a picker of Windows outputs. Applied on
+            // the next forced duplex.
+            let weak_c = cx.entity().downgrade();
+            let card_choices: Vec<Choice<String>> =
+                std::iter::once(Choice::new(String::new(), t("ui.codec_test.mic_card_off")))
+                    .chain(self.outputs.iter().map(|d| Choice::new(d.id.clone(), d.name.clone())))
+                    .collect();
+            let card_value = self.mic_out.clone().unwrap_or_default();
+            let card_pick = ui::select_labelled(
+                "codec-test-mic-card",
+                t("ui.codec_test.mic_card"),
+                &card_value,
+                card_choices,
+                false,
+                move |id: &String, _w, cx| {
+                    let id = (!id.is_empty()).then(|| id.clone());
+                    let _ = weak_c.update(cx, |this, cx| this.set_mic_out(id, cx));
+                },
+            );
+            // Tools under the meter, the same total width: Headphones, Meter,
+            // then the sound-card picker filling the rest. ui::check keeps each
+            // label to the right of its switch.
+            let tools_row = div()
+                .flex()
+                .items_center()
+                .gap(theme::S3)
+                .w_full()
+                .child(headphones)
+                .child(meter_check)
+                .child(div().flex_1().min_w_0().child(card_pick));
+            let right = div().flex().flex_col().gap(theme::S2).w(px(mic_w)).child(meter_row).child(tools_row);
+
+            div().flex().items_start().justify_between().flex_wrap().gap(theme::S4).child(left).child(right)
+        };
+
         // Results for the chosen device: the codec tree, plus the per-scan log.
         let results: Div = if self.device.is_empty() {
             ui::muted(t("ui.codec_test.pick_device"), cx)
@@ -2267,12 +2662,9 @@ impl Render for CodecTest {
                 .flex()
                 .flex_col()
                 .gap(theme::S3)
-                .child(filter)
-                .child(test_bar)
+                .child(controls_row)
                 .children(sweep_bar)
                 .children(sweep_note)
-                .child(now_line)
-                .child(legend)
                 .child(
                     // The tree gets its own bordered frame with a visible
                     // scrollbar, filling down to near the window bottom, so a
@@ -2302,6 +2694,8 @@ impl Render for CodecTest {
                 let d = d.clone();
                 section = section.child(self.scan_list(&d, palette));
             }
+            // The status legend always sits at the very bottom of the results.
+            section = section.child(legend);
             section
         };
         // The manual QoS panel ("build any variant"), above the results tree:

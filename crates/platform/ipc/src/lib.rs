@@ -351,6 +351,7 @@ mod tests {
         BroadcastReceiver::export_all(&cfg).unwrap();
         RateTestPlan::export_all(&cfg).unwrap();
         CodecTestStore::export_all(&cfg).unwrap();
+        CodecMicLevel::export_all(&cfg).unwrap();
         DeviceScans::export_all(&cfg).unwrap();
     }
 }
