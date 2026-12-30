@@ -335,7 +335,9 @@ stateDiagram-v2
   - It applies the hysteresis below and wakes the session on each change.
   - On hardware (XM4, 5 cycles), Auto detected a recording 52-76 ms after it
     started (150-190 ms with the tick).
-- **The poll** (Developer > Stream > Codec settings > Microphone "Auto: look for
+  - On Linux, the watcher asks BlueCaster's own microphone, which PipeWire
+    tells of each change (see `mic_output` below).
+- **The poll** (Windows and macOS; Developer > Stream > Codec settings > Microphone "Auto: look for
   recording apps only every 200 ms", `DevOverrides::auto_mic_tick_poll`):
   checks on every session tick (200 ms), with a full look-up each time, as
   BlueCaster did before the watcher. `AUTO_POLL` (150 ms) is the shortest time
@@ -507,13 +509,25 @@ impl MicOutput {
   (`le_stream::LeMicPath`). The le-decode thread's `PcmOut` is a small adapter
   around the `PcmProducer`.
 - **On Linux**, the default output is the PipeWire input device
-  `bluecaster-microphone` ("BlueCaster Microphone"), which `Renderer` creates.
+  `bluecaster-microphone` ("BlueCaster Microphone"), `audio_devices::OwnMicrophone`.
   - It is its own recording side (`paired_capture_device`), so the default input
     switch works. The switch may come before the device exists: PipeWire keeps
     the choice, and the device takes over once it is there.
   - It is not in the list of input devices that BlueCaster can send.
-  - Auto does not work yet: `mic_capture_active` cannot tell who records, and
-    the device does not exist while the voice link is closed.
+  - The device exists as long as anything holds it: Auto's watcher for the
+    whole stream, and the open voice link. An app can therefore choose it
+    before the headphones' microphone is on. It stays the same device when the
+    voice link opens and closes, so the app keeps recording, with silence in
+    between.
+  - An app records when a stream linked to the device is in PipeWire's state
+    "running". Level meters (`stream.monitor`, `resample.peaks`), such as the
+    one in a desktop's sound settings, do not count.
+  - `session-host` (`portable/own_microphone.rs`) plays the voice to the
+    device: silence until the prefill is there, then a speed that follows the
+    queue's level (at most 0.5 % faster or slower), because the headphones and
+    PipeWire have separate clocks. No sample is repeated or left out for that,
+    which would click. After a restart of PipeWire, the watcher adds the device
+    again.
 
 ## SCO transport (crates `hci-transport`, `win-sys`, `btstack-sys`)
 

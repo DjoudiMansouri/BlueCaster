@@ -3,6 +3,7 @@
 
 use bluecaster_emu_headset::description::VoiceCodec;
 use bluecaster_emu_headset::speech;
+use std::f64::consts::PI;
 
 use super::{Agent, Mode, VoiceCase};
 use crate::pklg::{self, ACL_RECEIVED, Record, VOICE_RECEIVED, VOICE_SENT};
@@ -53,7 +54,8 @@ pub fn run(stage: &Stage, case: &VoiceCase, outcome: &mut Outcome) {
             }
             return;
         }
-        let (ok, said) = sound.map_or_else(|e| (false, e), |s| recorded(&s, gain_db));
+        let judge = |s: wav::Sound| if case.own_microphone { heard(&s) } else { recorded(&s, gain_db) };
+        let (ok, said) = sound.map_or_else(|e| (false, e), judge);
         notes.push(format!("{file} {said}"));
         if !ok {
             outcome.failures.push(format!("{file}: the headphones' tone of 1500 Hz not found ({said})"));
@@ -106,6 +108,9 @@ fn core_log(case: &VoiceCase, log: &str, failures: &mut Vec<String>) {
     let mut needed = vec!["HFP: battery level 6 of 0-9 = 70%"];
     if case.gain_db > 0 {
         needed.push(&gain);
+    }
+    if case.own_microphone {
+        needed.push("voice link: playing to the own microphone, 16000 Hz");
     }
     if case.speech {
         needed.push("noise suppression 100 %");
@@ -194,6 +199,60 @@ fn recorded(sound: &wav::Sound, gain_db: u32) -> (bool, String) {
     let start = samples.len() / 2 - rate / 4;
     let (ok, said) = tone::block(&samples[start..start + rate / 2], sound.rate, &[(hz, amplitude * louder)]);
     (ok, format!("{rate} Hz {seconds:.1} s, {said}"))
+}
+
+/// PipeWire's packets in the private session, in samples
+const PACKET: usize = 512;
+/// So many packets may be missing: PipeWire leaves one out when the computer
+/// runs it too late, which it does without real-time priority. It does not
+/// ask the microphone for that one, and the voice continues after it.
+const MISSING: usize = 5;
+
+/// The headphones' tone as an application recorded it from BlueCaster's own
+/// microphone. The device has a clock of its own, so the tone may be up to
+/// 0.5 % higher or lower for a while, but it does not stop or click: each of
+/// PipeWire's packets holds the tone and little else. One sample left out or
+/// repeated in a packet takes up to 8 % of the tone from it.
+fn heard(sound: &wav::Sound) -> (bool, String) {
+    const SECONDS: usize = 4;
+    let [samples] = &sound.channels[..] else {
+        return (false, format!("{} channel(s), not one", sound.channels.len()));
+    };
+    let rate = sound.rate as usize;
+    let packets: Vec<&[f64]> = samples.as_chunks::<PACKET>().0.iter().map(|p| &p[..]).collect();
+    let tone = |p: &[f64]| tone::block(p, sound.rate, &[MICROPHONE]).0;
+    let (Some(first), Some(last)) = (packets.iter().position(|p| tone(p)), packets.iter().rposition(|p| tone(p)))
+    else {
+        return (false, format!("{rate} Hz, no packet with the tone"));
+    };
+    let there = &packets[first..=last];
+    let silent = there.iter().filter(|p| p.iter().all(|s| *s == 0.0)).count();
+    // From one packet to the next, 0.5 % is 29 degrees
+    let turn = 2.0 * PI * MICROPHONE.0 * PACKET as f64 / f64::from(sound.rate);
+    let jumps = there
+        .windows(2)
+        .filter(|w| tone(w[0]) && tone(w[1]))
+        .filter(|w| {
+            let off = (phase(w[1], sound.rate) - phase(w[0], sound.rate) - turn).rem_euclid(2.0 * PI);
+            off.min(2.0 * PI - off) > 35f64.to_radians()
+        })
+        .count();
+    let wrong = there.iter().filter(|p| !tone(p)).count() - silent;
+    let seconds = (there.len() * PACKET) as f64 / rate as f64;
+    (
+        there.len() * PACKET >= SECONDS * rate && wrong == 0 && silent + jumps <= MISSING,
+        format!("{rate} Hz, the tone for {seconds:.1} s, {wrong} packets damaged, {} missing", silent + jumps),
+    )
+}
+
+/// The phase of the microphone's tone at the start of the samples
+fn phase(samples: &[f64], rate: u32) -> f64 {
+    let step = 2.0 * PI * MICROPHONE.0 / f64::from(rate);
+    let (re, im) = samples.iter().enumerate().fold((0.0, 0.0), |(re, im), (n, s)| {
+        let (sin, cos) = (step * n as f64).sin_cos();
+        (re + s * cos, im - s * sin)
+    });
+    im.atan2(re)
 }
 
 /// Skipped at the start: noise suppression has yet to learn the noise
@@ -347,6 +406,53 @@ HFP: codec negotiated msbc
 HFP rx: 5 packets 300 bytes codec msbc status 0:5 tone FAIL h2 5 in sequence, 0 not | tx: 5 packets, 0 waits
 HFP rx: 669 packets 40140 bytes codec msbc status 0:669 tone ok h2 669 in sequence, 0 not | tx: 671 packets, 0 waits
 ";
+
+    /// Five seconds of the microphone's tone at 48 kHz, `speed` times as fast,
+    /// after some silence
+    fn microphone(speed: f64) -> Vec<f64> {
+        let step = 2.0 * PI * MICROPHONE.0 * speed / 48_000.0;
+        let mut samples = vec![0.0; 10 * PACKET];
+        samples.extend((0..240_000).map(|n| MICROPHONE.1 * (step * n as f64).sin()));
+        samples
+    }
+
+    fn is_heard(samples: Vec<f64>) -> bool {
+        heard(&Sound { rate: 48_000, channels: vec![samples] }).0
+    }
+
+    #[test]
+    fn the_own_microphone_may_follow_a_clock_but_not_click() {
+        for speed in [0.995, 1.0, 1.005] {
+            assert!(is_heard(microphone(speed)), "{speed}");
+        }
+        // A sample at 16 kHz left out or repeated, once
+        let at = 200 * PACKET + PACKET / 2;
+        let mut out = microphone(1.0);
+        out.drain(at..at + 3);
+        assert!(!is_heard(out));
+        let mut twice = microphone(1.0);
+        let again = twice[at..at + 3].to_vec();
+        twice.splice(at..at, again);
+        assert!(!is_heard(twice));
+        // A gap of the voice itself
+        let mut gap = microphone(1.0);
+        gap[at..at + 2 * PACKET].fill(0.0);
+        assert!(!is_heard(gap));
+    }
+
+    #[test]
+    fn a_few_packets_that_pipewire_left_out_are_not_the_microphones() {
+        let missing = |count: usize| {
+            let mut samples = microphone(1.0);
+            for n in 0..count {
+                let at = (100 + 20 * n) * PACKET;
+                samples.splice(at..at, [0.0; PACKET]);
+            }
+            samples
+        };
+        assert!(is_heard(missing(MISSING)));
+        assert!(!is_heard(missing(MISSING + 1)));
+    }
 
     fn core(name: &str, log: &str) -> Vec<String> {
         let mut failures = Vec::new();

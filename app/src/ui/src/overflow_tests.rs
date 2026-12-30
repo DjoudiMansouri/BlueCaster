@@ -256,8 +256,14 @@ fn walk(cx: &mut TestAppContext, language: &str, times: usize) {
 /// tests run on.
 const SETUP_OFFERS: [(&str, Offers); 3] = [
     ("windows", Offers::WINDOWS),
-    ("linux", Offers { desktop_tray: true, system_adapters: true, menu_bar: false, ..OTHER_SYSTEM }),
-    ("macos", Offers { desktop_tray: false, system_adapters: false, menu_bar: true, ..OTHER_SYSTEM }),
+    (
+        "linux",
+        Offers { desktop_tray: true, desktop_keys: true, system_adapters: true, menu_bar: false, ..OTHER_SYSTEM },
+    ),
+    (
+        "macos",
+        Offers { desktop_tray: false, desktop_keys: false, system_adapters: false, menu_bar: true, ..OTHER_SYSTEM },
+    ),
 ];
 const OTHER_SYSTEM: Offers = Offers { autostart: true, notifications: true, ..Offers::PORTABLE };
 

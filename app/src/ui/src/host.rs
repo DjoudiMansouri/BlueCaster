@@ -126,10 +126,13 @@ pub fn init(host: Option<Arc<ui_host::Host>>, cx: &mut App) {
 
 /// What this system has of the things a screen can offer
 pub fn offers(cx: &App) -> Offers {
-    let offers = cx.global::<Globals>().offers;
+    let mut offers = cx.global::<Globals>().offers;
+    let snap = app::core(cx).read(cx).snap();
     if offers.desktop_tray {
-        let tray = app::core(cx).read(cx).snap().is_some_and(|s| s.tray);
-        return Offers { tray, ..offers };
+        offers.tray = snap.is_some_and(|s| s.tray);
+    }
+    if offers.desktop_keys {
+        offers.shortcut_keys = snap.is_some_and(|s| s.desktop_keys.is_some());
     }
     offers
 }

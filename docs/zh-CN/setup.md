@@ -452,13 +452,15 @@ BlueCaster 需要 [PipeWire](https://pipewire.org) 和 WirePlumber 会话管理�
 
 ### 使用耳机的麦克风 {#linux-microphone}
 
-要使用耳机的麦克风，BlueCaster 需要[直接使用适配器](#linux-direct)。请加上 `--headset-mic`：
+要使用耳机的麦克风，BlueCaster 需要[直接使用适配器](#linux-direct)。
+
+耳机连接期间，系统中会有一个名为 **BlueCaster Microphone** 的输入设备。请在应用或系统的声音设置中选择该设备作为麦克风。应用开始录音时，耳机的麦克风会自动开启，录音结束后自动关闭。不需要虚拟线缆。
+
+在 BlueCaster 的窗口中，新耳机默认就使用此设置。在命令行中，请加上 `--headset-mic auto`：
 
 ```bash
-target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
+target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic auto
 ```
-
-麦克风开启期间，系统中会有一个名为 **BlueCaster Microphone** 的输入设备。请在应用或系统的声音设置中选择该设备作为麦克风。不需要虚拟线缆。
 
 | 选项 | 麦克风声音的去向 |
 |:-------|:------|
@@ -466,7 +468,7 @@ target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
 | `--mic-output <name>` | 使用该名称的输出设备 |
 | `--mic-output <file>.wav` | WAV 文件 |
 
-- `--headset-mic auto` 目前在 Linux 上还不可用。该选项仅在有应用录音时开启麦克风。
+- 如果希望麦克风在耳机连接期间始终开启，请使用不带 `auto` 的 `--headset-mic`。
 - BlueCaster 在 Linux 上的麦克风功能尚未用真实的耳机测试过。
 
 ### 解锁密钥环 {#linux-keyring}

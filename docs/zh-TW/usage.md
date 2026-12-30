@@ -405,7 +405,8 @@ BlueCaster 的視窗尚未在實際的 Linux 桌面上測試過，也尚未以�
 - **更新**：BlueCaster 會通知您有新版本，但無法在應用程式內安裝。請從發行頁面下載新的套件。如果沒有適用於您系統的套件，請自行建置。最後，[安裝套件](setup#linux-package)。
 - **設定資料夾**：BlueCaster 的設定儲存在 `~/.config/bluecaster` 中。
 - **驅動程式**：Linux 不需要驅動程式，因此 BlueCaster 中沒有驅動程式相關按鈕，也無法從 Windows 匯入配對資訊。
-- **尚未支援**：快速鍵，以及在視窗中使用耳機的麥克風。若要使用麥克風，請從[命令列](setup#linux-microphone)執行 BlueCaster。
+- **麥克風**：在應用程式中選擇 **BlueCaster Microphone** 作為麥克風。只有在應用程式錄音時，耳機的麥克風才會開啟。BlueCaster 需要[直接使用介面卡](setup#linux-microphone)。
+- **快速鍵**：桌面環境必須允許應用程式註冊快速鍵，目前版本的 GNOME 與 KDE Plasma 均支援。在其他桌面環境中，**設定** 裡沒有 **快速鍵** 索引標籤。以 Super 取代 Win。桌面環境可能會要求您確認快速鍵。您也可以在桌面環境的設定中變更快速鍵。
 
 ## macOS（實驗性） {#macos}
 

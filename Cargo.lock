@@ -9088,6 +9088,7 @@ dependencies = [
  "linux-sys",
  "mac-sys",
  "pcm-link",
+ "resample",
  "serde",
  "serde_json",
  "service-trust",

@@ -3204,6 +3204,28 @@ fn audio_device(d: audio_capture::DeviceInfo) -> AudioDevice {
     }
 }
 
+/// The microphone BlueCaster adds to the system, as audio.own_microphone
+/// gives it: applications record from it by the same name
+fn own_microphone() -> Option<AudioDevice> {
+    let Some(MicTarget::Device { id, name }) = bluecaster_core::own_microphone() else { return None };
+    let input = session_host::default_device::default_capture_device(audio_capture::EndpointRole::Console);
+    Some(AudioDevice {
+        capture_name: Some(name.clone()),
+        capture_is_default: input.as_ref() == Some(&id),
+        id,
+        name,
+        short_name: None,
+        adapter_name: None,
+        is_default: false,
+        is_virtual: true,
+        is_display: false,
+        mix_rate: None,
+        mix_channels: None,
+        mix_bits: None,
+        capture_rate: None,
+    })
+}
+
 /// Windows' outputs (or its recording devices) with their stable IDs, for
 /// [`profiles::follow_devices`]
 fn outputs_with_stable_ids(
@@ -3703,6 +3725,7 @@ impl CoreState {
             log_dir: if service_mode { String::new() } else { paths::log_dir(&dir).display().to_string() },
             service_mode,
             hotkeys_failed: Vec::new(),
+            desktop_keys: None,
             tray: false,
             tray_menu: None,
             codec_catalogue: bluecaster_core::codec_catalogue::catalogue(),
@@ -4002,6 +4025,7 @@ impl CoreState {
                 Event::Gaia(v) => s.gaia = v.clone(),
                 Event::RateTest(v) => s.rate_test = v.clone(),
                 Event::HotkeysFailed(v) => s.hotkeys_failed = v.clone(),
+                Event::DesktopKeys(v) => s.desktop_keys.clone_from(v),
                 Event::Tray(b) => s.tray = *b,
                 Event::TrayMenu(m) => s.tray_menu = Some(m.clone()),
                 // Not state: no revision
@@ -7073,15 +7097,34 @@ impl CoreState {
             return;
         }
         let keys = self.service.settings().hotkeys.clone();
-        let me = Arc::downgrade(self);
-        let on_press: crate::hotkeys::OnPress = Arc::new(move |action| {
-            if let Some(me) = me.upgrade() {
-                me.hotkey_pressed(action);
-            }
-        });
-        let failed = crate::hotkeys::apply(&keys, &on_press);
+        // The desktop answers later: the thread that asks it publishes
+        #[cfg(target_os = "linux")]
+        crate::desktop_keys::set(keys);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let me = Arc::downgrade(self);
+            let on_press: crate::hotkeys::OnPress = Arc::new(move |action| {
+                if let Some(me) = me.upgrade() {
+                    me.hotkey_pressed(action);
+                }
+            });
+            let failed = crate::hotkeys::apply(&keys, &on_press);
+            self.hotkeys_failed(failed);
+        }
+    }
+
+    /// Publishes the shortcut keys not in force, if they changed
+    pub(crate) fn hotkeys_failed(&self, failed: Vec<String>) {
         if self.with_snapshot(|s| s.hotkeys_failed != failed) {
             self.publish(Event::HotkeysFailed(failed));
+        }
+    }
+
+    /// Publishes the shortcut keys that the desktop holds, if they changed
+    #[cfg(target_os = "linux")]
+    pub(crate) fn desktop_keys(&self, keys: Option<BTreeMap<String, String>>) {
+        if self.with_snapshot(|s| s.desktop_keys != keys) {
+            self.publish(Event::DesktopKeys(keys));
         }
     }
 
@@ -7552,7 +7595,7 @@ impl CoreState {
     }
 
     /// A shortcut key was pressed (on the key's thread, or hotkey.press)
-    fn hotkey_pressed(self: &Arc<Self>, action: HotkeyAction) {
+    pub(crate) fn hotkey_pressed(self: &Arc<Self>, action: HotkeyAction) {
         let name = action.as_str();
         let who = format!("shortcut key {name}");
         match action {
@@ -7665,7 +7708,7 @@ impl CoreState {
 
     // ---- Tray balloons ------------------------------------------------------
 
-    fn tr(&self, key: &str, default: &str) -> String {
+    pub(crate) fn tr(&self, key: &str, default: &str) -> String {
         bluecaster_core::messages::translate(&self.service.settings().language, key, default)
     }
 
@@ -9303,6 +9346,7 @@ impl CoreState {
                 }))
                 .await
             }
+            Method::AudioOwnMicrophone => blocking(Box::new(|_| Ok(json(&own_microphone())))).await,
             Method::AudioApps => {
                 blocking(Box::new(|_| {
                     let list: Vec<AudioApp> = session_host::endpoints::audio_apps()

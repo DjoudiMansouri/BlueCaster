@@ -452,13 +452,15 @@ Para capturar el sonido, BlueCaster necesita [PipeWire](https://pipewire.org) co
 
 ### Usar el micrófono de los auriculares {#linux-microphone}
 
-Para usar el micrófono de los auriculares, BlueCaster necesita [acceso directo al adaptador](#linux-direct). Añada `--headset-mic`:
+Para usar el micrófono de los auriculares, BlueCaster necesita [acceso directo al adaptador](#linux-direct).
+
+Mientras los auriculares están conectados, el sistema tiene un dispositivo de entrada llamado **BlueCaster Microphone**. Elija este dispositivo como micrófono en su aplicación o en la configuración de sonido del sistema. El micrófono de los auriculares se activa cuando una aplicación empieza a grabar y se desactiva al terminar. No necesita un cable virtual.
+
+En la ventana de BlueCaster, esta ya es la opción predeterminada para los auriculares nuevos. En la línea de comandos, añada `--headset-mic auto`:
 
 ```bash
-target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
+target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic auto
 ```
-
-Mientras el micrófono está activado, el sistema tiene un dispositivo de entrada llamado **BlueCaster Microphone**. Elija este dispositivo como micrófono en su aplicación o en la configuración de sonido del sistema. No necesita un cable virtual.
 
 | Opción | Adónde va el sonido del micrófono |
 |:-------|:------|
@@ -466,7 +468,7 @@ Mientras el micrófono está activado, el sistema tiene un dispositivo de entrad
 | `--mic-output <name>` | Al dispositivo de salida con ese nombre |
 | `--mic-output <file>.wav` | A un archivo WAV |
 
-- `--headset-mic auto` todavía no funciona en Linux. Esta opción activa el micrófono solo mientras una aplicación está grabando.
+- Para mantener el micrófono activado mientras los auriculares estén conectados, use `--headset-mic` sin `auto`.
 - El uso del micrófono con BlueCaster en Linux todavía no se ha probado con auriculares reales.
 
 ### Desbloquear el depósito de claves {#linux-keyring}

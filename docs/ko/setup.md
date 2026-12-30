@@ -452,13 +452,15 @@ BlueCaster가 소리를 캡처하려면 WirePlumber 세션 관리자를 쓰는 [
 
 ### 헤드폰 마이크 사용 {#linux-microphone}
 
-헤드폰 마이크를 사용하려면 BlueCaster가 [어댑터를 직접 사용](#linux-direct)해야 합니다. `--headset-mic`을 추가하세요.
+헤드폰 마이크를 사용하려면 BlueCaster가 [어댑터를 직접 사용](#linux-direct)해야 합니다.
+
+헤드폰이 연결되어 있는 동안 시스템에 **BlueCaster Microphone**이라는 입력 장치가 나타납니다. 앱이나 시스템의 소리 설정에서 이 장치를 마이크로 선택하세요. 앱이 녹음을 시작하면 헤드폰 마이크가 켜지고, 녹음이 끝나면 다시 꺼집니다. 가상 케이블은 필요 없습니다.
+
+BlueCaster 창에서는 새 헤드폰에 이미 이 설정이 적용되어 있습니다. 명령줄에서는 `--headset-mic auto`를 추가하세요.
 
 ```bash
-target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
+target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic auto
 ```
-
-마이크가 켜져 있는 동안 시스템에 **BlueCaster Microphone**이라는 입력 장치가 나타납니다. 앱이나 시스템의 소리 설정에서 이 장치를 마이크로 선택하세요. 가상 케이블은 필요 없습니다.
 
 | 옵션 | 마이크 소리를 보내는 곳 |
 |:-------|:------|
@@ -466,7 +468,7 @@ target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
 | `--mic-output <name>` | 이 이름의 출력 장치 |
 | `--mic-output <file>.wav` | WAV 파일 |
 
-- 앱이 녹음하는 동안에만 마이크를 켜는 `--headset-mic auto`는 아직 Linux에서 작동하지 않습니다.
+- 헤드폰이 연결되어 있는 동안 마이크를 계속 켜 두려면 `auto` 없이 `--headset-mic`을 사용하세요.
 - Linux에서 BlueCaster의 마이크 기능은 아직 실제 헤드폰으로 테스트하지 않았습니다.
 
 ### 키링 잠금 해제 {#linux-keyring}

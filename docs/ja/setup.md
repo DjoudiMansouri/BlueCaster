@@ -452,13 +452,15 @@ BlueCaster がバックグラウンドで動作している間は、ほかのプ
 
 ### ヘッドホンのマイクを使う {#linux-microphone}
 
-ヘッドホンのマイクを使うには、BlueCaster が[アダプターを直接使える](#linux-direct)必要があります。`--headset-mic` を付けて実行します。
+ヘッドホンのマイクを使うには、BlueCaster が[アダプターを直接使える](#linux-direct)必要があります。
+
+ヘッドホンの接続中は、システムに **BlueCaster Microphone** という名前の入力デバイスが表示されます。アプリまたはシステムのサウンド設定で、このデバイスをマイクとして選んでください。アプリが録音を始めるとヘッドホンのマイクがオンになり、録音が終わるとオフに戻ります。仮想ケーブルは不要です。
+
+BlueCaster のウィンドウでは、新しいヘッドホンは最初からこの設定になっています。コマンドラインでは `--headset-mic auto` を付けて実行します。
 
 ```bash
-target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
+target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic auto
 ```
-
-マイクがオンの間、システムに **BlueCaster Microphone** という名前の入力デバイスが表示されます。アプリまたはシステムのサウンド設定で、このデバイスをマイクとして選んでください。仮想ケーブルは不要です。
 
 | オプション | マイクの音声の送り先 |
 |:-------|:------|
@@ -466,7 +468,7 @@ target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
 | `--mic-output <name>` | 指定した名前の出力デバイス |
 | `--mic-output <file>.wav` | WAV ファイル |
 
-- アプリが録音している間だけマイクをオンにする `--headset-mic auto` は、Linux ではまだ使えません。
+- ヘッドホンの接続中ずっとマイクをオンにしておくには、`auto` を付けずに `--headset-mic` を使います。
 - Linux でのマイクの動作は、実際のヘッドホンではまだ確認していません。
 
 ### キーリングのロック解除 {#linux-keyring}

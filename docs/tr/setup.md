@@ -452,13 +452,15 @@ BlueCaster'ın ses yakalaması için WirePlumber oturum yöneticisiyle birlikte 
 
 ### Kulaklığın mikrofonunu kullanma {#linux-microphone}
 
-Kulaklığın mikrofonunu kullanmak için BlueCaster'ın [bağdaştırıcıya doğrudan erişmesi](#linux-direct) gerekir. `--headset-mic` seçeneğini ekleyin:
+Kulaklığın mikrofonunu kullanmak için BlueCaster'ın [bağdaştırıcıya doğrudan erişmesi](#linux-direct) gerekir.
+
+Kulaklığınız bağlıyken sisteminizde **BlueCaster Microphone** adlı bir giriş cihazı bulunur. Uygulamanızda veya sisteminizin ses ayarlarında mikrofon olarak bu cihazı seçin. Bir uygulama kayda başladığında kulaklığın mikrofonu açılır, kayıt bitince kapanır. Sanal kablo gerekmez.
+
+BlueCaster penceresinde yeni kulaklıklar için varsayılan ayar zaten budur. Komut satırında `--headset-mic auto` seçeneğini ekleyin:
 
 ```bash
-target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
+target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic auto
 ```
-
-Mikrofon açıkken sisteminizde **BlueCaster Microphone** adlı bir giriş cihazı bulunur. Uygulamanızda veya sisteminizin ses ayarlarında mikrofon olarak bu cihazı seçin. Sanal kablo gerekmez.
 
 | Seçenek | Mikrofon sesinin gittiği yer |
 |:-------|:------|
@@ -466,7 +468,7 @@ Mikrofon açıkken sisteminizde **BlueCaster Microphone** adlı bir giriş cihaz
 | `--mic-output <name>` | Bu ada sahip çıkış cihazı |
 | `--mic-output <file>.wav` | Bir WAV dosyası |
 
-- `--headset-mic auto` Linux'ta henüz çalışmıyor. Bu seçenek mikrofonu yalnızca bir uygulama kayıt yaparken açar.
+- Kulaklık bağlı olduğu sürece mikrofonun açık kalması için `--headset-mic` seçeneğini `auto` olmadan kullanın.
 - BlueCaster'ın Linux'taki mikrofon desteği henüz gerçek kulaklıklarla test edilmedi.
 
 ### Anahtarlığın kilidini açma {#linux-keyring}
