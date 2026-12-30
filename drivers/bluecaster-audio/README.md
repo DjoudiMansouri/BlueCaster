@@ -336,11 +336,13 @@ microphone, and BlueCaster's own code.
 | `cable_microphone microphone` for 30 to 60 s, recorded at 44.1, 48 and 96 kHz, with 0, 120 and −200 ppm | No break in the tone |
 | `cable_microphone speaker` for 10 s, with 0 and 250 ppm, beside `loop` | No gap. `loop` stays identical |
 | `bluecaster-driver audio-cable` with `list`, `add`, `rename`, `remove` | Works |
+| `write` for 5 minutes and `loop` for 30 minutes with the newest version, host 55 to 100 % busy | **Lost audio in all 4 runs of `write` that finished and in the only `loop` that finished.** The VM stalled for up to several hundred ms at a time. `loop` lost 0.35 s in 13 places. Both have to be repeated on an idle host |
+| `write` for 30 s, 6 times, on the same evening | All frames identical in 4 runs. The other two lost audio after stalls: the cable waited about 1 s in each |
 | A program without administrator rights opens the audio device | **Was allowed before protocol 2.3. Now refused** (error 5) |
 | Update the driver from protocol 2.2 to 2.3 with 2 cables, without uninstalling the old driver, then `access` | Before the update, everyone could open all 4 private devices. Afterwards, only the intended users can. The class entries were already in the registry from an earlier test |
 | `write-hang` with 5, 20 and 60 s | The recording continues after 0.11 s. **Before the fix, the recording stopped** for 4.9 s after a 5 s hang and for 20.0 s after a 20 s hang |
-| Close a handle 3,000 times while 4 threads write and set the rate (`misuse`) | No writer left behind in 9 runs. **Before the fix, 3 were left behind** in one run |
-| The same while 4 threads send reads | No read left behind in 3 runs. The version before this fix also passed its only run |
+| Close a handle 3,000 times while 4 threads write and set the rate (`misuse`) | No writer left behind in 11 runs. **Before the fix, 3 were left behind** in one run |
+| The same while 4 threads send reads | No read left behind in 4 runs. The version before this fix also passed its only run |
 
 ### Lost audio in the VM
 
