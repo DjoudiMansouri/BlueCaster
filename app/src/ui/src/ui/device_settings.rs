@@ -250,6 +250,7 @@ impl DeviceSettings {
         let mut p = newest_base(&profiles);
         self.f.apply_to(&mut p);
         p.le_audio = le_only(&self.device, &profiles);
+        p.hearing_aid = self.device.hearing_aid;
         p
     }
 
