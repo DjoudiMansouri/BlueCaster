@@ -16,6 +16,7 @@ use btstack_sys::{App, HciBackend, Source, Stack, Upstream};
 
 const RESET: u16 = 0x0C03;
 const READ_LOCAL_VERSION: u16 = 0x1001;
+const READ_LOCAL_SUPPORTED_COMMANDS: u16 = 0x1002;
 const WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug)]
@@ -30,9 +31,13 @@ struct Case {
     stray: Option<u16>,
     /// A Command Complete for no command (opcode 0) follows each answer
     empty: bool,
+    /// Two more answers to HCI Reset come right before the one to Read Local
+    /// Supported Commands
+    resets_later: bool,
 }
 
-const SLOW: Case = Case { is_async: false, answers_from: 2, sent_last: false, stray: None, empty: false };
+const SLOW: Case =
+    Case { is_async: false, answers_from: 2, sent_last: false, stray: None, empty: false, resets_later: false };
 
 /// Return parameters of the Command Complete for `opcode`
 fn answer(opcode: u16) -> Vec<u8> {
@@ -40,7 +45,7 @@ fn answer(opcode: u16) -> Vec<u8> {
         // Read Local Version: HCI 5.3
         READ_LOCAL_VERSION => vec![0x0C, 0, 0, 0x0C, 0x1D, 0x00, 0, 0],
         // Read Local Supported Commands: none of the optional ones
-        0x1002 => vec![0; 64],
+        READ_LOCAL_SUPPORTED_COMMANDS => vec![0; 64],
         // Read Local Supported Features: 3-slot packets
         0x1003 => vec![0x01, 0, 0, 0, 0, 0, 0, 0],
         // Read Buffer Size: ACL 1021 x 8
@@ -106,6 +111,10 @@ impl HciBackend for Scripted {
         }
         if self.resets >= self.case.answers_from {
             while let Some(opcode) = self.unanswered.pop_front() {
+                if self.case.resets_later && opcode == READ_LOCAL_SUPPORTED_COMMANDS {
+                    self.complete(RESET);
+                    self.complete(RESET);
+                }
                 self.complete(opcode);
             }
         }
@@ -188,6 +197,7 @@ fn hci_init_goes_on_after_a_repeated_reset() {
         order
     };
     assert_eq!(order(&usual)[..2], [RESET, READ_LOCAL_VERSION]);
+    assert!(usual.contains(&READ_LOCAL_SUPPORTED_COMMANDS));
 
     let mut failed = Vec::new();
     for is_async in [false, true] {
@@ -200,6 +210,7 @@ fn hci_init_goes_on_after_a_repeated_reset() {
             Case { empty: true, answers_from: 1, ..slow },
             Case { stray: Some(RESET), answers_from: 1, ..slow },
             Case { stray: Some(READ_LOCAL_VERSION), answers_from: 1, ..slow },
+            Case { resets_later: true, answers_from: 1, ..slow },
         ];
         if is_async {
             cases.extend(cases.clone().into_iter().map(|c| Case { sent_last: true, ..c }));
