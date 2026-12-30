@@ -452,13 +452,15 @@ Pour capturer le son, BlueCaster a besoin de [PipeWire](https://pipewire.org) av
 
 ### Utiliser le micro du casque {#linux-microphone}
 
-Pour utiliser le micro du casque, BlueCaster a besoin d'un [accès direct à l'adaptateur](#linux-direct). Ajoutez `--headset-mic` :
+Pour utiliser le micro du casque, BlueCaster a besoin d'un [accès direct à l'adaptateur](#linux-direct).
+
+Tant que votre casque est connecté, votre système dispose d'un périphérique d'entrée nommé **BlueCaster Microphone**. Choisissez ce périphérique comme micro dans votre application ou dans les paramètres de son du système. Le micro du casque s'active dès qu'une application enregistre, puis se désactive à la fin de l'enregistrement. Vous n'avez pas besoin de câble virtuel.
+
+Dans la fenêtre de BlueCaster, ce réglage est déjà choisi pour tout nouveau casque. En ligne de commande, ajoutez `--headset-mic auto` :
 
 ```bash
-target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
+target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic auto
 ```
-
-Tant que le micro est activé, votre système dispose d'un périphérique d'entrée nommé **BlueCaster Microphone**. Choisissez ce périphérique comme micro dans votre application ou dans les paramètres de son du système. Vous n'avez pas besoin de câble virtuel.
 
 | Option | Destination du son du micro |
 |:-------|:------|
@@ -466,7 +468,7 @@ Tant que le micro est activé, votre système dispose d'un périphérique d'entr
 | `--mic-output <name>` | Le périphérique de sortie portant ce nom |
 | `--mic-output <file>.wav` | Un fichier WAV |
 
-- `--headset-mic auto` ne fonctionne pas encore sous Linux. Cette option n'active le micro que lorsqu'une application enregistre.
+- Pour garder le micro activé tant que le casque est connecté, utilisez `--headset-mic` sans `auto`.
 - L'utilisation du micro avec BlueCaster sous Linux n'a pas encore été testée avec un vrai casque.
 
 ### Déverrouiller le trousseau de clés {#linux-keyring}

@@ -405,7 +405,8 @@ No Linux, há estas diferenças em relação ao Windows:
 - **Atualizações:** O BlueCaster avisa quando há uma nova versão, mas não consegue instalá-la. Baixe os novos pacotes na página da versão ou, se não houver pacotes para o seu sistema, compile-os. Depois, [instale os pacotes](setup#linux-package).
 - **Pasta de configurações:** O BlueCaster guarda suas configurações em `~/.config/bluecaster`.
 - **Drivers:** O Linux não precisa de driver. Por isso, o BlueCaster não mostra os botões de driver nem consegue importar pareamentos do Windows.
-- **Ainda não disponível:** Atalhos de teclado e o uso do microfone dos fones de ouvido pela janela. Para usar o microfone, inicie o BlueCaster pela [linha de comando](setup#linux-microphone).
+- **Microfone:** Escolha **BlueCaster Microphone** como microfone no seu aplicativo. O microfone dos fones de ouvido só fica ativado enquanto um aplicativo está gravando. O BlueCaster precisa de [acesso direto ao adaptador](setup#linux-microphone).
+- **Ainda não disponível:** Atalhos de teclado.
 
 ## macOS (experimental) {#macos}
 

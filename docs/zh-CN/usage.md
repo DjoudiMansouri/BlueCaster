@@ -405,7 +405,8 @@ BlueCaster 的窗口尚未在真实的 Linux 桌面上测试过，也未用真�
 - **更新**：BlueCaster 会提示有新版本，但无法在应用内安装。请从发布页面下载新的软件包。如果没有适用于你的系统的软件包，请自行构建。最后，[安装软件包](setup#linux-package)。
 - **设置文件夹**：BlueCaster 的设置保存在 `~/.config/bluecaster` 中。
 - **驱动程序**：Linux 不需要驱动程序，因此 BlueCaster 中没有驱动程序相关按钮，也无法从 Windows 导入配对信息。
-- **尚不支持**：快捷键，以及在窗口中使用耳机麦克风。要使用麦克风，请从[命令行](setup#linux-microphone)运行 BlueCaster。
+- **麦克风**：在应用中选择 **BlueCaster Microphone** 作为麦克风。只有在应用录音时，耳机的麦克风才会开启。BlueCaster 需要[直接使用适配器](setup#linux-microphone)。
+- **尚不支持**：快捷键。
 
 ## macOS（实验性） {#macos}
 

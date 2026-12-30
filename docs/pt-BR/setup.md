@@ -452,13 +452,15 @@ Para capturar o som, o BlueCaster precisa do [PipeWire](https://pipewire.org) co
 
 ### Usar o microfone dos fones de ouvido {#linux-microphone}
 
-Para usar o microfone dos fones de ouvido, o BlueCaster precisa de [acesso direto ao adaptador](#linux-direct). Adicione `--headset-mic`:
+Para usar o microfone dos fones de ouvido, o BlueCaster precisa de [acesso direto ao adaptador](#linux-direct).
+
+Enquanto os fones de ouvido estão conectados, o sistema tem um dispositivo de entrada chamado **BlueCaster Microphone**. Escolha esse dispositivo como microfone no seu aplicativo ou nas configurações de som do sistema. O microfone dos fones é ativado quando um aplicativo começa a gravar e desativado quando a gravação termina. Você não precisa de um cabo virtual.
+
+Na janela do BlueCaster, esse já é o padrão para fones de ouvido novos. Na linha de comando, adicione `--headset-mic auto`:
 
 ```bash
-target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
+target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic auto
 ```
-
-Enquanto o microfone está ativado, o sistema tem um dispositivo de entrada chamado **BlueCaster Microphone**. Escolha esse dispositivo como microfone no seu aplicativo ou nas configurações de som do sistema. Você não precisa de um cabo virtual.
 
 | Opção | Para onde vai o som do microfone |
 |:-------|:------|
@@ -466,7 +468,7 @@ Enquanto o microfone está ativado, o sistema tem um dispositivo de entrada cham
 | `--mic-output <name>` | Para o dispositivo de saída com esse nome |
 | `--mic-output <file>.wav` | Para um arquivo WAV |
 
-- `--headset-mic auto` ainda não funciona no Linux. Essa opção ativa o microfone somente enquanto um aplicativo está gravando.
+- Para manter o microfone ativado enquanto os fones de ouvido estiverem conectados, use `--headset-mic` sem `auto`.
 - O uso do microfone com o BlueCaster no Linux ainda não foi testado com fones de ouvido reais.
 
 ### Desbloquear o chaveiro {#linux-keyring}

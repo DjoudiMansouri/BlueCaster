@@ -8,7 +8,8 @@
 //! paths (`audio_capture::render_devices`, ...), together with the error
 //! type both use ([`CaptureError`]); the log lines keep audio-capture's
 //! targets. Only device control belongs here: no capture or render
-//! streams, nothing from the Bluetooth side or the app's settings, and no
+//! streams (but for the device BlueCaster adds itself on Linux,
+//! [`OwnMicrophone`]), nothing from the Bluetooth side or the app's settings, and no
 //! unsafe code (Win32 goes through win-sys, Core Audio through cpal and
 //! mac-sys).
 //!
@@ -29,6 +30,9 @@
 mod devices;
 mod error;
 mod info;
+#[cfg(target_os = "linux")]
+#[path = "linux/microphone.rs"]
+mod microphone;
 #[cfg_attr(windows, path = "windows/mixer.rs")]
 #[cfg_attr(target_os = "linux", path = "linux/mixer.rs")]
 #[cfg_attr(not(any(windows, target_os = "linux")), path = "portable/mixer.rs")]
@@ -83,6 +87,8 @@ pub use error::CaptureError;
 #[cfg(not(windows))]
 pub use info::EndpointRole;
 pub use info::{DeviceInfo, MixFormat, StableId};
+#[cfg(target_os = "linux")]
+pub use microphone::{OWN_MICROPHONE_RATE, OwnMicrophone, Played};
 #[cfg(target_os = "linux")]
 pub use mixer::{app_streams, playing_apps};
 pub use mixer::{mixer_apps, set_mixer_app};

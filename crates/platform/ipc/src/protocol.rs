@@ -5073,6 +5073,11 @@ pub enum Method {
     /// recording device, no `capture_name`
     #[serde(rename = "audio.input_devices")]
     AudioInputDevices,
+    /// -> AudioDevice or null: the microphone BlueCaster adds to the system
+    /// (Linux), which a profile's `mic_device_id` can name. It is no output
+    /// device, so audio.devices does not list it.
+    #[serde(rename = "audio.own_microphone")]
+    AudioOwnMicrophone,
     /// -> AudioApp[]
     #[serde(rename = "audio.apps")]
     AudioApps,

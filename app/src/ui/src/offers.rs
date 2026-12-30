@@ -43,6 +43,9 @@ pub struct Offers {
     pub system_adapters: bool,
     /// VB-Audio's virtual cables
     pub cables: bool,
+    /// BlueCaster adds a microphone to the system, on which applications
+    /// record the headphones': no cable is needed for it
+    pub own_microphone: bool,
     /// Bluetooth keyboards and mice, sharing with Windows, and the service
     /// add-on they need
     pub peripherals: bool,
@@ -70,6 +73,7 @@ impl Offers {
         adapter_drivers: true,
         system_adapters: false,
         cables: true,
+        own_microphone: false,
         peripherals: true,
         windows_tools: true,
         voice: true,
@@ -93,6 +97,7 @@ impl Offers {
         adapter_drivers: false,
         system_adapters: cfg!(target_os = "linux"),
         cables: false,
+        own_microphone: cfg!(target_os = "linux"),
         peripherals: false,
         windows_tools: false,
         voice: false,
@@ -103,6 +108,8 @@ impl Offers {
         match id {
             "dev-feature-tray-battery" => self.tray && !self.desktop_tray,
             "dev-hide-cable-warning" => self.cables,
+            // The own microphone tells of a change by itself
+            "dev-auto-mic-tick-poll" => !self.own_microphone,
             "dev-include-alphas" => self.update_check,
             "dev-volume-mixer" | "dev-feature-own-cable" => self.windows_tools,
             "dev-feature-peripherals" => self.peripherals,

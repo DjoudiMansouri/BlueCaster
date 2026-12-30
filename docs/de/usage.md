@@ -405,7 +405,8 @@ Unter Linux ist Folgendes anders als unter Windows:
 - **Updates:** BlueCaster weist auf eine neue Version hin, kann sie aber nicht installieren. Laden Sie die neuen Pakete von der Release-Seite herunter. Gibt es dort keine für Ihr System, bauen Sie die Pakete selbst. Anschließend [installieren Sie die Pakete](setup#linux-package).
 - **Einstellungsordner:** BlueCaster speichert seine Einstellungen in `~/.config/bluecaster`.
 - **Treiber:** Linux braucht keinen Treiber. Deshalb hat BlueCaster dort keine Treiber-Schaltflächen und kann keine Kopplungen aus Windows importieren.
-- **Noch nicht verfügbar:** Tastenkombinationen und die Nutzung des Kopfhörermikrofons über das Fenster. Um das Mikrofon zu nutzen, starten Sie BlueCaster über die [Befehlszeile](setup#linux-microphone).
+- **Mikrofon:** Wählen Sie in Ihrer App **BlueCaster Microphone** als Mikrofon aus. Das Mikrofon der Kopfhörer ist nur eingeschaltet, während eine App aufnimmt. BlueCaster braucht dafür [direkten Zugriff auf den Adapter](setup#linux-microphone).
+- **Noch nicht verfügbar:** Tastenkombinationen.
 
 ## macOS (experimentell) {#macos}
 

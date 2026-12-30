@@ -452,13 +452,15 @@ Um Ton aufzunehmen, braucht BlueCaster [PipeWire](https://pipewire.org) mit dem 
 
 ### Das Mikrofon der Kopfhörer verwenden {#linux-microphone}
 
-Für das Mikrofon der Kopfhörer braucht BlueCaster [direkten Zugriff auf den Adapter](#linux-direct). Fügen Sie `--headset-mic` hinzu:
+Für das Mikrofon der Kopfhörer braucht BlueCaster [direkten Zugriff auf den Adapter](#linux-direct).
+
+Solange Ihre Kopfhörer verbunden sind, hat Ihr System ein Eingabegerät namens **BlueCaster Microphone**. Wählen Sie dieses Gerät in Ihrer App oder in den Soundeinstellungen des Systems als Mikrofon aus. Das Mikrofon der Kopfhörer schaltet sich ein, sobald eine App aufnimmt, und danach wieder aus. Ein virtuelles Kabel brauchen Sie nicht.
+
+Im BlueCaster-Fenster ist das für neue Kopfhörer bereits so eingestellt. Fügen Sie in der Befehlszeile `--headset-mic auto` hinzu:
 
 ```bash
-target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
+target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic auto
 ```
-
-Solange das Mikrofon eingeschaltet ist, hat Ihr System ein Eingabegerät namens **BlueCaster Microphone**. Wählen Sie dieses Gerät in Ihrer App oder in den Soundeinstellungen des Systems als Mikrofon aus. Ein virtuelles Kabel brauchen Sie nicht.
 
 | Option | Wohin der Ton des Mikrofons geht |
 |:-------|:------|
@@ -466,7 +468,7 @@ Solange das Mikrofon eingeschaltet ist, hat Ihr System ein Eingabegerät namens 
 | `--mic-output <name>` | An das Ausgabegerät mit diesem Namen |
 | `--mic-output <file>.wav` | In eine WAV-Datei |
 
-- `--headset-mic auto` funktioniert unter Linux noch nicht. Diese Option schaltet das Mikrofon nur ein, während eine App aufnimmt.
+- Soll das Mikrofon während der gesamten Verbindung eingeschaltet bleiben, verwenden Sie `--headset-mic` ohne `auto`.
 - Das Mikrofon wurde mit BlueCaster unter Linux noch nicht mit echten Kopfhörern getestet.
 
 ### Den Schlüsselbund entsperren {#linux-keyring}

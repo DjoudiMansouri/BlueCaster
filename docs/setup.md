@@ -451,13 +451,15 @@ BlueCaster needs [PipeWire](https://pipewire.org) with the WirePlumber session m
 
 ### Using the headphones' microphone {#linux-microphone}
 
-To use the headphones' microphone, BlueCaster needs [direct access to the adapter](#linux-direct). Add `--headset-mic`:
+To use the headphones' microphone, BlueCaster needs [direct access to the adapter](#linux-direct).
+
+While your headphones are connected, your system has an input device named **BlueCaster Microphone**. Choose this device as the microphone in your app or in your system's sound settings. The headphones' microphone turns on when an app starts recording and turns off afterwards. You do not need a virtual cable.
+
+In the BlueCaster window, this is already the default for new headphones. On the command line, add `--headset-mic auto`:
 
 ```bash
-target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
+target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic auto
 ```
-
-While the microphone is on, your system has an input device named **BlueCaster Microphone**. Choose this device as the microphone in your app or in your system's sound settings. You do not need a virtual cable.
 
 | Option | Where the microphone's sound goes |
 |:-------|:------|
@@ -465,7 +467,7 @@ While the microphone is on, your system has an input device named **BlueCaster M
 | `--mic-output <name>` | The output device with this name |
 | `--mic-output <file>.wav` | A WAV file |
 
-- `--headset-mic auto` does not work on Linux yet. This option turns on the microphone only while an app is recording.
+- To keep the microphone on for as long as the headphones are connected, use `--headset-mic` without `auto`.
 - BlueCaster's microphone support on Linux has not been tested with real headphones yet.
 
 ### Unlocking the keyring {#linux-keyring}

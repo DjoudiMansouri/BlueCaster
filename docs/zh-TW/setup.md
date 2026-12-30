@@ -452,13 +452,15 @@ BlueCaster 需要 [PipeWire](https://pipewire.org) 搭配 WirePlumber 工作階�
 
 ### 使用耳機的麥克風 {#linux-microphone}
 
-若要使用耳機的麥克風，BlueCaster 需要[直接使用介面卡](#linux-direct)。請加上 `--headset-mic`：
+若要使用耳機的麥克風，BlueCaster 需要[直接使用介面卡](#linux-direct)。
+
+耳機連線期間，系統中會有一個名為 **BlueCaster Microphone** 的輸入裝置。請在應用程式或系統的音效設定中，選擇這個裝置作為麥克風。應用程式開始錄音時，耳機的麥克風會自動開啟，錄音結束後自動關閉。不需要虛擬音源線。
+
+在 BlueCaster 的視窗中，新耳機預設就會使用這項設定。在命令列中，請加上 `--headset-mic auto`：
 
 ```bash
-target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
+target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic auto
 ```
-
-麥克風開啟期間，系統中會有一個名為 **BlueCaster Microphone** 的輸入裝置。請在應用程式或系統的音效設定中，選擇這個裝置作為麥克風。不需要虛擬音訊線。
 
 | 選項 | 麥克風聲音的去向 |
 |:-------|:------|
@@ -466,7 +468,7 @@ target/release/bluecaster-core --cli -d XX:XX:XX:XX:XX:XX --headset-mic
 | `--mic-output <name>` | 使用此名稱的輸出裝置 |
 | `--mic-output <file>.wav` | WAV 檔案 |
 
-- `--headset-mic auto` 目前在 Linux 上還無法使用。這個選項只會在有應用程式錄音時開啟麥克風。
+- 若要讓麥克風在耳機連線期間一直開啟，請使用不加 `auto` 的 `--headset-mic`。
 - BlueCaster 在 Linux 上的麥克風功能尚未以實際的耳機測試過。
 
 ### 解鎖金鑰圈 {#linux-keyring}

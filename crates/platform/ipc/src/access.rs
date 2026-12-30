@@ -170,6 +170,7 @@ pub fn access(m: &Method) -> Access {
         | Method::AdapterRunScript { .. } => Admin,
         Method::AudioDevices
         | Method::AudioInputDevices
+        | Method::AudioOwnMicrophone
         | Method::AudioApps
         | Method::AudioMixer
         | Method::AudioMixerSet { .. } => Open,

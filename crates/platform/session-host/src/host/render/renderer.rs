@@ -114,6 +114,30 @@ impl Output for EndpointOut {
     }
 }
 
+/// BlueCaster's own microphone
+#[cfg(target_os = "linux")]
+struct OwnMicrophoneOut {
+    queue: VoiceQueue,
+    voice: crate::own_microphone::Voice,
+}
+
+#[cfg(target_os = "linux")]
+impl Output for OwnMicrophoneOut {
+    fn audio(&mut self, data: &[u8], _frames: u32) {
+        self.queue.audio(data);
+    }
+    fn silence(&mut self, frames: u32) {
+        self.queue.silence(frames);
+    }
+    fn discontinuity(&mut self, _lost: Option<u64>) {}
+    fn stats(&self) -> Option<OutputStats> {
+        Some(self.voice.stats().into())
+    }
+    fn ended(&self) -> Option<String> {
+        self.voice.ended()
+    }
+}
+
 /// Stereo 16-bit PCM into a [`audio_render::StereoRenderer`] (the A2DP sink
 /// tool's music)
 struct StereoEndpointOut {
@@ -209,6 +233,13 @@ fn output_for(target: &RenderTarget, format: Format) -> Result<Box<dyn Output>, 
                 })?;
             let producer = renderer.producer().ok_or_else(|| OpenError::both("the output has no queue".into()))?;
             Ok(Box::new(StereoEndpointOut { producer, renderer, pcm: Vec::new() }))
+        }
+        #[cfg(target_os = "linux")]
+        RenderTarget::Endpoint { device_id, prefill_ms } if crate::own_microphone::is_own(device_id) => {
+            let rate = voice("an endpoint")?;
+            let mut voice = crate::own_microphone::Voice::open(rate, *prefill_ms).map_err(OpenError::both)?;
+            let producer = voice.producer().ok_or_else(|| OpenError::both("the output has no queue".into()))?;
+            Ok(Box::new(OwnMicrophoneOut { queue: VoiceQueue { producer, pcm: Vec::new() }, voice }))
         }
         RenderTarget::Endpoint { device_id, prefill_ms } => {
             let rate = voice("an endpoint")?;

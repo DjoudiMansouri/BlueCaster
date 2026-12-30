@@ -3137,6 +3137,28 @@ fn audio_device(d: audio_capture::DeviceInfo) -> AudioDevice {
     }
 }
 
+/// The microphone BlueCaster adds to the system, as audio.own_microphone
+/// gives it: applications record from it by the same name
+fn own_microphone() -> Option<AudioDevice> {
+    let Some(MicTarget::Device { id, name }) = bluecaster_core::own_microphone() else { return None };
+    let input = session_host::default_device::default_capture_device(audio_capture::EndpointRole::Console);
+    Some(AudioDevice {
+        capture_name: Some(name.clone()),
+        capture_is_default: input.as_ref() == Some(&id),
+        id,
+        name,
+        short_name: None,
+        adapter_name: None,
+        is_default: false,
+        is_virtual: true,
+        is_display: false,
+        mix_rate: None,
+        mix_channels: None,
+        mix_bits: None,
+        capture_rate: None,
+    })
+}
+
 /// Windows' outputs (or its recording devices) with their stable IDs, for
 /// [`profiles::follow_devices`]
 fn outputs_with_stable_ids(
@@ -9137,6 +9159,7 @@ impl CoreState {
                 }))
                 .await
             }
+            Method::AudioOwnMicrophone => blocking(Box::new(|_| Ok(json(&own_microphone())))).await,
             Method::AudioApps => {
                 blocking(Box::new(|_| {
                     let list: Vec<AudioApp> = session_host::endpoints::audio_apps()

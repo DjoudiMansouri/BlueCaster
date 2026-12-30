@@ -405,7 +405,8 @@ Sous Linux, voici ce qui change par rapport à Windows :
 - **Mises à jour :** BlueCaster vous signale les nouvelles versions, mais ne peut pas les installer. Téléchargez les nouveaux paquets sur la page des versions ou, s'il n'y en a pas pour votre système, compilez-les. Ensuite, [installez les paquets](setup#linux-package).
 - **Dossier des paramètres :** BlueCaster conserve ses paramètres dans `~/.config/bluecaster`.
 - **Pilotes :** Linux n'a besoin d'aucun pilote. BlueCaster n'affiche donc pas les boutons de pilote et ne peut pas importer les associations de Windows.
-- **Pas encore disponible :** Les raccourcis clavier, ainsi que l'utilisation du micro du casque depuis la fenêtre. Pour utiliser le micro, lancez BlueCaster en [ligne de commande](setup#linux-microphone).
+- **Micro :** Choisissez **BlueCaster Microphone** comme micro dans votre application. Le micro du casque n'est activé que lorsqu'une application enregistre. BlueCaster a besoin d'un [accès direct à l'adaptateur](setup#linux-microphone).
+- **Pas encore disponible :** Les raccourcis clavier.
 
 ## macOS (expérimental) {#macos}
 

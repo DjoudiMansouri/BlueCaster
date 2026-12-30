@@ -250,6 +250,8 @@ jobs:
           target/release/bluecaster-emu-pipewire \
             cargo test --locked -p audio-devices --test pipewire -- --test-threads 1
           target/release/bluecaster-emu-pipewire \
+            cargo test --locked -p session-host --test pipewire -- --test-threads 1
+          target/release/bluecaster-emu-pipewire \
             cargo test --locked -p bluecaster-core --test pipewire_volume -- --test-threads 1
       - name: bluecaster_decode (decoder tool)
         run: |
