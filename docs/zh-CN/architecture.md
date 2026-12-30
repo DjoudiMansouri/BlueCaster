@@ -142,6 +142,7 @@ USB 传输层保留了 v1 中真实适配器所需的恢复措施，这样下一
 BlueCaster 自有的协议栈（`bt-stack-host`）使用同一个 USB 传输层。在 Windows 以外的系统上，它是唯一的协议栈。在 Windows 上，开发时可以用环境变量 `BLUECASTER_STACK=rust` 选择这个协议栈。
 
 - **Linux**：传输层通过 usbfs 从内核的蓝牙驱动程序手中接管适配器，关闭时再把适配器交还给该驱动程序。耳机麦克风使用等时传输，BlueCaster 自带的 `nusb` 副本增加了对它的支持。
+- **macOS**：传输层通过 IOKit 访问适配器。与 Linux 上一样，耳机麦克风使用等时传输。麦克风尚未用实际适配器测试过。
 - **固件**：`bt-stack` 在设置控制器之前运行 `bt-chips` 中的芯片加载程序。`realtek_common` 涵盖大多数 Realtek 芯片（RTL8761B 等）。`bt-stack` 会拒绝没有加载程序的 Realtek 芯片。
 - **数据包顺序**：事件和 ACL 数据经由不同的 USB 端点到达，因此到达顺序可能错乱。`bt-engine` 会暂存新链路的数据，直到通告该链路的事件到达。
 - **LE Audio**：`bt-stack-host` 还支持播放 LE Audio、Auracast 广播和助听器（ASHA）音频。LE Audio 接收器工具也可以在此协议栈上使用。这部分目前只在模拟器上运行过。`bt-engine` 根据流句柄识别从 bulk 管道收到的 ISO 数据。
@@ -264,7 +265,7 @@ flowchart LR
 | `crates/transport` | `bt-hci` | 协议栈与其 HCI 传输之间的约定：数据包、USB 控制请求、返回协议栈的路径；HCI 捕获（`.pklg`） |
 | `crates/transport` | `hci-transport` | USB 上的 HCI（“H2”），使用 `nusb`（WinUSB、macOS 上的 IOKit、Linux 上的 usbfs）或 BlueCaster 自有的 Windows 驱动程序；通过 TCP 连接虚拟控制器（`tools/bluecaster-emu`）的 H4；在 Linux 上，还可通过 `bluecaster-hci-open` 打开的原始套接字收发 HCI。还可以与系统自带的蓝牙协议栈共享适配器（`shared`，实验性） |
 | `crates/transport` | `bt-chips` | HCI 初始化之前的控制器准备：芯片加载程序（`bringup`）、固件查找、芯片探测和芯片脚本、芯片检测 |
-| `crates/transport` | `hci-socket-sys` | 从内核的蓝牙驱动程序手中接管控制器的 Linux 系统调用：打开套接字、关闭控制器、绑定。只有 `bluecaster-hci-open` 使用 |
+| `crates/transport` | `hci-socket-sys` | 从内核的蓝牙驱动程序手中接管控制器的 Linux 系统调用：打开套接字、关闭控制器、绑定。由 `bluecaster-hci-open` 和测试接收器 `bluecaster-sink` 使用 |
 | `crates/transport` | `hci-open-proto` | 核心传给 `bluecaster-hci-open` 的参数，以及辅助程序的答复 |
 | `crates/transport` | `driver-proto` | 应用与 BlueCaster 自有 USB 驱动程序之间传递的消息 |
 | `crates/transport` | `driver-logic` | BlueCaster 自有 USB 驱动程序中无需调用 Windows 就能做出的判断，因此不用驱动程序工具包也能测试。只有该驱动程序使用 |
@@ -751,6 +752,7 @@ AAC 和 SBC 使用 A2DP 规范中定义的标准 A2DP 编解码器 ID。
 | `eq_presets.json` | 已保存的均衡器预设，所有设备共用 |
 | `devices\devices.txt` | 已知设备 |
 | `devices\le_audio_devices.txt` | LE Audio：设备列表中的 LE Audio 条目 |
+| `devices\play_record.json` | 每个设备使用各编解码器和适配器型号无故障播放的时长，用于决定是否请你提交设备报告；仅保存在电脑上 |
 | `devices\le_audio_sets.txt` | LE Audio：已保存设备的协调集（仅成员地址；一对耳机算作一个设备） |
 | `devices\device_codecs.json` | 每台经典设备上次连接时提供的内容（以及是否已向 OPPO 耳塞请求过 Hi-Res、是否已检查过设备的 LE Audio，以及更改制造商的设置后仍未出现的编解码器） |
 | `pairing\link_keys.txt` | 链接密钥：与 v1 或 2.0.x 配对过的耳机无需重新配对即可再次连接 |
@@ -760,7 +762,7 @@ AAC 和 SBC 使用 A2DP 规范中定义的标准 A2DP 编解码器 ID。
 | `adapters\driver\<instance id>.json` | 每个被 BlueCaster 更改过驱动程序的适配器之前的驱动程序 |
 | `firmware\` | 固件文件（`*.bin`、`*.hcd`、`ibt-*`；Intel 的固件也位于 `firmware\intel\`，与 linux-firmware 的布局相同）；早期版本散放在设置文件夹中的文件会被移到这里 |
 | `logs\<YYYY-MM-DD>\core.log`、`ui.log`、`driver.log` | 核心、窗口和驱动程序辅助程序的日志，每天一个文件夹（UTC）；内容未做遮盖 |
-| `hci_<date>_<time>.pklg` | 你自己开始的 HCI 捕获（诊断）。其中保留配对密钥，因此不会放入诊断包 |
+| `hci_<date>_<time>.pklg` | 你自己开始的 HCI 捕获（诊断）。诊断包只包含经过遮盖的捕获：不含音频、地址、名称、密钥以及键盘和鼠标输入 |
 | `logs\hci\*.pklg` | HCI 捕获：飞行记录器在串流失败或连接断开时写入的捕获（保留最新的 10 个） |
 | `logs\probe\` | 芯片探测和芯片脚本的报告（最新的 10 个） |
 | `logs\crash\` | 崩溃报告：每次崩溃一个文本文件，在 Windows 上还有一个小型转储（`*.dmp`）（每个程序最新的 5 个） |

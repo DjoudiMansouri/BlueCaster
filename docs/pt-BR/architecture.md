@@ -142,6 +142,7 @@ O transporte USB mantém as etapas de recuperação que os adaptadores reais exi
 A pilha própria do BlueCaster (`bt-stack-host`) usa o mesmo transporte USB. Ela é a única pilha fora do Windows. No Windows, a variável de ambiente `BLUECASTER_STACK=rust` seleciona essa pilha para desenvolvimento.
 
 - **Linux**: O transporte toma o adaptador do driver Bluetooth do kernel por meio do usbfs e devolve o adaptador a esse driver ao fechar. O microfone do headset usa transferências isócronas. A cópia do `nusb` incluída no BlueCaster acrescenta suporte a elas.
+- **macOS**: O transporte acessa o adaptador pelo IOKit. O microfone do headset usa transferências isócronas, como no Linux. O microfone ainda não foi testado com um adaptador.
 - **Firmware**: O `bt-stack` executa os carregadores de chip do `bt-chips` antes de configurar o controlador. O `realtek_common` cobre a maioria dos chips Realtek (RTL8761B e outros). O `bt-stack` recusa chips Realtek que não têm carregador.
 - **Ordem dos pacotes**: Os eventos e os dados ACL chegam por endpoints USB diferentes, então podem chegar fora de ordem. O `bt-engine` retém os dados de uma nova conexão até chegar o evento que anuncia essa conexão.
 - **LE Audio**: O `bt-stack-host` também reproduz LE Audio, transmissões Auracast e áudio para aparelhos auditivos (ASHA). A ferramenta Receptor LE Audio também funciona nele. Por enquanto, essa parte só foi executada com o emulador. O `bt-engine` reconhece os dados ISO recebidos no pipe bulk pelo handle da transmissão.
@@ -264,7 +265,7 @@ O comando `python tools/check_layers.py` verifica essas regras e também é exec
 | `crates/transport` | `bt-hci` | O contrato entre a pilha e os transportes HCI dela: pacotes, solicitações de controle USB, o caminho de volta para a pilha; a captura HCI (`.pklg`) |
 | `crates/transport` | `hci-transport` | HCI via USB ("H2") com `nusb` (WinUSB, IOKit no macOS, usbfs no Linux) ou pelo driver para Windows próprio do BlueCaster, H4 via TCP para um controlador virtual (`tools/bluecaster-emu`) e, no Linux, HCI pelo socket bruto que o `bluecaster-hci-open` abre. Também compartilha um adaptador com a pilha Bluetooth do próprio sistema (`shared`, experimental) |
 | `crates/transport` | `bt-chips` | A inicialização do controlador antes do HCI: os carregadores de chip (`bringup`), a busca do firmware, a sondagem do chip e os scripts do chip, a detecção de chips |
-| `crates/transport` | `hci-socket-sys` | As chamadas de sistema do Linux que tomam um controlador do driver Bluetooth do kernel: abrir o socket, desligar o controlador, fazer o bind. Somente o `bluecaster-hci-open` o usa |
+| `crates/transport` | `hci-socket-sys` | As chamadas de sistema do Linux que tomam um controlador do driver Bluetooth do kernel: abrir o socket, desligar o controlador, fazer o bind. Usado pelo `bluecaster-hci-open` e pelo receptor de teste `bluecaster-sink` |
 | `crates/transport` | `hci-open-proto` | Os argumentos que o núcleo passa ao `bluecaster-hci-open` e as respostas do programa auxiliar |
 | `crates/transport` | `driver-proto` | As mensagens entre o aplicativo e o driver USB próprio do BlueCaster |
 | `crates/transport` | `driver-logic` | O que o driver USB próprio do BlueCaster decide sem chamar o Windows, para poder ser testado sem o kit de drivers. Somente o driver o usa |
@@ -751,6 +752,7 @@ Tudo é armazenado na pasta de configurações: `%APPDATA%\BlueCaster` no Window
 | `eq_presets.json` | Predefinições salvas do equalizador, comuns a todos os dispositivos |
 | `devices\devices.txt` | Dispositivos conhecidos |
 | `devices\le_audio_devices.txt` | LE Audio: as entradas LE Audio da lista de dispositivos |
+| `devices\play_record.json` | Por quanto tempo cada dispositivo tocou sem problemas com cada codec e modelo de adaptador, para a pergunta sobre o relatório do dispositivo; fica somente no PC |
 | `devices\le_audio_sets.txt` | LE Audio: os conjuntos coordenados dos dispositivos salvos (somente os endereços dos membros; os dois fones de um par são um único dispositivo) |
 | `devices\device_codecs.json` | O que cada dispositivo clássico ofereceu na última conexão (e se foi solicitado Hi-Res a fones OPPO, se o suporte do dispositivo a LE Audio foi verificado e quais codecs a configuração de um fabricante não trouxe) |
 | `pairing\link_keys.txt` | Chaves de conexão: fones pareados com a v1 ou a 2.0.x reconectam sem parear novamente |
@@ -760,7 +762,7 @@ Tudo é armazenado na pasta de configurações: `%APPDATA%\BlueCaster` no Window
 | `adapters\driver\<instance id>.json` | O driver anterior de cada adaptador cujo driver foi alterado pelo BlueCaster |
 | `firmware\` | Arquivos de firmware (`*.bin`, `*.hcd`, `ibt-*`; os da Intel também em `firmware\intel\`, como o linux-firmware os organiza); os arquivos que versões anteriores deixavam soltos na pasta de configurações são movidos para cá |
 | `logs\<YYYY-MM-DD>\core.log`, `ui.log`, `driver.log` | Os registros do núcleo, da janela e do auxiliar de driver, uma pasta por dia (UTC); sem mascaramento |
-| `hci_<date>_<time>.pklg` | Capturas HCI que você mesmo inicia (Diagnóstico). Elas contêm as chaves de pareamento, por isso não entram nos pacotes de diagnóstico |
+| `hci_<date>_<time>.pklg` | Capturas HCI que você mesmo inicia (Diagnóstico). Os pacotes de diagnóstico incluem apenas capturas mascaradas: sem áudio, endereços, nomes, chaves nem entradas de teclado ou mouse |
 | `logs\hci\*.pklg` | Capturas HCI: as do gravador de bordo, gravadas quando uma transmissão falha ou uma conexão é perdida (as 10 mais recentes) |
 | `logs\probe\` | Relatórios da sondagem do chip e dos scripts do chip (os 10 mais recentes) |
 | `logs\crash\` | Relatórios de falhas: um arquivo de texto por falha e, no Windows, também um minidump (`*.dmp`) (os 5 mais recentes por programa) |
