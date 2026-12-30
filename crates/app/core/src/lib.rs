@@ -38,6 +38,7 @@ pub mod le_sets;
 pub mod le_sink;
 mod le_stream;
 pub mod link;
+mod link_clock_rate;
 pub mod matrix_mix;
 pub mod measure;
 pub mod measure_mic;

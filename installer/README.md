@@ -73,6 +73,27 @@ flowchart LR
    `BLUECASTER_UPDATER_PUBKEY` (the `.pub` file's content). Without the variable, the build's
    in-app update stays off, and the Updater step stops.
 
+The workflow also runs every night to find packaging problems before a release. Do not release
+the files from these nightly runs. GitHub deletes them after 3 days.
+
+### Installer test
+
+After each build, the `release` workflow runs `installer/test-installer.ps1` on a fresh x64 and a
+fresh ARM64 machine. The script checks these steps without showing any Setup pages:
+
+1. **New installation**: the files match the portable zip, and the Apps entry, the shortcuts and the
+   language are correct.
+2. **In-app update while the core runs**: the core exits, the files are replaced, the settings are kept,
+   and the window opens and connects to a new core.
+3. **Uninstall while BlueCaster runs**: everything is removed except the settings.
+4. **Uninstall with the keyboard and mouse service**: the service and its folder are removed.
+
+The script does not test the uninstall page and its options, updates from A2DP Windows Bridge, or
+the BlueCaster driver. Test those by hand.
+
+Run the script only on a virtual machine that you can discard. The script stops if it finds
+BlueCaster or its settings on the machine.
+
 ### Alphas
 
 An alpha (for example a chip loader that wants testers soon) is a version with an `alpha`

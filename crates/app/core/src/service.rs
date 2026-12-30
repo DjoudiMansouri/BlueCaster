@@ -3094,6 +3094,7 @@ fn apply_dev_overrides(settings: &Settings) {
     // Not a developer option, but applied with them: at start and each change
     crate::volume_sync::set_show_indicator(settings.volume_sync && settings.volume_indicator);
     crate::stack::set_ctkd(true);
+    crate::voice::set_own_cable(settings.own_cable());
     let dev = if settings.debug_mode { settings.dev_overrides } else { Default::default() };
     codec::dev::set_overrides(dev);
     // Those of them the stack reads: it knows no codec

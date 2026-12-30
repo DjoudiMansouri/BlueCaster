@@ -97,6 +97,8 @@ pub use remote::{
     AgentChannel, CAPTURE_RING_BYTES, CaptureAgent, CaptureWireError, CaptureWorker, Link, capture_agent_in_use,
     generate_in_agent, use_capture_agent, valid_channel,
 };
+#[cfg(windows)]
+pub use system_cable::CableMicrophone;
 pub use test_signal as signal;
 pub use tone::RIGHT_HZ as TEST_TONE_RIGHT_HZ;
 pub use tone::{AMPLITUDE as TEST_TONE_AMPLITUDE, LEFT_HZ as TEST_TONE_LEFT_HZ};
@@ -452,6 +454,18 @@ pub fn own_cable_lines() -> Vec<String> {
         .unwrap_or_else(|code| vec![format!("The cables could not be listed: error {code}")]);
     #[cfg(not(windows))]
     Vec::new()
+}
+
+/// The number of BlueCaster's own cable whose speaker the output device `id`
+/// is; None for every other device
+pub fn own_cable_of_output(id: &str) -> Option<u32> {
+    #[cfg(windows)]
+    return system_cable::cable_of_output(id);
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        None
+    }
 }
 
 /// Makes a source run as fast as its audio is played, where it can: only
