@@ -3133,6 +3133,15 @@ fn outputs_with_stable_ids(
         .collect()
 }
 
+/// The device a source names, as [`Last::device`] gives a broadcast's
+fn source_device(source: &SourceRequest) -> Option<(SourceSide, &str)> {
+    match source {
+        SourceRequest::OutputDevice { id, .. } => Some((SourceSide::Output, id)),
+        SourceRequest::InputDevice { id, .. } => Some((SourceSide::Input, id)),
+        _ => None,
+    }
+}
+
 /// Windows' outputs now, with their stable IDs
 fn read_outputs() -> Result<OutputsRead, audio_capture::CaptureError> {
     Ok((session_host::devices::render_devices()?, session_host::devices::render_stable_ids()))
@@ -3738,31 +3747,45 @@ impl CoreState {
     fn follow_broadcast(&self, outputs: &[profiles::Output], inputs: impl FnOnce() -> Vec<profiles::Output>) {
         let mut side = None;
         self.remember_broadcast(|last| side = last.as_ref().and_then(|l| Some(l.device()?.0)));
-        let inputs = if side == Some(SourceSide::Input) { inputs() } else { Vec::new() };
-        let mut moved = None;
+        let Some(side) = side else { return };
+        let inputs = if side == SourceSide::Input { inputs() } else { Vec::new() };
+        let devices = if side == SourceSide::Input { &inputs } else { outputs };
+        let listed = |id: &str| devices.iter().any(|d| d.id == id);
+        let (mut moved_from, mut start) = (None, None);
         self.remember_broadcast(|last| {
             let Some(last) = last else { return };
             // Another source meanwhile: its devices were not read
-            let Some((now, before)) = last.device().map(|(side, id)| (side, id.to_string())) else { return };
-            if Some(now) != side {
-                return;
-            }
-            let devices = if now == SourceSide::Input { &inputs } else { outputs };
+            let Some((_, before)) = last.device().filter(|(now, _)| *now == side) else { return };
+            let before = before.to_string();
             if last.follow(devices).moved > 0 {
-                moved = Some((before, last.start.clone()));
+                moved_from = Some(before);
             }
+            start = last.device().is_some_and(|(_, id)| listed(id)).then(|| last.start.clone());
         });
-        let Some((before, Method::StreamStartBroadcast { source, source_id, source_name, .. })) = moved else { return };
-        tracing::info!("audio devices: the last broadcast's source follows its device to its new ID");
-        let plays_it = self.with_snapshot(|s| s.stream.broadcast.is_some())
-            && matches!(
-                self.service.streaming_source(),
-                Some(SourceRequest::OutputDevice { id, .. } | SourceRequest::InputDevice { id, .. }) if id == before
-            );
-        if plays_it
-            && let Ok(Some(source)) =
-                broadcast_source(&source, source_id.as_deref(), source_name.as_deref(), "auracast.set_source")
-        {
+        let Some(Method::StreamStartBroadcast { source, source_id: Some(id), source_name, .. }) = start else { return };
+        let Ok(Some(source)) = broadcast_source(&source, Some(&id), source_name.as_deref(), "auracast.set_source")
+        else {
+            return;
+        };
+        if let Some(before) = moved_from {
+            tracing::info!("audio devices: the last broadcast's source follows its device to its new ID");
+            // The test signal plays in its place: this is what it gives back
+            if let Some((_, back)) = self.measure_back.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+                && source_device(back) == Some((side, &before))
+            {
+                *back = source.clone();
+            }
+        }
+        // By what plays, not by what just moved: a broadcast that could not
+        // take the new ID then (it was starting again) takes it now
+        let behind = self.with_snapshot(|s| s.stream.broadcast.is_some())
+            && self
+                .service
+                .streaming_source()
+                .as_ref()
+                .and_then(source_device)
+                .is_some_and(|(playing, id)| playing == side && !listed(id));
+        if behind {
             let taken = self.service.change_source(self.service.settings().received_source(source));
             tracing::info!("audio devices: the broadcast takes its source's new ID: {taken}");
         }
@@ -11126,6 +11149,81 @@ mod tests {
         assert_eq!(CoreSettings::load(&dir).pc_link.mic_output, "{new}");
         assert_eq!(s.service.settings().pc_link.mic_output, "{new}");
         assert_eq!(s.snapshot().1.settings.pc_link.mic_output, "{new}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_running_broadcast_takes_its_sources_new_id_in_place() {
+        crate::os::install();
+        let dir = std::env::temp_dir().join(format!("bluecaster-state-follow-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let device = |id: &str| profiles::Output {
+            id: id.into(),
+            name: format!("Cable {id}"),
+            stable_id: Some("stable".into()),
+        };
+        let plays = |kind: &str, id: &str| {
+            let name = if id == "{old}" { "Cable".into() } else { format!("Cable {id}") };
+            broadcast_source(kind, Some(id), Some(&name), "").unwrap().unwrap()
+        };
+        for kind in ["output", "input"] {
+            let text = serde_json::json!({"method": "stream.start_broadcast", "params": {
+                "name": "Room", "quality": "hq", "source": kind, "source_id": "{old}", "source_name": "Cable"}});
+            std::fs::write(paths::auracast_last_file(&dir), text.to_string()).unwrap();
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let options = bluecaster_core::ServiceOptions {
+                config_dir: dir.clone(),
+                hci_tcp: None,
+                capture: bt_hci::capture::HciCapture::new(),
+                afh: None,
+                usb: Default::default(),
+            };
+            let s = CoreState::new(
+                Arc::new(Service::new(options, tx)),
+                Box::new(|_| {}),
+                Box::new(|| {}),
+                Box::new(|_| {}),
+            );
+            let look = |id: &str| {
+                let list = vec![device(id)];
+                match kind {
+                    "output" => s.follow_broadcast(&list, || panic!("read")),
+                    _ => s.follow_broadcast(&[], || list),
+                }
+            };
+            let request = |source| {
+                let p = CoreProfile { device_address: "00:11:22:33:44:55".into(), ..CoreProfile::default() };
+                let le = bluecaster_core::le_request::LeRequest {
+                    broadcast: Some(Default::default()),
+                    ..Default::default()
+                };
+                bluecaster_core::StreamRequest { source, le: Some(le), ..p.to_request(1000).unwrap() }
+            };
+            s.publish(Event::Stream(StreamStatus { broadcast: Some("Room".into()), ..StreamStatus::default() }));
+            s.service.pretend_stream(request(plays(kind, "{old}")), CoreStreamState::Streaming);
+            look("{old}");
+            assert_eq!(s.service.asked_source(), None, "{kind}: nothing moved");
+            look("{new}");
+            assert_eq!(s.service.asked_source(), Some(plays(kind, "{new}")), "{kind}");
+            // Once: it plays the new one now
+            look("{new}");
+            assert_eq!(s.service.asked_source(), None, "{kind}");
+            // The next update while the broadcast starts again: taken at
+            // the look after that
+            s.service.pretend_stream(request(plays(kind, "{new}")), CoreStreamState::Reconnecting);
+            look("{third}");
+            assert_eq!(s.service.asked_source(), None, "{kind}");
+            s.service.pretend_stream(request(plays(kind, "{new}")), CoreStreamState::Streaming);
+            look("{third}");
+            assert_eq!(s.service.asked_source(), Some(plays(kind, "{third}")), "{kind}");
+            // The test signal in its place stays, and gives the new ID back
+            *s.measure_back.lock().unwrap() = Some((None, plays(kind, "{third}")));
+            s.service.pretend_stream(request(SourceRequest::TestTone), CoreStreamState::Streaming);
+            look("{fourth}");
+            assert_eq!(s.service.asked_source(), None, "{kind}");
+            assert_eq!(*s.measure_back.lock().unwrap(), Some((None, plays(kind, "{fourth}"))), "{kind}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

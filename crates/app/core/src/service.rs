@@ -4994,6 +4994,22 @@ impl Service {
     }
 }
 
+/// For the tests of the programs built on this crate
+#[cfg(feature = "test-support")]
+impl Service {
+    /// As if a session streamed `req` and were in `state`: none runs
+    pub fn pretend_stream(&self, req: StreamRequest, state: StreamState) {
+        *self.last_request.lock().unwrap_or_else(|e| e.into_inner()) = Some(req);
+        *self.inner.state.lock().unwrap_or_else(|e| e.into_inner()) = state;
+        self.inner.running.store(true, Ordering::Release);
+    }
+
+    /// The source the session was asked to change to, as it would take it
+    pub fn asked_source(&self) -> Option<SourceRequest> {
+        self.inner.take_source_change()
+    }
+}
+
 impl Drop for Service {
     fn drop(&mut self) {
         self.inner.pc_link.stop();
