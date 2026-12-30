@@ -1186,6 +1186,56 @@ fn the_time_never_goes_back() {
     }
 }
 
+/// The headset's clock is 80 ppm fast, and nothing runs for `stall` ms after
+/// 40 s. `net`: what the driver tells since protocol 2.4. Returns the largest
+/// correction afterwards, in ppm, and how much waited at least, in ms.
+fn control_after_a_stall(stall: u64, net: bool) -> (i32, i32) {
+    use audio_driver_proto::rate::Control;
+    let mut h = Headset::new(pcm(48_000, 16, 16), 80.0);
+    let mut recorder = Recorder::new(clock(DEFAULT, 480), DEFAULT, 2).unwrap();
+    recorder.start(h.sim.cable.hold.time(0), &mut h.sim.cable);
+    let mut control = Control::new(TARGET_US);
+    let (mut n, mut least, mut largest) = (0, i32::MAX, 0);
+    for ms in (1..80_000).filter(|ms| !(40_000..40_000 + stall).contains(ms)) {
+        let counter = ms * MS;
+        let mut wrote = false;
+        while h.due(n) <= counter {
+            let now = h.sim.cable.hold.time(counter);
+            h.write(now);
+            (n, wrote) = (n + 1, true);
+        }
+        if wrote {
+            // Once for all that came together, as BlueCaster does
+            let frames = if net { h.answer.lasting() } else { h.answer.fill };
+            if let Some(ppb) = control.observe(counter / 10, frames.max(0).cast_unsigned() * 125 / 6) {
+                h.sim.cable.hold.set_rate(counter, -ppb);
+                if ms > 40_000 {
+                    largest = largest.max(ppb.abs() / 1000);
+                }
+            }
+            if ms > 41_000 {
+                least = least.min(h.answer.fill / 48);
+            }
+        }
+        let now = h.sim.cable.hold.time(counter);
+        recorder.complete(now, &mut h.sim.cable);
+    }
+    assert_eq!((h.answer.restarts, h.answer.skipped), (0, 0), "{stall}");
+    (largest, least)
+}
+
+/// What the cable catches up with by itself is nothing for the rate
+#[test]
+fn a_stall_does_not_disturb_the_rate() {
+    for stall in [50, 200, 335] {
+        let (largest, least) = control_after_a_stall(stall, true);
+        assert!(largest < 200 && least >= 35, "{stall} ms: {largest} ppm, {least} ms");
+        // An older BlueCaster looks at all of it
+        let (largest, _) = control_after_a_stall(stall, false);
+        assert!(largest > 500, "{stall} ms: {largest} ppm");
+    }
+}
+
 /// The program that writes was idle while the PC slept
 #[test]
 fn an_idle_writer_catches_up_with_no_more_than_the_ring() {
