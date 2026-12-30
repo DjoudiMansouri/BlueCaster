@@ -80,6 +80,8 @@ zeroize = "1"
 bt-host.workspace = true
 
 [dev-dependencies]
+# Any message, file and text
+proptest = "1"
 # The tests run on the stand-in
 os-api = { workspace = true, features = ["fake"] }
 # The real one, for the tests run by hand that read this PC (ignored)
