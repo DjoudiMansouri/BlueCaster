@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use bluecaster_emu_headset::description::{Button, Buttons, Description};
 
+use crate::pipewire::Session;
 use crate::process::{Command, Running};
 use crate::stage::{DEVICE_START, LE_AUDIO_ADAPTER, Outcome, Stage};
 use crate::{BLUECASTER_ADDRESS, SINK_ADDRESS, read_text, text_of};
@@ -18,7 +19,7 @@ use crate::{BLUECASTER_ADDRESS, SINK_ADDRESS, read_text, text_of};
 pub const LEFT: &str = "00:A2:D0:00:00:22";
 pub const RIGHT: &str = "00:A2:D0:00:00:23";
 /// The executable of BlueCaster's core, for [`Change::App`]
-const BLUECASTER: &str = "bluecaster-core.exe";
+const BLUECASTER: &str = if cfg!(windows) { "bluecaster-core.exe" } else { "bluecaster-core" };
 /// How long a case streams, and how long one with headphones does: the hearing
 /// aid joins them later
 const SECONDS: u32 = 6;
@@ -291,12 +292,20 @@ pub fn run(stage: &Stage, case: &HearingAidCase) -> Result<Outcome, String> {
 
     let config = stage.out.join("config");
     let capture = stage.out.join("bluecaster.pklg");
+    // Linux has the applications' sound in PipeWire
+    let captures = case.change == Change::App && cfg!(target_os = "linux");
+    let session = captures.then(|| Session::start(&stage.out)).transpose()?;
     let start = |name: &str, seconds: u32, more: &[String]| {
         let adapter = format!("127.0.0.1:{}", ports[0]);
         let seconds_text = seconds.to_string();
         let args = ["--cli", "--hci-tcp", &adapter, "--test-tone", "--duration", &seconds_text];
         let args: Vec<String> = args.into_iter().map(String::from).chain(more.iter().cloned()).collect();
-        let mut core = stage.core(name, &config, &args, &[("BLUECASTER_LOG", "debug")])?;
+        let command = stage.core_command(&config, &args, &[("BLUECASTER_LOG", "debug")]);
+        let command = match &session {
+            Some(session) => session.command(command),
+            None => command,
+        };
+        let mut core = stage.programs.start(&command, &stage.out.join(format!("{name}.log")))?;
         Ok::<_, String>(core.finish(Duration::from_secs(seconds.into()) + MORE))
     };
     let args: Vec<String> = case.args().iter().map(|a| a.replace("{aid}", &address)).collect();
