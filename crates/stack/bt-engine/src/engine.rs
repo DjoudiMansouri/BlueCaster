@@ -462,6 +462,15 @@ impl Engine {
         }
     }
 
+    /// Reads the clock of the piconet a device's link belongs to:
+    /// [`Detail::Clock`] follows
+    pub fn read_clock(&mut self, now: Time, addr: BdAddr) {
+        if let Some(handle) = self.core.links.handle(addr) {
+            self.details.read_clock(handle);
+            self.settle(now);
+        }
+    }
+
     /// [`Config::media_flush`] of the links that come up from now on
     pub fn set_media_flush(&mut self, flush: Option<Duration>) {
         self.config.media_flush = flush;

@@ -766,6 +766,52 @@ fn another_makers_controller_is_not_waited_for() {
     until("a reading", || host.stats().radio().afh_map == Some(FEWER));
 }
 
+/// Told between two packets, an RTL8761BU's link would not take the channels
+/// over
+#[test]
+fn channels_change_while_the_media_rests() {
+    const READ_MAP: u16 = 0x1406;
+    const CLASSIFY: u16 = 0x0C3F;
+    for rtl8761bu in [true, false] {
+        let fake = Fake::new(Behaviour { channels: Some((1, FEWER)), ..paired() });
+        let mut config = HostConfig { rtl8761bu, ..config() };
+        config.channels = Some(Box::new(|policy: &str, _: &ControllerHistory| {
+            (policy != "auto").then(|| ChannelChoice { map: FEWER, usable: 71, avoided: "1".into() })
+        }));
+        let host: Arc<dyn Host> = Arc::new(try_start(&fake, config).unwrap());
+        host.set_busy_start(Some(BusyStart { afh_wait: Duration::ZERO, leave_bad_channels: true }));
+        play(&*host);
+        let mut media = host.take_media_sink().unwrap();
+        assert!(media.send(&packet(true)));
+        until("the first packet", || fake.world().media == 1);
+        // The controller keeps the next one for a while
+        fake.world().how.holds_credits = true;
+        assert!(media.send(&packet(true)));
+        until("the second packet", || fake.world().media == 2);
+        let before = fake.world().commands.len();
+        host.set_afh_policy("1");
+        let since = |c: u16| fake.world().commands[before..].contains(&c);
+        if !rtl8761bu {
+            until("the channels at once", || since(CLASSIFY));
+            continue;
+        }
+        until("the choice", || host.stats().radio().afh_usable == Some(71));
+        std::thread::sleep(Duration::from_millis(40));
+        assert!(!since(CLASSIFY));
+        assert!(media.send(&packet(true)));
+        fake.world().gives_credits();
+        until("the channels", || since(CLASSIFY));
+        assert_eq!(fake.world().media, 2, "the media rests");
+        until("the media goes on", || fake.world().media == 3);
+        let w = fake.world();
+        let told = w.commands[before..].iter().position(|&o| o == CLASSIFY).unwrap();
+        assert!(w.commands[before + told..].contains(&READ_MAP));
+        drop(w);
+        assert_eq!(host.stats().queue_drops.load(Ordering::Relaxed), 0);
+        host.shutdown();
+    }
+}
+
 /// Connects and starts a stream as [`BusyStart`] has it, without a wait
 fn play_busy(host: &dyn Host) {
     host.set_busy_start(Some(BusyStart { afh_wait: Duration::ZERO, leave_bad_channels: false }));

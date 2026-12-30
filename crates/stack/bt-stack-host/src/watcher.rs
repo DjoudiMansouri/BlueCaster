@@ -468,6 +468,10 @@ impl bt_stack::Observer for Watcher {
         self.bonds.on_encrypted(addr.0, true, central)
     }
 
+    fn channels_known(&mut self, told: Option<[u8; 10]>, in_use: Option<[u8; 10]>) {
+        self.shared.afh.on_channels_known(told, in_use);
+    }
+
     fn ended(&mut self, why: &str, asked: bool) {
         if let Some(hid) = &self.hid {
             hid.ended();

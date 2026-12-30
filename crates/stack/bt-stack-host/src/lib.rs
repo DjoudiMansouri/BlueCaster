@@ -116,6 +116,8 @@ pub struct StackHost {
     afh: Option<afh::Worker>,
     /// How streams start that are set up from now on
     busy_start: Mutex<Option<bt_api::BusyStart>>,
+    /// See [`HostConfig::rtl8761bu`]
+    rtl8761bu: bool,
     /// The stream was just set up: its first start is still to come
     first_start: AtomicBool,
     /// The channels to the device's own services
@@ -234,6 +236,7 @@ impl StackHost {
             capture,
             a2dp,
             channels,
+            rtl8761bu,
             thread_priority,
             firmware,
             le,
@@ -364,6 +367,10 @@ impl StackHost {
             })
         });
         let (hid, hid_told) = hid.unzip();
+        if channels.is_none() {
+            // Nothing to avoid
+            stack.set_afh_channels(None, false);
+        }
         let host = StackHost {
             profiles: profiles.transpose()?,
             canceller: stack.canceller(),
@@ -383,6 +390,7 @@ impl StackHost {
             events: Mutex::new(Some(events_out)),
             last: Mutex::new(None),
             busy_start: Mutex::new(None),
+            rtl8761bu,
             first_start: AtomicBool::new(false),
             rfcomm: Arc::default(),
             rfcomm_turn: rfcomm::Turn::default(),

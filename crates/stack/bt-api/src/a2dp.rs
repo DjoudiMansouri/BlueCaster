@@ -194,7 +194,7 @@ pub struct BusyStart {
     /// The longest wait for adaptive frequency hopping (AFH)
     pub afh_wait: std::time::Duration,
     /// Leave out channels that lose packets for as long as the stream has the
-    /// link. So far bt-host does, on an RTL8761BU.
+    /// link. So far only on an RTL8761BU.
     pub leave_bad_channels: bool,
 }
 
