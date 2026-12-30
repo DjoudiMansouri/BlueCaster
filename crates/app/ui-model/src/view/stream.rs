@@ -59,10 +59,11 @@ fn plain_status(key: &str) -> Option<&'static str> {
 /// What the core says when the headset microphone does not open: the
 /// stream plays on, so the status line stays plain and the microphone's
 /// chip shows it (issue #86: Home was full of text)
-pub const MIC_NOTES: [&str; 4] = [
+pub const MIC_NOTES: [&str; 5] = [
     "error.headset_mic_loop",
     "status.headset_mic_failed",
     "status.headset_mic_adapter_failed",
+    "status.headset_mic_system_driver",
     "status.headset_mic_output_failed",
 ];
 

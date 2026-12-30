@@ -1036,6 +1036,7 @@ impl SessionReport for Inner {
 
     fn notify(&self, state: StreamState, msg: Msg) {
         let msg = crate::os_hooks::true_cause(msg, &self.opts.config_dir);
+        let msg = crate::adapter_way::microphone_message(msg, self.system_pick().as_ref());
         tracing::info!("state {state:?}: {}", msg.english());
         *self.state.lock().unwrap_or_else(|e| e.into_inner()) = state;
         // What went over the air before a failure or a lost connection; not
@@ -1045,7 +1046,8 @@ impl SessionReport for Inner {
         self.settle_repair(state, refusal);
         // A microphone that did not open (playback goes on): what went over
         // the air too
-        let mic_failed = matches!(msg.key, "status.headset_mic_failed" | "status.headset_mic_adapter_failed");
+        let mic_failed = matches!(msg.key, "status.headset_mic_failed" | "status.headset_mic_adapter_failed")
+            || msg.key == crate::adapter_way::MIC_NEEDS_DIRECT;
         if (matches!(state, StreamState::Error | StreamState::Reconnecting) || mic_failed) && !refusal {
             let dir = crate::paths::recorder_dir(&self.opts.config_dir);
             let what = format!("{state:?}-{}", msg.key.trim_start_matches("error."));

@@ -385,6 +385,35 @@ fn an_update_to_get_by_hand(cx: &mut TestAppContext) {
     report(all);
 }
 
+/// The adapters on Linux: how BlueCaster reaches them, chosen or set by the
+/// command line
+#[gpui_kit::test]
+fn the_adapters_where_there_are_two_ways(cx: &mut TestAppContext) {
+    let offers = SETUP_OFFERS[1].1;
+    let mut all = BTreeSet::new();
+    for (language, times) in ui_model::i18n::LANGUAGES.iter().map(|l| (l.0, 1)).chain([("de", 2)]) {
+        ui_model::i18n::for_tests::show(language, times);
+        for width in WIDTHS {
+            for forced in [Value::Null, json!("system")] {
+                let place = format!("{language} x{times} {width} forced={forced}");
+                let mut s = state();
+                s["adapter"]["adapters"][0]["way_auto"] = json!("system");
+                s["adapter"]["way_forced"] = forced;
+                let (mut h, w) = open_with(cx, s, RouteName::Adapter, width);
+                cx.update(|cx| {
+                    crate::host::set_offers(offers, cx);
+                    cx.refresh_windows();
+                });
+                h.settle(cx);
+                assert!(h.on(cx, w, |window, _| window.try_find("adapter-way").is_some()), "{place}");
+                check(&mut h, cx, w, &place, &mut all);
+                close(&mut h, cx, w);
+            }
+        }
+    }
+    report(all);
+}
+
 /// Buttons not pressed: the first writes a file to the user's folder
 const NOT_PRESSED: [&str; 1] = ["measure-save"];
 

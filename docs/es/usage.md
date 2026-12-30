@@ -405,6 +405,7 @@ En Linux cambia lo siguiente con respecto a Windows:
 - **Actualizaciones:** BlueCaster avisa cuando hay una versión nueva, pero no puede instalarla. Descargue los paquetes nuevos desde la página de versiones o, si no los hay para su sistema, compílelos. Después, [instale los paquetes](setup#linux-package).
 - **Carpeta de configuración:** BlueCaster guarda su configuración en `~/.config/bluecaster`.
 - **Controladores:** Linux no necesita ningún controlador, así que BlueCaster no muestra los botones del controlador ni puede importar emparejamientos de Windows.
+- **Acceso al adaptador:** En **Adaptador**, elija si BlueCaster usa el adaptador directamente o a través del controlador del sistema. **Automático** muestra su elección entre paréntesis. En [Instalación](setup#linux) se comparan las dos opciones.
 - **Micrófono:** Elija **BlueCaster Microphone** como micrófono en su aplicación. El micrófono de los auriculares solo se activa mientras una aplicación está grabando. BlueCaster necesita [acceso directo al adaptador](setup#linux-microphone).
 - **Atajos de teclado:** El escritorio debe permitir que las aplicaciones registren atajos, como hacen las versiones actuales de GNOME y KDE Plasma. En otros escritorios, la **Configuración** no tiene la pestaña **Atajos**. Use Super en lugar de Win. Es posible que el escritorio le pida que confirme los atajos. También puede cambiarlos en la configuración del escritorio.
 

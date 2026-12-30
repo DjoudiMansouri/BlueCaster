@@ -2268,6 +2268,7 @@ mod tests {
             display_name: "0x1234:0x0001".into(),
             from_driver: None,
             way: None,
+            auto_way: None,
         }
     }
 

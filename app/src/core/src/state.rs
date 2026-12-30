@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use bluecaster_core::adapter_watch::{AdapterChange, AdapterWatcher};
-use bluecaster_core::adapter_way::{Way, WaySetting};
+use bluecaster_core::adapter_way::{self, Way, WaySetting};
 use bluecaster_core::auracast_last::{self, Last, SourceSide};
 use bluecaster_core::default_input::{DefaultInput, Want as InputWant};
 use bluecaster_core::diag::AudioRates;
@@ -1965,11 +1965,9 @@ fn adapter_infos(config_dir: &Path, settings: &CoreSettings, busy: Option<&[Stri
                 health,
                 driver_packages,
                 firmware_source,
-                way: match a.way {
-                    Some(Way::Direct) => Some(ipc::AdapterWay::Direct),
-                    Some(Way::System(_)) => Some(ipc::AdapterWay::System),
-                    Some(Way::Refused(_)) | None => None,
-                },
+                way: to_ipc_way(a.way.as_ref()),
+                way_auto: to_ipc_way(a.auto_way.as_ref()),
+                direct_possible: a.way.is_some() && adapter_way::direct_possible(a),
             }
         })
         .collect();
@@ -1980,6 +1978,14 @@ fn adapter_infos(config_dir: &Path, settings: &CoreSettings, busy: Option<&[Stri
             bluecaster_core::adapter::used_before(config_dir),
         );
     (list, hung)
+}
+
+fn to_ipc_way(way: Option<&Way>) -> Option<ipc::AdapterWay> {
+    match way? {
+        Way::Direct => Some(ipc::AdapterWay::Direct),
+        Way::System(_) => Some(ipc::AdapterWay::System),
+        Way::Refused(_) => None,
+    }
 }
 
 /// Whether `new` tells more of the adapters than `old` by what the driver
@@ -3427,6 +3433,7 @@ fn is_mic_note(key: &str) -> bool {
         "error.headset_mic_loop"
             | "status.headset_mic_failed"
             | "status.headset_mic_adapter_failed"
+            | adapter_way::MIC_NEEDS_DIRECT
             | "status.headset_mic_output_failed"
     )
 }
@@ -3720,6 +3727,7 @@ impl CoreState {
                 active: None,
                 active_instance: None,
                 shared_radio: None,
+                way_forced: adapter_way::forced().map(|w| w.key().to_owned()),
             },
             devices: saved_devices(&dir, &[], &service.device_codecs()),
             scanning: false,
@@ -10832,6 +10840,8 @@ mod tests {
             health: None,
             driver_packages: None,
             way: None,
+            way_auto: None,
+            direct_possible: false,
             firmware_source: None,
         }
     }

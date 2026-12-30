@@ -405,6 +405,7 @@ Unter Linux ist Folgendes anders als unter Windows:
 - **Updates:** BlueCaster weist auf eine neue Version hin, kann sie aber nicht installieren. Laden Sie die neuen Pakete von der Release-Seite herunter. Gibt es dort keine für Ihr System, bauen Sie die Pakete selbst. Anschließend [installieren Sie die Pakete](setup#linux-package).
 - **Einstellungsordner:** BlueCaster speichert seine Einstellungen in `~/.config/bluecaster`.
 - **Treiber:** Linux braucht keinen Treiber. Deshalb hat BlueCaster dort keine Treiber-Schaltflächen und kann keine Kopplungen aus Windows importieren.
+- **Adapterzugriff:** Wählen Sie unter **Adapter**, ob BlueCaster den Adapter direkt oder über den Treiber des Systems verwendet. **Automatisch** zeigt die getroffene Wahl in Klammern. Einen Vergleich finden Sie unter [Einrichtung](setup#linux).
 - **Mikrofon:** Wählen Sie in Ihrer App **BlueCaster Microphone** als Mikrofon aus. Das Mikrofon der Kopfhörer ist nur eingeschaltet, während eine App aufnimmt. BlueCaster braucht dafür [direkten Zugriff auf den Adapter](setup#linux-microphone).
 - **Tastenkombinationen:** Ihr Desktop muss Apps erlauben, Tastenkombinationen zu registrieren. Das ist bei aktuellen Versionen von GNOME und KDE Plasma der Fall. Auf anderen Desktops fehlt in den **Einstellungen** die Registerkarte **Tastenkombinationen**. Statt Win verwenden Sie Super. Möglicherweise fragt Ihr Desktop, ob Sie die Tastenkombinationen zulassen möchten. Sie können die Tastenkombinationen auch in den Einstellungen des Desktops ändern.
 
