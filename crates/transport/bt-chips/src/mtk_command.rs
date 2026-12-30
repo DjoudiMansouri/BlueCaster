@@ -48,6 +48,12 @@ pub fn set(packet: Option<Vec<u8>>) {
     *COMMAND.lock().unwrap_or_else(|e| e.into_inner()) = packet;
 }
 
+/// The log line for the command typed in under Adapters > Developer: how
+/// long it is, not what it says
+pub fn sent(packet: &[u8]) -> String {
+    format!("debug command of {} bytes sent (MediaTek controller)", packet.len())
+}
+
 /// Whether the command goes before HCI init instead of after it
 pub fn set_before_reset(on: bool) {
     BEFORE_RESET.store(on, Ordering::Relaxed);
@@ -149,6 +155,14 @@ pub fn parse(text: &str) -> Result<Option<Vec<u8>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_has_the_length_of_a_typed_command_only() {
+        let packet = parse("FD98 08 01").unwrap().unwrap();
+        assert_eq!(sent(&packet), format!("debug command of {} bytes sent (MediaTek controller)", packet.len()));
+        let secret = parse("FC12 DE AD BE EF").unwrap().unwrap();
+        assert_eq!(sent(&secret), sent(&vec![0; secret.len()]));
+    }
 
     #[test]
     fn parses_opcode_and_parameters() {
