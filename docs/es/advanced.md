@@ -55,6 +55,8 @@ Una función desactivada queda oculta y no se usa.
 
 La pestaña también incluye **Crossfeed** (consulte [Crossfeed](#crossfeed)) y **Mostrar el nivel de batería en el icono de la bandeja** (consulte [Bandeja y panel desplegable](usage#tray)).
 
+En un Mac, la pestaña también incluye **Controlar la reproducción con los botones del dispositivo de audio**. Al activar la opción, macOS solicita el permiso de Accesibilidad. Puede cambiar su elección en **Ajustes del Sistema > Privacidad y seguridad > Accesibilidad**. Los botones funcionan entonces como las teclas multimedia de un teclado, por lo que macOS puede abrir Música si ninguna aplicación está reproduciendo contenido. El botón de detener no hace nada. Esta función aún no se ha probado en un Mac.
+
 ### Ajustes de códec {#developer-codec-settings}
 
 En la pestaña **Transmisión**, en **Ajustes de códec**:
@@ -454,7 +456,7 @@ Esto muestra lo que envió BlueCaster y que es válido para el códec negociado.
 
 - Los canales en rojo son los que el AFH del propio adaptador ha dejado fuera. Con LHDC V5 a 900 o 1000 kbps fijos en un adaptador RTL8761BU, BlueCaster también deja fuera los canales en los que los paquetes fallan repetidamente.
 - Cuando la mayor parte de un canal Wi-Fi está en rojo, la pestaña indica ese canal.
-- Los canales que BlueCaster pidió al adaptador que evitara (con Automático o Manual; consulte [Evitar canales Wi-Fi](usage#avoid-wifi)) aparecen con un contorno.
+- Los canales en gris con contorno son los que BlueCaster pidió al adaptador que evitara (con Automático o Manual; consulte [Evitar canales Wi-Fi](usage#avoid-wifi)). Los canales Wi-Fi correspondientes aparecen resaltados. Un canal Wi-Fi ocupa unos 22 MHz, pero los números están separados solo 5 MHz: si evita del 4 al 9, aparecen en gris aproximadamente del 2 al 11.
 
 En el modo de desarrollador, **Escanear** pide a Windows un nuevo escaneo Wi-Fi y dibuja cada red de 2,4 GHz sobre la banda, más alta cuanto más fuerte es.
 
@@ -837,7 +839,7 @@ Las opciones principales de `bluecaster-core.exe --cli` (uso básico: [Modo CLI]
 | `--fallback` | Si los auriculares no ofrecen el códec de `-c`, pasar al mejor que ofrezcan, como hace la aplicación, en lugar de detenerse con un error |
 | `-m <mode>` | Modo de captura: `loopback` (predeterminado), `virtual`, `app`, `bluetooth` (con `--a2dp-sink`), `pc_link` (consulte [Enlace de audio entre PC](#pc-audio-link)) |
 | `--audio-device <id>` | Dispositivo de reproducción para `-m virtual` |
-| `--app <exe>` | Archivo del programa para `-m app`, como `spotify.exe` en Windows o `firefox` en Linux. Aún no disponible en macOS |
+| `--app <exe>` | Archivo del programa para `-m app`, como `spotify.exe` en Windows, `firefox` en Linux o `Music` en macOS |
 | `--headset-mic` | Micrófono de los auriculares (consulte [Origen de entrada](usage#input-source)): reproduce el micrófono de los auriculares en `--mic-output`; mientras tanto, un dispositivo clásico suena con calidad de llamada. Con `--le-audio`, usa la configuración de LE Audio que también transporta el micrófono |
 | `--mic-output <name>` | El dispositivo de salida en el que se reproduce el micrófono, indicado por parte de su nombre (p. ej. `"CABLE Input"`; predeterminado: la salida predeterminada de Windows), o un archivo `.wav` en el que escribir. En Linux, el valor predeterminado es un dispositivo de entrada llamado [BlueCaster Microphone](setup#linux-microphone) |
 | `--voice-codec <cvsd\|msbc\|lc3_swb>` | Con `--headset-mic` y un dispositivo clásico: el mejor códec de llamada que se usará (el siguiente inferior si los auriculares no lo admiten; predeterminado: el mejor que admiten ambos lados) |

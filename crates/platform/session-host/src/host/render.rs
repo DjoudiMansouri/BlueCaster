@@ -320,6 +320,13 @@ enum Voice {
     Agent(remote::AgentVoice),
 }
 
+/// An output the caller opened itself, in this process
+impl From<audio_render::Renderer> for VoiceOutput {
+    fn from(renderer: audio_render::Renderer) -> VoiceOutput {
+        VoiceOutput(Voice::Device(renderer))
+    }
+}
+
 impl std::fmt::Debug for VoiceOutput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let kind = match &self.0 {
