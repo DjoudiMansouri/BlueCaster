@@ -233,6 +233,9 @@ unsafe extern "C" {
     /// csrc/realtek.c: the patch length BTstack's download builds (tests)
     #[cfg(test)]
     pub fn bluecaster_realtek_patch_length(pid: u16, firmware: *const c_char, config: *const c_char, rom: u8) -> u32;
+    /// csrc/realtek.c: the memory blocks the Realtek driver holds (tests)
+    #[cfg(test)]
+    pub fn bluecaster_realtek_blocks() -> u32;
     /// csrc/realtek.c: the files the Realtek init names (tests)
     #[cfg(test)]
     pub fn bluecaster_realtek_init_files(
