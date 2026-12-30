@@ -40,7 +40,8 @@ static VOUCHED: Mutex<Option<HashSet<Vec<u8>>>> = Mutex::new(None);
 
 /// The content of the file at `path`, when a catalog that Windows trusts
 /// lists it; None for a file that none lists. A program (PE) is returned
-/// without its own signature at the end, which no hash covers.
+/// without its own signature, which no hash covers. It has to be the end of
+/// the file, and a file that only begins as a program does is refused.
 pub fn read_signed(path: &Path) -> io::Result<Option<Vec<u8>>> {
     use std::io::Read;
     let mut data = Vec::new();
@@ -51,7 +52,7 @@ pub fn read_signed(path: &Path) -> io::Result<Option<Vec<u8>>> {
     if !is_signed(&data)? {
         return Ok(None);
     }
-    if let Some(pe) = Pe::of(&data) {
+    if let Kind::Program(pe) = Kind::of(&data) {
         data.truncate(pe.end);
         data[pe.checksum..pe.checksum + 4].fill(0);
         data[pe.directory..pe.directory + 8].fill(0);
@@ -66,7 +67,7 @@ fn is_signed(data: &[u8]) -> io::Result<bool> {
     if known(&VOUCHED.lock().unwrap_or_else(|e| e.into_inner())) {
         return Ok(true);
     }
-    let covered = covered(data);
+    let Some(covered) = covered(data) else { return Ok(false) };
     // Older packages have SHA-1 catalogs only
     for (name, alg) in [(w!("SHA256"), BCRYPT_SHA256_ALG_HANDLE), (w!("SHA1"), BCRYPT_SHA1_ALG_HANDLE)] {
         if in_catalog(name, &hash(alg, &covered)?)? {
@@ -85,17 +86,31 @@ struct Pe {
     directory: usize,
     /// Where the signature begins, else the end of the file
     end: usize,
-    /// After the signature
-    after: usize,
+}
+
+/// What a file is, for its hash
+enum Kind {
+    Program(Pe),
+    /// Hashed as a whole
+    Other,
+    /// Begins as a program does, but is not one whose hash covers all that
+    /// is read from it
+    Broken,
+}
+
+impl Kind {
+    fn of(data: &[u8]) -> Kind {
+        if !data.starts_with(b"MZ") {
+            return Kind::Other;
+        }
+        Pe::of(data).map_or(Kind::Broken, Kind::Program)
+    }
 }
 
 impl Pe {
     fn of(data: &[u8]) -> Option<Pe> {
         let u16_at = |at: usize| Some(u16::from_le_bytes(data.get(at..at.checked_add(2)?)?.try_into().ok()?));
         let u32_at = |at: usize| Some(u32::from_le_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?) as usize);
-        if !data.starts_with(b"MZ") {
-            return None;
-        }
         let pe = u32_at(0x3C)?;
         if data.get(pe..pe.checked_add(4)?)? != b"PE\0\0" {
             return None;
@@ -108,24 +123,33 @@ impl Pe {
         };
         // The fifth data directory
         let directory = directories + 4 * 8;
-        let (at, size) = (u32_at(directory)?, u32_at(directory + 4)?);
-        let (end, after) = if at == 0 || size == 0 { (data.len(), data.len()) } else { (at, at.checked_add(size)?) };
-        (directory + 8 <= end && after <= data.len()).then_some(Pe { checksum: optional + 64, directory, end, after })
+        let end = match (u32_at(directory)?, u32_at(directory + 4)?) {
+            (0, 0) => data.len(),
+            // The hash does not cover the entry, so anyone can change it. A
+            // signature is the end of the file: nothing else can be passed
+            // off as one.
+            (at, size) if size > 0 && at.checked_add(size)? == data.len() => at,
+            _ => return None,
+        };
+        (directory + 8 <= end).then_some(Pe { checksum: optional + 64, directory, end })
     }
 }
 
 /// What the hash in a catalog is of: the whole file, or a program without
-/// its checksum and signature
-fn covered(data: &[u8]) -> std::borrow::Cow<'_, [u8]> {
-    let Some(pe) = Pe::of(data) else { return data.into() };
+/// its checksum and signature. None: [`Kind::Broken`]
+fn covered(data: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
+    let pe = match Kind::of(data) {
+        Kind::Program(pe) => pe,
+        Kind::Other => return Some(data.into()),
+        Kind::Broken => return None,
+    };
     let mut out = Vec::with_capacity(data.len() + 8);
     out.extend_from_slice(&data[..pe.checksum]);
     out.extend_from_slice(&data[pe.checksum + 4..pe.directory]);
     out.extend_from_slice(&data[pe.directory + 8..pe.end]);
-    out.extend_from_slice(&data[pe.after..]);
     // Filled up to a multiple of 8, as for signing
     out.resize(out.len() + data.len().next_multiple_of(8) - data.len(), 0);
-    out.into()
+    Some(out.into())
 }
 
 fn hash(alg: BCRYPT_ALG_HANDLE, data: &[u8]) -> io::Result<Vec<u8>> {
@@ -271,7 +295,9 @@ mod tests {
                 )
             }
             .unwrap();
-            let ours = hash(BCRYPT_SHA256_ALG_HANDLE, &covered(&std::fs::read(&f).unwrap())).unwrap();
+            let data = std::fs::read(&f).unwrap();
+            let covered = covered(&data).unwrap_or_else(|| panic!("{}", f.display()));
+            let ours = hash(BCRYPT_SHA256_ALG_HANDLE, &covered).unwrap();
             assert_eq!(ours, theirs, "{}", f.display());
         }
     }
@@ -285,7 +311,7 @@ mod tests {
         for (i, f) in files.iter().enumerate() {
             let data = std::fs::read(f).unwrap();
             let Some(read) = read_signed(f).unwrap() else { continue };
-            let program = Pe::of(&data).is_some();
+            let program = matches!(Kind::of(&data), Kind::Program(_));
             signed[usize::from(program)] += 1;
             assert!(program || read == data);
             // Another place does not matter, one byte does
@@ -297,9 +323,11 @@ mod tests {
             std::fs::write(&copy, &changed).unwrap();
             assert_eq!(read_signed(&copy).unwrap(), None, "{}", f.display());
             // What no hash covers is not handed on
-            if let Some(pe) = Pe::of(&data).filter(|pe| pe.after > pe.end + 16) {
+            if let Kind::Program(pe) = Kind::of(&data)
+                && data.len() > pe.end + 16
+            {
                 let mut changed = data.clone();
-                changed[pe.after - 1] ^= 0xFF;
+                changed[data.len() - 1] ^= 0xFF;
                 changed[pe.checksum] ^= 0xFF;
                 std::fs::write(&copy, &changed).unwrap();
                 assert_eq!(read_signed(&copy).unwrap(), Some(read));
@@ -308,6 +336,55 @@ mod tests {
         println!("{} files: {} signed others, {} signed programs", files.len(), signed[0], signed[1]);
         assert!(signed[0] > 0 && signed[1] > 0, "{signed:?}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The hash leaves out where the signature is: it cannot be used to
+    /// leave out anything else, or to cut a genuine file short
+    #[test]
+    fn a_moved_signature_is_refused() {
+        let file = std::env::temp_dir().join(format!("bc-catalog-moved-{}.bin", std::process::id()));
+        let read = |data: &[u8]| {
+            std::fs::write(&file, data).unwrap();
+            read_signed(&file).unwrap()
+        };
+        let (mut signed, mut with_signature) = (0, 0);
+        for f in store_files() {
+            let data = std::fs::read(&f).unwrap();
+            let Kind::Program(pe) = Kind::of(&data) else { continue };
+            let Some(genuine) = read(&data) else { continue };
+            signed += 1;
+            with_signature += u32::from(pe.end < data.len());
+            let entry = |data: &mut Vec<u8>, at: usize, size: usize| {
+                data[pe.directory..pe.directory + 4].copy_from_slice(&(at as u32).to_le_bytes());
+                data[pe.directory + 4..pe.directory + 8].copy_from_slice(&(size as u32).to_le_bytes());
+            };
+            // Eight bytes of someone else's, passed off as the signature
+            for at in [pe.directory + 8, pe.end / 2] {
+                let mut forged = data[..pe.end].to_vec();
+                forged.splice(at..at, *b"SMUGGLED");
+                entry(&mut forged, at, 8);
+                assert_eq!(read(&forged), None, "{}", f.display());
+            }
+            // At the end they are a signature: read without them
+            let mut other = [&data[..pe.end], b"SMUGGLED"].concat();
+            entry(&mut other, pe.end, 8);
+            assert_eq!(read(&other).as_ref(), Some(&genuine), "{}", f.display());
+            // Something after the signature, or a place without a size
+            other.push(0);
+            assert_eq!(read(&other), None, "{}", f.display());
+            let mut half = data.clone();
+            entry(&mut half, pe.end, 0);
+            assert_eq!(read(&half), None, "{}", f.display());
+            // What is hashed, as a file of its own
+            assert_eq!(read(&covered(&data).unwrap()), None, "{}", f.display());
+            // The entry reaching out of the file
+            entry(&mut half, usize::MAX >> 32, 8);
+            assert_eq!(read(&half), None, "{}", f.display());
+        }
+        std::fs::remove_file(&file).unwrap();
+        println!("{signed} programs, {with_signature} with a signature of their own");
+        assert!(signed > 0);
+        assert!(covered(b"MZ, and nothing else").is_none());
     }
 
     #[test]
@@ -325,7 +402,7 @@ mod tests {
     #[test]
     fn a_catalog_vouches_only_for_its_own() {
         let signed = |f: &PathBuf| {
-            let h = hash(BCRYPT_SHA256_ALG_HANDLE, &covered(&std::fs::read(f).unwrap())).unwrap();
+            let h = hash(BCRYPT_SHA256_ALG_HANDLE, &covered(&std::fs::read(f).unwrap()).unwrap()).unwrap();
             let mut admin = 0isize;
             // SAFETY: as in in_catalog
             unsafe { CryptCATAdminAcquireContext2(&mut admin, Some(&DRIVER_CATALOGS), w!("SHA256"), None, None) }
