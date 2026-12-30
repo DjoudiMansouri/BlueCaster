@@ -95,6 +95,8 @@ pub use voice::{
 pub use voice_link::{MicDsp, VoiceCodec};
 pub mod diag;
 pub mod firmware;
+#[cfg(test)]
+mod fuzz;
 mod game_tuning;
 pub mod mute_output;
 pub mod probe_report;
