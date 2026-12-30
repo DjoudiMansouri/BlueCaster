@@ -1330,11 +1330,12 @@ mod tests {
         let elsewhere = d.root.join("elsewhere");
         std::fs::create_dir_all(&elsewhere).unwrap();
         std::fs::write(elsewhere.join("theirs"), "x").unwrap();
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         for link in [beside("3"), beside("1").join("logs")] {
             let made = std::process::Command::new("cmd")
                 .args(["/c", "mklink", "/J"])
                 .args([&link, &elsewhere])
-                .creation_flags(0x0800_0000)
+                .creation_flags(CREATE_NO_WINDOW)
                 .output()
                 .unwrap();
             assert!(made.status.success());
