@@ -1,3 +1,6 @@
+//! Starts of a Realtek chip through BTstack's driver, one after the other in
+//! the same process, against a scripted chip.
+//!
 //! A start that ends during the Realtek firmware download (the adapter was
 //! unplugged or stopped answering, or the user cancelled) leaves nothing that
 //! the next start in the same process trips over. BTstack's driver kept the
@@ -7,7 +10,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use btstack_sys::consts::*;
@@ -15,6 +18,8 @@ use btstack_sys::{App, HciBackend, Source, Stack, Upstream};
 
 /// The RTL8761BU's USB product ID in BTstack's table
 const RTL8761BU: u16 = 0x8771;
+const RESET: u16 = 0x0C03;
+const READ_ROM_VERSION: u16 = 0xFC6D;
 const DOWNLOAD: u16 = 0xFC20;
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -30,15 +35,37 @@ fn answer(opcode: u16) -> Vec<u8> {
         // Read Buffer Size: ACL 1021 x 8
         0x1005 => vec![0xFD, 0x03, 0, 8, 0, 0, 0],
         0x1009 => vec![0x11, 0x00, 0x00, 0xD0, 0xA2, 0x00],
-        // A register of the chip (its version, the key ID), the ROM version
-        0xFC61 | 0xFC6D => vec![0, 0],
+        // A register of the chip (its version, the key ID)
+        0xFC61 => vec![0, 0],
         _ => vec![],
     }
 }
 
-/// A Realtek chip that takes the firmware, or falls silent at its first part
-struct Chip {
+/// What the chip does with the first HCI Reset, which follows the driver's
+/// commands before HCI init
+#[derive(Clone, Copy, PartialEq)]
+enum FirstReset {
+    Answered,
+    Lost,
+    /// Answered with the second one
+    Late,
+}
+
+#[derive(Clone, Copy)]
+struct Behaviour {
+    /// Else it falls silent at the first part
     takes_firmware: bool,
+    rom_version: u8,
+    first_reset: FirstReset,
+}
+
+const USUAL: Behaviour = Behaviour { takes_firmware: true, rom_version: 0, first_reset: FirstReset::Answered };
+const CUT_OFF: Behaviour = Behaviour { takes_firmware: false, ..USUAL };
+
+/// A Realtek chip
+struct Chip {
+    behaviour: Behaviour,
+    resets: usize,
     upstream: Option<Upstream>,
     downloading: mpsc::Sender<()>,
     parts: Arc<AtomicUsize>,
@@ -60,15 +87,23 @@ impl HciBackend for Chip {
         if opcode == DOWNLOAD {
             self.parts.fetch_add(1, Ordering::Relaxed);
             let _ = self.downloading.send(());
-            if !self.takes_firmware {
+            if !self.behaviour.takes_firmware {
                 return true;
             }
         }
-        let params = answer(opcode);
+        let params = if opcode == READ_ROM_VERSION { vec![self.behaviour.rom_version, 0] } else { answer(opcode) };
         let mut event = vec![HCI_EVENT_COMMAND_COMPLETE, (4 + params.len()) as u8, 1];
         event.extend_from_slice(&opcode.to_le_bytes());
         event.push(0);
         event.extend_from_slice(&params);
+        if opcode == RESET {
+            self.resets += 1;
+            match (self.behaviour.first_reset, self.resets) {
+                (FirstReset::Lost | FirstReset::Late, 1) => return true,
+                (FirstReset::Late, 2) => upstream.deliver(HCI_EVENT_PACKET, &event),
+                _ => {}
+            }
+        }
         upstream.deliver(HCI_EVENT_PACKET, &event);
         true
     }
@@ -92,13 +127,13 @@ impl App for TestApp {
 
 /// Starts the stack, stops it once HCI works or the chip fell silent, and
 /// returns how many parts of the firmware were sent
-fn start(folder: &Path, takes_firmware: bool) -> usize {
+fn start(folder: &Path, behaviour: Behaviour) -> usize {
     let folder = folder.to_string_lossy().into_owned();
     let (working, is_working) = mpsc::channel();
     let (downloading, is_downloading) = mpsc::channel();
     let (remote_tx, remote_rx) = mpsc::channel();
     let parts = Arc::new(AtomicUsize::new(0));
-    let chip = Chip { takes_firmware, upstream: None, downloading, parts: parts.clone() };
+    let chip = Chip { behaviour, resets: 0, upstream: None, downloading, parts: parts.clone() };
     let thread = std::thread::spawn(move || {
         btstack_sys::run(move |s, remote| {
             s.hci_init(Box::new(chip));
@@ -115,7 +150,7 @@ fn start(folder: &Path, takes_firmware: bool) -> usize {
         .unwrap();
     });
     let remote = remote_rx.recv_timeout(WAIT).unwrap();
-    let reached = if takes_firmware { is_working } else { is_downloading }.recv_timeout(WAIT);
+    let reached = if behaviour.takes_firmware { is_working } else { is_downloading }.recv_timeout(WAIT);
     remote.request_exit();
     thread.join().unwrap();
     reached.expect("the start got as far as it should");
@@ -136,14 +171,28 @@ fn firmware(payload: usize) -> Vec<u8> {
     f
 }
 
-/// One test: BTstack runs once per process at a time
-#[test]
-fn a_download_cut_off_does_not_end_the_next_start() {
-    let folder = std::env::temp_dir().join(format!("bc-rtk-restart-{}", std::process::id()));
+/// The parts of the firmware sent in each of these starts, one after the
+/// other. 600 bytes are three parts of up to 252.
+fn starts<const N: usize>(name: &str, behaviours: [Behaviour; N]) -> [usize; N] {
+    // BTstack runs once per process at a time
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let folder = std::env::temp_dir().join(format!("bc-rtk-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("rtl8761bu_fw.bin"), firmware(600)).unwrap();
-    // 600 bytes are three parts of up to 252
-    let parts = [false, true, false, true].map(|takes_firmware| start(&folder, takes_firmware));
+    let parts = behaviours.map(|behaviour| start(&folder, behaviour));
     let _ = std::fs::remove_dir_all(&folder);
-    assert_eq!(parts, [1, 3, 1, 3]);
+    parts
+}
+
+#[test]
+fn a_download_cut_off_does_not_end_the_next_start() {
+    assert_eq!(starts("cut-off", [CUT_OFF, USUAL, CUT_OFF, USUAL]), [1, 3, 1, 3]);
+}
+
+/// BTstack waited for the answer to this HCI Reset for good
+#[test]
+fn the_first_reset_is_sent_again() {
+    let reset = |first_reset| Behaviour { first_reset, ..USUAL };
+    assert_eq!(starts("reset", [reset(FirstReset::Lost), reset(FirstReset::Late), USUAL]), [3, 3, 3]);
 }

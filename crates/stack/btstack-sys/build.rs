@@ -293,6 +293,7 @@ fn patched_hci(btstack: &Path) -> PathBuf {
     patch_hci_cig_test(&mut source);
     patch_hci_enhanced_sco(&mut source);
     patch_hci_repeated_reset(&mut source);
+    patch_hci_chip_reset(&mut source);
     let path = PathBuf::from(env::var("OUT_DIR").unwrap()).join(FILE);
     std::fs::write(&path, source).unwrap();
     path
@@ -333,6 +334,55 @@ fn patch_hci_repeated_reset(source: &mut String) {
              \x20               break;\n",
             "        switch (hci_stack->substate){\n"
         ),
+    );
+}
+
+/// HCI Reset around a chip driver's commands, part of [`patched_hci`].
+///
+/// BTstack sends the first HCI Reset of a start again when its answer does not
+/// come, but not the one after a driver's commands before HCI init (Realtek),
+/// nor the one after the PatchRAM upload (Broadcom). Each was sent once, and
+/// HCI init waited for good when that one was lost. Both now have the same
+/// timer as the first one.
+fn patch_hci_chip_reset(source: &mut String) {
+    const FILE: &str = "hci.c";
+    let pre_init = "                if (hci_stack->substate == HCI_INIT_CUSTOM_PRE_INIT){\n\
+                    \x20                   hci_stack->substate = HCI_INIT_W4_SEND_RESET;\n";
+    replace_once(
+        source,
+        FILE,
+        pre_init,
+        &format!(
+            "{pre_init}\
+             \x20                   /* BlueCaster: patched by btstack-sys build.rs (patch_hci_chip_reset) */\n\
+             \x20                   btstack_run_loop_set_timer(&hci_stack->timeout, HCI_RESET_RESEND_TIMEOUT_MS);\n\
+             \x20                   btstack_run_loop_set_timer_handler(&hci_stack->timeout, hci_initialization_timeout_handler);\n\
+             \x20                   btstack_run_loop_add_timer(&hci_stack->timeout);\n"
+        ),
+    );
+    replace_once(
+        source,
+        FILE,
+        "        case HCI_INIT_W4_CUSTOM_INIT_BCM_DELAY:\n\
+         \x20           // otherwise continue\n\
+         \x20           hci_stack->substate = HCI_INIT_W4_CUSTOM_INIT_BCM_RESET;\n",
+        "        /* BlueCaster: patched by btstack-sys build.rs (patch_hci_chip_reset) */\n\
+         \x20       case HCI_INIT_W4_CUSTOM_INIT_BCM_RESET:\n\
+         \x20           log_info(\"Resend HCI Reset after PatchRAM\");\n\
+         \x20           hci_stack->num_cmd_packets = 1;\n\
+         \x20           /* fall through */\n\
+         \x20       case HCI_INIT_W4_CUSTOM_INIT_BCM_DELAY:\n\
+         \x20           hci_stack->substate = HCI_INIT_W4_CUSTOM_INIT_BCM_RESET;\n\
+         \x20           btstack_run_loop_set_timer(&hci_stack->timeout, HCI_RESET_RESEND_TIMEOUT_MS);\n\
+         \x20           btstack_run_loop_add_timer(&hci_stack->timeout);\n",
+    );
+    let answered = "        case HCI_INIT_W4_CUSTOM_INIT_BCM_RESET:\n\
+                    \x20           // skip read local version and name after PatchRAM was uploaded\n";
+    replace_once(
+        source,
+        FILE,
+        answered,
+        &format!("{answered}            btstack_run_loop_remove_timer(&hci_stack->timeout);\n"),
     );
 }
 
