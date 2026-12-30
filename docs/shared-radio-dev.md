@@ -107,6 +107,8 @@ No other process or runtime takes part, apart from usbip-win2.
   broker pauses the scan and has the adapter connect to the address it just heard. If
   that takes longer than 10 seconds (`ATTEMPT_MAX`), the broker cancels it and scans
   again. Windows sees one connection attempt.
+- **Repeated reset.** If BlueCaster's own stack repeats its HCI Reset, the broker sends the repeat to the
+  adapter at once.
 
 ### Status
 
@@ -418,7 +420,6 @@ Windows is told of four classic buffers of the adapter's own size, up to 1021 by
 - Sharing starts only when an LE peripheral is listed or Windows may see all of them, even if only classic devices are used.
 - Any program on this PC can connect to the USB/IP port and see that a virtual controller is there. Only the usbip-win2 driver can attach the controller. BlueCaster refuses all other programs.
 - On Windows, BlueCaster attaches the virtual controller again after Windows detaches it. This has been tested only in the emulator, not with usbip-win2. On Linux, the controller comes back only when BlueCaster restarts its Bluetooth stack.
-- Both Bluetooth stacks repeat the first HCI Reset if the adapter does not answer. While sharing, the repeat waits in the broker behind the first one and never reaches the adapter. An adapter that misses the first command still starts for ordinary audio, but not for sharing.
 - The virtual controller's list of LE features and commands is fixed. An older adapter may refuse a request that Windows makes because of that list. Windows then gets the adapter's error.
 - Outside the tested configuration: LE Audio sharing, and multiple physical adapters with identical USB IDs.
 

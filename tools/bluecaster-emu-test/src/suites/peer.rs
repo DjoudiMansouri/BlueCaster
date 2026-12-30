@@ -40,6 +40,7 @@ const CASES: &[(&str, PeerCase)] = &[
     ("share-voice-usb-conflict", Share(ShareCase::new("share-voice-conflict", Nothing).both_want_voice().voice_over_usb())),
     ("share-gaps", Share(ShareCase::new("share-gaps", Nothing))),
     ("share-attached-again", Share(ShareCase::new("share-typing", Keyboard).then_attached_again("share-attached-again").beside_audio())),
+    ("share-reset-repeated", Share(ShareCase::new("share-typing", Keyboard).unanswered(0x0C03))),
 ];
 
 pub fn suite() -> Suite {

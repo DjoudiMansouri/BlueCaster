@@ -41,6 +41,8 @@ mod voice;
 pub(crate) const MAX_LINKS: usize = 3;
 /// The RSSI of each Windows link is read this often
 const RSSI_EVERY: Duration = Duration::from_secs(2);
+/// "Unspecified Error": the adapter never carried out Windows' command
+const UNSPECIFIED: u8 = 0x1F;
 /// Commands waiting for the controller at most
 const QUEUE_MAX: usize = 128;
 
@@ -404,6 +406,51 @@ impl Broker {
         io.physical(&packet);
     }
 
+    /// This host resets the adapter: what waits for it is void, and Windows
+    /// hears so. Returns whether the reset repeats one that has no answer yet
+    fn void_commands(&mut self, io: &mut dyn Io) -> bool {
+        let is_reset = |origin: Origin, op: u16| origin == Origin::Primary && op == OP_RESET;
+        let mut repeated = self.inflight.is_some_and(|(origin, op)| is_reset(origin, op));
+        for (origin, packet) in std::mem::take(&mut self.cmdq) {
+            let op = u16_at(&packet, 1);
+            repeated |= is_reset(origin, op);
+            if origin == Origin::Guest {
+                self.refuse_unsent(io, op);
+            }
+        }
+        repeated
+    }
+
+    /// Windows' command never goes to the adapter
+    fn refuse_unsent(&mut self, io: &mut dyn Io, op: u16) {
+        if is_create(op) {
+            // Its Command Status has the opcode Windows sent. No completion
+            // follows a refusal
+            let alias = self.create_alias.take().unwrap_or(op);
+            (self.create, self.attempt) = (None, None);
+            io.guest(&status_event(alias, UNSPECIFIED));
+        } else {
+            self.deny(io, op, UNSPECIFIED);
+        }
+    }
+
+    /// This host got no answer to its HCI Reset and sends it again, as a host
+    /// does to an adapter that was not ready for the first one. It goes to
+    /// the adapter at once: in the queue it would wait for the answer that
+    /// does not come. An adapter that was only slow answers both, and this
+    /// host gets both answers, as without sharing
+    fn repeat_reset(&mut self, io: &mut dyn Io, packet: &[u8]) {
+        tracing::info!(target: "shared_radio", "no answer to HCI Reset: sent again");
+        io.decided("reset repeated");
+        if let Some((Origin::Guest, op)) = self.inflight {
+            // The first one waited behind this command, whose answer is lost
+            self.refuse_unsent(io, op);
+        }
+        self.inflight = Some((Origin::Primary, OP_RESET));
+        self.slots = 0;
+        io.physical(packet);
+    }
+
     /// A packet of this host's. True: it went to the controller as it is
     /// (data: classic audio)
     pub(crate) fn primary_packet(&mut self, io: &mut dyn Io, packet: &[u8]) -> bool {
@@ -424,6 +471,7 @@ impl Broker {
                     }
                 }
                 if op == OP_RESET {
+                    let repeated = self.void_commands(io);
                     self.audio_ready = false;
                     let had_links = self.any_link();
                     for i in 0..self.peers.len() {
@@ -445,6 +493,12 @@ impl Broker {
                         self.connection_failed(io, 0x02);
                     }
                     self.attempt = None;
+                    if repeated {
+                        self.repeat_reset(io, packet);
+                    } else {
+                        self.queue(io, Origin::Primary, packet.to_vec());
+                    }
+                    return false;
                 }
                 if packet.len() < 4 {
                     self.queue(io, Origin::Primary, packet.to_vec());
@@ -1028,6 +1082,10 @@ mod tests {
         cmd(OP_LE_CREATE, &p)
     }
 
+    fn accept_list_with(raw: [u8; 6]) -> Vec<u8> {
+        cmd(OP_LE_ADD_ACCEPT, &[&[0][..], &raw].concat())
+    }
+
     pub(super) fn one_peer() -> Rig {
         let mut r = Rig::new(&[PEER]);
         r.b.peers[0].address_type = Some(0);
@@ -1145,6 +1203,78 @@ mod tests {
         r.controller(&complete(0x0C14, 0));
         assert_eq!(r.io.phy.len(), 2);
         assert_eq!(r.io.primary, vec![complete(0x0C14, 0)]);
+    }
+
+    /// An adapter that was not ready yet lost the first reset
+    #[test]
+    fn a_repeated_reset_reaches_the_adapter() {
+        let mut r = one_peer();
+        let reset = cmd(OP_RESET, &[]);
+        for sent in 1..=3 {
+            r.primary(&reset);
+            assert_eq!(r.io.phy, vec![reset.clone(); sent]);
+        }
+        r.controller(&complete(OP_RESET, 0));
+        assert_eq!(r.io.primary, vec![complete(OP_RESET, 0)]);
+        // None is left over
+        r.primary(&cmd(0x1001, &[]));
+        assert_eq!(r.io.phy[3..], [cmd(0x1001, &[])]);
+        // One that was only slow answers each. The host's next command is on
+        // its way by then
+        r.controller(&complete(OP_RESET, 0));
+        assert_eq!(r.io.primary.last(), Some(&complete(OP_RESET, 0)));
+        r.controller(&complete(0x1001, 0));
+        assert_eq!(r.io.primary.last(), Some(&complete(0x1001, 0)));
+    }
+
+    /// A chip that restarts by a command does not answer it
+    #[test]
+    fn a_repeated_reset_does_not_wait_for_another_command() {
+        let mut r = one_peer();
+        r.primary(&cmd(0xFC00, &[1]));
+        r.primary(&cmd(OP_RESET, &[]));
+        assert_eq!(r.io.phy.len(), 1);
+        r.primary(&cmd(OP_RESET, &[]));
+        assert_eq!(r.io.phy[1..], [cmd(OP_RESET, &[])]);
+        r.controller(&complete(OP_RESET, 0));
+        r.primary(&cmd(0x1001, &[]));
+        assert_eq!(r.io.phy.len(), 3);
+    }
+
+    #[test]
+    fn a_reset_answers_the_commands_windows_waits_for() {
+        let mut r = one_peer();
+        r.b.peers[0].handle = Some(0x40);
+        let read = |op| cmd(op, &[0x40, 0]);
+        r.guest(&read(OP_READ_RSSI));
+        r.guest(&read(0x2016));
+        r.b.queue(&mut r.io, Origin::Internal, read(OP_READ_RSSI));
+        r.primary(&cmd(OP_RESET, &[]));
+        // The one at the adapter may still be answered
+        assert!(r.told().contains(&status_event(0x2016, UNSPECIFIED)));
+        assert_eq!(r.io.phy, vec![read(OP_READ_RSSI)]);
+        r.primary(&cmd(OP_RESET, &[]));
+        assert!(r.told().contains(&complete(OP_READ_RSSI, UNSPECIFIED)));
+        assert_eq!(r.io.phy[1..], [cmd(OP_RESET, &[])]);
+        r.controller(&complete(OP_RESET, 0));
+        assert_eq!(r.io.phy.len(), 2);
+    }
+
+    /// Windows' connection waits for the pause of the scan as this host
+    /// resets the adapter
+    #[test]
+    fn a_reset_ends_a_connection_that_was_not_sent() {
+        let mut r = one_peer();
+        r.seen(0, 0, -60);
+        r.b.scan_enable = Some(cmd(OP_LE_SCAN_ENABLE, &[1, 0]));
+        r.guest(&accept_list_with(r.raw(0)));
+        r.guest(&accept_list_create());
+        assert_eq!(r.io.phy, vec![cmd(OP_LE_SCAN_ENABLE, &[0, 0])]);
+        r.primary(&cmd(OP_RESET, &[]));
+        assert_eq!(r.told().last(), Some(&status_event(OP_LE_CREATE, UNSPECIFIED)));
+        r.controller(&complete(OP_LE_SCAN_ENABLE, 0));
+        r.controller(&complete(OP_RESET, 0));
+        assert_eq!(r.io.phy[1..], [cmd(OP_RESET, &[])]);
     }
 
     #[test]
