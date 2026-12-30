@@ -578,4 +578,43 @@ mod tests {
         assert!(!adapter_file(&shared, &[0x33; 6]).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    mod fuzz {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+            /// Any file; what is kept of it is written so that it is read the
+            /// same
+            #[test]
+            fn any_file(
+                parts in proptest::collection::vec((0u32..4, 0usize..100, any::<u8>(), 0u8..12), 0..12),
+                cut in any::<prop::sample::Index>(),
+                magic in 0u8..12,
+            ) {
+                let mut f = if magic == 0 { b"BTstick\0".to_vec() } else { b"BTstack\0".to_vec() };
+                for (tag, len, fill, damage) in parts {
+                    f.extend((u32::from_be_bytes(*b"BTD\0") + tag).to_be_bytes());
+                    // One in twelve lies about its length
+                    let told = if damage == 0 { u32::from(fill) << 24 } else { len as u32 };
+                    f.extend(told.to_be_bytes());
+                    let mut value = vec![fill; len];
+                    // An address type that is one
+                    if let Some(kind) = value.get_mut(4..8) {
+                        kind.copy_from_slice(&[fill & 1, 0, 0, 0]);
+                    }
+                    f.extend(value);
+                }
+                if magic < 6 {
+                    f.truncate(cut.index(f.len() + 1));
+                }
+                let kept = entries(&f);
+                prop_assert_eq!(entries(&format(&kept)), kept);
+                parse(&f);
+            }
+        }
+    }
 }

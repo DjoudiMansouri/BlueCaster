@@ -39,6 +39,7 @@ use crate::{AfhClassification, Button, ConnectFailure, Controls, DiscoveredDevic
 use crate::{atheros, broadcom, intel, mediatek, qualcomm, realtek_btnic};
 
 mod bad_channels;
+mod lost_reports;
 
 pub(crate) type Job = Box<dyn FnOnce(&mut HostApp, &Stack) + Send>;
 
@@ -58,6 +59,8 @@ const TIMER_STALL_WATCH: u32 = 10;
 const TIMER_HID_LEDS: u32 = 11;
 /// The next step of the map a running stream moves to (bad_channels.rs)
 const TIMER_BAD_CHANNELS: u32 = 17;
+/// The media rests to see what the controller holds (lost_reports.rs)
+const TIMER_RECOUNT: u32 = 18;
 /// A role switch to central the piconet clock reading waits for
 /// (link_details.rs). Not 14 or 15: btstack-sys keeps those for itself and
 /// never hands them to the app.
@@ -359,6 +362,7 @@ pub(crate) struct HostApp {
     afh_history: crate::afh::ControllerHistory,
     afh_history_handle: Option<u16>,
     bad: bad_channels::BadChannels,
+    lost: lost_reports::LostReports,
     /// Page scan is off for a busy stream
     page_scan_off: bool,
     /// The adapter whose own LE bonds file this run uses (set once HCI init
@@ -532,6 +536,7 @@ impl HostApp {
             afh_history: Default::default(),
             afh_history_handle: None,
             bad: Default::default(),
+            lost: Default::default(),
             page_scan_off: false,
             le_bonds_adapter: None,
             link_keys_adapter: None,
@@ -1355,6 +1360,10 @@ impl HostApp {
     fn set_streaming(&mut self, on: bool) {
         if on != self.streaming {
             self.stall.reset();
+            if self.lost.counting() {
+                self.lost.put_off();
+                self.bad.rest_over();
+            }
             let completed = self.media_completed();
             if on {
                 self.esco.stream_started(Instant::now(), completed);
@@ -1438,6 +1447,7 @@ impl HostApp {
     /// again (its disconnection is a lost connection)
     fn stall_tick(&mut self, stack: &Stack) {
         let Some(acl) = self.media_acl.filter(|_| self.streaming) else { return };
+        self.recount_if_in_doubt(stack, Instant::now());
         let waiting = stack.acl_packets_in_controller(acl).unwrap_or(0);
         if let Some(took) = self.stall.tick(Instant::now(), self.media_completed(), waiting) {
             tracing::warn!(
@@ -1607,8 +1617,15 @@ impl HostApp {
             // BTstack counted the completed packets before passing it on
             self.sample_controller_backlog(stack);
             for (handle, n) in btstack_sys::events::completed_packets(p) {
+                if self.lost.own(handle, n) {
+                    continue;
+                }
+                if self.media_acl == Some(handle) {
+                    self.lost.completed(now);
+                }
                 self.count_tries(stack, now, handle, n.into());
             }
+            self.recount_if_in_doubt(stack, now);
             self.map_waits_for_the_controller(stack);
             // A packet held back by developer mode's limit may go now
             self.drop_stale_media(stack, now);
@@ -3529,6 +3546,7 @@ impl App for HostApp {
             TIMER_ESCO_WATCH => self.esco_tick(stack),
             TIMER_STALL_WATCH => self.stall_tick(stack),
             TIMER_BAD_CHANNELS => self.bad_channels_timer(stack),
+            TIMER_RECOUNT => self.recount_tick(stack),
             crate::sink::TIMER_SINK_VISIBLE => self.sink.visible_timeout(stack),
             crate::sink::TIMER_SINK_RADIO => {
                 let features = self.sink.acl().and_then(|h| self.link.features(h));
@@ -3721,6 +3739,7 @@ mod tests {
             ("stall watch", super::TIMER_STALL_WATCH),
             ("HID lights", super::TIMER_HID_LEDS),
             ("bad channels", super::TIMER_BAD_CHANNELS),
+            ("recount", super::TIMER_RECOUNT),
             ("sink visible", crate::sink::TIMER_SINK_VISIBLE),
             ("sink radio", crate::sink::TIMER_SINK_RADIO),
             ("central wait", super::TIMER_CENTRAL_WAIT),

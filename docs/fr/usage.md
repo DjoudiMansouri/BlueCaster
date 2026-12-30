@@ -405,7 +405,8 @@ Sous Linux, voici ce qui change par rapport à Windows :
 - **Mises à jour :** BlueCaster vous signale les nouvelles versions, mais ne peut pas les installer. Téléchargez les nouveaux paquets sur la page des versions ou, s'il n'y en a pas pour votre système, compilez-les. Ensuite, [installez les paquets](setup#linux-package).
 - **Dossier des paramètres :** BlueCaster conserve ses paramètres dans `~/.config/bluecaster`.
 - **Pilotes :** Linux n'a besoin d'aucun pilote. BlueCaster n'affiche donc pas les boutons de pilote et ne peut pas importer les associations de Windows.
-- **Pas encore disponible :** Les raccourcis clavier, ainsi que l'utilisation du micro du casque depuis la fenêtre. Pour utiliser le micro, lancez BlueCaster en [ligne de commande](setup#linux-microphone).
+- **Micro :** Choisissez **BlueCaster Microphone** comme micro dans votre application. Le micro du casque n'est activé que lorsqu'une application enregistre. BlueCaster a besoin d'un [accès direct à l'adaptateur](setup#linux-microphone).
+- **Raccourcis clavier :** Votre bureau doit permettre aux applications d'enregistrer des raccourcis, comme le font les versions actuelles de GNOME et de KDE Plasma. Sur les autres bureaux, l'onglet **Raccourcis** n'apparaît pas dans les **Paramètres**. Utilisez Super au lieu de Win. Votre bureau peut vous demander de confirmer les raccourcis. Vous pouvez aussi les modifier dans les paramètres du bureau.
 
 ## macOS (expérimental) {#macos}
 
@@ -419,12 +420,12 @@ Sur un Mac, voici ce qui change par rapport à Windows :
 - **Réglages :** Vous pouvez aussi choisir **BlueCaster > Réglages…** dans la barre des menus ou appuyer sur Cmd+, (virgule).
 - **Raccourcis clavier :** Utilisez Contrôle, Option et Commande au lieu de Ctrl, Alt et Win.
 - **Notifications :** macOS vous demande l'autorisation lorsque BlueCaster doit afficher sa première notification. Si vous refusez les notifications, les options correspondantes n'apparaissent pas dans les **Paramètres**. Vous pouvez modifier votre choix dans **Réglages Système > Notifications**.
-- **Source de sortie :** Choisissez **Sortie par défaut du système**, une sortie audio ou un périphérique virtuel. BlueCaster ne peut pas envoyer le son d'une seule application, ni celui d'un périphérique de sortie qui possède aussi un micro, comme un micro-casque USB.
+- **Source de sortie :** Choisissez **Sortie par défaut du système**, une sortie audio, un périphérique virtuel ou une application. Une application apparaît dans la liste dès qu'elle a émis du son. Pour Safari, choisissez **com.apple.WebKit.GPU** pendant qu'une page web émet du son. L'envoi du son d'une application, ou d'un périphérique de sortie qui possède aussi un micro (comme un micro-casque USB), n'a pas encore été testé sur un Mac.
 - **Volume :** **Synchro du volume Windows** s'appelle **Synchro du volume système**.
 - **Mises à jour :** BlueCaster vous signale les nouvelles versions, mais ne peut pas les installer. Téléchargez la nouvelle version sur la page des versions ou, s'il n'y en a pas pour macOS, [compilez-la](building#macos). Ensuite, remplacez l'ancienne application.
 - **Dossier des paramètres :** BlueCaster conserve ses paramètres dans `~/Library/Application Support/BlueCaster`.
 - **Pilotes :** macOS n'a besoin d'aucun pilote. BlueCaster n'affiche donc pas les boutons de pilote et ne peut pas importer les associations de Windows.
-- **Pas encore disponible :** L'envoi du son d'une seule application, ainsi que les boutons lecture/pause et de changement de piste du casque.
+- **Boutons du casque :** Pour contrôler la lecture avec les boutons de lecture/pause et de changement de piste du casque, activez **Développeur > Fonctionnalités > Contrôler la lecture avec les boutons de l'appareil audio** en mode développeur. Cette fonctionnalité n'a pas encore été testée sur un Mac.
 
 ## Dossier des paramètres {#settings-folder}
 

@@ -45,7 +45,7 @@ target/release/bluecaster-emu-test "peer/*" --bluecaster target/debug/bluecaster
 | `hid` | `bluecaster-emu` and `bluecaster-emu-peer`. The `-helper` cases need Windows and a debug build. |
 | `le-audio` | `bluecaster-emu`, `bluecaster-emu-le-headset` and `bluecaster_decode`. The four `*-agent` cases need Windows. |
 | `le-probe` | `bluecaster-emu` and `bluecaster-lea-probe` |
-| `auracast` | `bluecaster-emu` and `bluecaster-emu-broadcast-sink` |
+| `auracast` | `bluecaster-emu`, `bluecaster-emu-broadcast-sink` and `bluecaster_decode` |
 | `le-pairing` | `bluecaster-emu` and `bluecaster-emu-headset` |
 | `asha` | `bluecaster-emu`, `bluecaster-emu-hearing-aid` and `bluecaster-emu-headset` |
 | `stack` | `bluecaster-emu`, `bluecaster-emu-headset`, `bluecaster_decode` and the `host_smoke` example of `bt-stack-host` |
@@ -165,6 +165,11 @@ BlueCaster sends:
 The headphones print the result every second in a line that starts with
 `HFP rx:`.
 
+Noise suppression would remove a steady tone, so the
+`cvsd-noise-suppression` case uses a different microphone sound: synthetic speech
+with pauses and constant background noise (`src/speech.rs`). The runner checks
+that BlueCaster keeps the speech and makes the noise in the pauses much quieter.
+
 ## The emulated phone
 
 `bluecaster-emu-phone` finds BlueCaster, pairs with it and plays audio to the
@@ -246,10 +251,13 @@ emulated devices still write their own files, so put the `--out` folder on an SS
 play.
 
 The receiver prints the broadcast's announcements and the amount of audio data
-it received. `bluecaster_decode` cannot decode broadcasts yet, so the runner does not
-check the test tone itself. Instead, the receiver prints a checksum of one audio
-packet from every stream. Streams that carry the same channel must have the
-same checksum, and the left and right checksums must differ.
+it received. The runner decodes each receiver's capture with
+`bluecaster_decode --broadcast` and checks that every stream contains its part of
+the test tone.
+
+The receiver also prints a checksum of one audio packet from every stream.
+Streams that carry the same channel must have the same checksum, and the left
+and right checksums must differ.
 
 A case fails if BlueCaster sends audio data too late, as described above.
 

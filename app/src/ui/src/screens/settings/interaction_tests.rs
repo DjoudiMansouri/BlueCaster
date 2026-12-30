@@ -326,6 +326,28 @@ fn notifications_need_no_tray(cx: &mut TestAppContext) {
     assert_eq!(Offers::PORTABLE.notifications, cfg!(target_os = "linux"));
 }
 
+/// Linux: the shortcut keys come and go with the desktop's, which the core
+/// tells of. A key that the desktop put elsewhere shows as it is there.
+#[gpui_kit::test]
+fn the_shortcut_keys_follow_the_desktops(cx: &mut TestAppContext) {
+    const LINUX: Offers = Offers { desktop_tray: true, desktop_keys: true, ..Offers::PORTABLE };
+    let (mut h, w, view) = open(cx, json!({ "resync": "ctrl+f9" }));
+    cx.update(|cx| host::set_offers(LINUX, cx));
+    for keys in [json!(null), json!({}), json!({ "resync": "Meta+R" })] {
+        let there = !keys.is_null();
+        h.edit(cx, |s| {
+            s["tray"] = true.into();
+            s["desktop_keys"] = keys;
+        });
+        assert_eq!(cx.read(|cx| host::offers(cx).shortcut_keys), there);
+        select(&mut h, cx, &view, Tab::Shortcuts);
+        assert_eq!(shows(&mut h, cx, w, "key-resync"), there);
+        // It opens the tray window of Windows
+        assert!(!shows(&mut h, cx, w, "key-open_flyout"));
+    }
+    assert_eq!(Offers::PORTABLE.desktop_keys, cfg!(target_os = "linux"));
+}
+
 /// Linux: the settings about the tray come and go with the desktop's tray,
 /// which the core tells of. No flyout, and no text that names Windows.
 #[gpui_kit::test]

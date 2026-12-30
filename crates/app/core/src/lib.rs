@@ -21,6 +21,7 @@ mod buds;
 mod capture_path;
 pub mod classic_measure;
 pub mod codec_catalogue;
+pub mod codec_test;
 pub mod compat;
 pub mod crash_report;
 pub mod crossfeed;
@@ -82,7 +83,7 @@ pub use le_stream::{
 pub use messages::{CodecStop, CodecStopKind, Msg};
 pub use service::{
     IdleListen, LeCliOptions, NamedController, OUTPUT_IS_STREAM, ScannedDevice, Service, ServiceEvent, ServiceOptions,
-    VoiceChange, is_start_error, preflight_remedy,
+    SettingsTx, VoiceChange, is_start_error, preflight_remedy,
 };
 pub use stack::realtek_usb_firmware;
 pub use stream::{
@@ -95,6 +96,8 @@ pub use voice::{
 pub use voice_link::{MicDsp, VoiceCodec};
 pub mod diag;
 pub mod firmware;
+#[cfg(test)]
+mod fuzz;
 mod game_tuning;
 pub mod mute_output;
 pub mod probe_report;

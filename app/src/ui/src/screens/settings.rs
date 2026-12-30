@@ -4,6 +4,7 @@
 //! remembered volume are on Audio Devices; LE Audio and its GMAP low latency
 //! are chosen per profile.)
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -238,6 +239,7 @@ impl Settings {
         action: HotkeyAction,
         s: &CoreSettings,
         failed: &[String],
+        desktop: Option<&BTreeMap<String, String>>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let name = action.as_str();
@@ -245,7 +247,7 @@ impl Settings {
         let recording = self.recording == Some(action);
         let (label, kind) = match saved {
             _ if recording => (t("ui.settings.key_recording"), ButtonKind::Strong),
-            Some(k) => (shortcut_keys::key_label(k), ButtonKind::Default),
+            Some(k) => (shortcut_keys::key_in_force(action, k, desktop), ButtonKind::Default),
             None => (t("ui.settings.key_set"), ButtonKind::Default),
         };
         let record = ui::button(SharedString::from(format!("key-{name}")), label, kind).on_click(cx.listener(
@@ -282,7 +284,7 @@ impl Settings {
         } else if let Some(first) = shortcut_keys::earlier_with_same_key(&s.hotkeys, action) {
             Some(t!("ui.settings.key_in_use_here", shortcut_keys::action_label(first)))
         } else {
-            failed.iter().any(|f| f == name).then(|| t("ui.settings.key_in_use"))
+            failed.iter().any(|f| f == name).then(shortcut_keys::failed_reason)
         };
         ui::field(
             shortcut_keys::action_label(action),
@@ -533,7 +535,7 @@ impl Settings {
                     }
                 }
             }
-            section = section.child(self.shortcut_row(a, s, failed, cx));
+            section = section.child(self.shortcut_row(a, s, failed, snap.desktop_keys.as_ref(), cx));
         }
         div().flex().flex_col().gap(theme::S3).child(search).child(section)
     }
@@ -700,7 +702,9 @@ impl Render for Settings {
             .map(|tab| Choice::new(tab, tab.name()).icon(tab.icon()))
             .collect();
         let panel = div().flex().flex_col().gap(theme::S4);
-        let panel = match self.tab {
+        // One can go while it is open: the desktop's shortcut keys
+        let tab = if self.tab.offered(&offers) { self.tab } else { Tab::General };
+        let panel = match tab {
             Tab::General => panel
                 .child(self.appearance(&snap.settings, cx))
                 .when(offers.autostart || offers.tray, |d| d.child(self.startup(&snap, cx)))
@@ -712,7 +716,7 @@ impl Render for Settings {
         ui::page("settings", t("settings.header"))
             .child(ui::tab_bar(
                 "settings-tabs",
-                &self.tab,
+                &tab,
                 tabs,
                 cx.listener(|this, tab: &Tab, _, cx| this.select_tab(*tab, cx)),
             ))

@@ -405,7 +405,8 @@ Unter Linux ist Folgendes anders als unter Windows:
 - **Updates:** BlueCaster weist auf eine neue Version hin, kann sie aber nicht installieren. Laden Sie die neuen Pakete von der Release-Seite herunter. Gibt es dort keine für Ihr System, bauen Sie die Pakete selbst. Anschließend [installieren Sie die Pakete](setup#linux-package).
 - **Einstellungsordner:** BlueCaster speichert seine Einstellungen in `~/.config/bluecaster`.
 - **Treiber:** Linux braucht keinen Treiber. Deshalb hat BlueCaster dort keine Treiber-Schaltflächen und kann keine Kopplungen aus Windows importieren.
-- **Noch nicht verfügbar:** Tastenkombinationen und die Nutzung des Kopfhörermikrofons über das Fenster. Um das Mikrofon zu nutzen, starten Sie BlueCaster über die [Befehlszeile](setup#linux-microphone).
+- **Mikrofon:** Wählen Sie in Ihrer App **BlueCaster Microphone** als Mikrofon aus. Das Mikrofon der Kopfhörer ist nur eingeschaltet, während eine App aufnimmt. BlueCaster braucht dafür [direkten Zugriff auf den Adapter](setup#linux-microphone).
+- **Tastenkombinationen:** Ihr Desktop muss Apps erlauben, Tastenkombinationen zu registrieren. Das ist bei aktuellen Versionen von GNOME und KDE Plasma der Fall. Auf anderen Desktops fehlt in den **Einstellungen** die Registerkarte **Tastenkombinationen**. Statt Win verwenden Sie Super. Möglicherweise fragt Ihr Desktop, ob Sie die Tastenkombinationen zulassen möchten. Sie können die Tastenkombinationen auch in den Einstellungen des Desktops ändern.
 
 ## macOS (experimentell) {#macos}
 
@@ -419,12 +420,12 @@ Auf dem Mac ist Folgendes anders als unter Windows:
 - **Einstellungen:** Sie können auch in der Menüleiste **BlueCaster > Einstellungen …** wählen oder Cmd+, (Komma) drücken.
 - **Tastenkombinationen:** Statt Strg, Alt und Win verwenden Sie Control, Option und Command.
 - **Mitteilungen:** macOS fragt nach Ihrer Erlaubnis, sobald BlueCaster die erste Mitteilung anzeigen möchte. Wenn Sie Mitteilungen nicht erlauben, fehlen die Optionen dafür in den **Einstellungen**. Ihre Auswahl können Sie unter **Systemeinstellungen > Mitteilungen** ändern.
-- **Ausgabequelle:** Wählen Sie **Systemstandard**, ein Soundgerät oder ein virtuelles Gerät. Den Ton einer einzelnen App kann BlueCaster nicht senden, ebenso wenig den Ton eines Ausgabegeräts, das auch ein Mikrofon hat, zum Beispiel eines USB-Headsets.
+- **Ausgabequelle:** Wählen Sie **Systemstandard**, ein Soundgerät, ein virtuelles Gerät oder eine App. Eine App erscheint in der Liste, sobald sie Ton wiedergegeben hat. Für Safari wählen Sie **com.apple.WebKit.GPU**, während eine Webseite Ton wiedergibt. Das Senden des Tons einer App oder eines Ausgabegeräts, das auch ein Mikrofon hat (zum Beispiel eines USB-Headsets), wurde noch nicht auf einem Mac getestet.
 - **Lautstärke:** **Windows-Lautstärke-Sync** heißt hier **Systemlautstärke-Sync**.
 - **Updates:** BlueCaster weist auf eine neue Version hin, kann sie aber nicht installieren. Laden Sie die neue Version von der Release-Seite herunter. Gibt es dort keine für macOS, [bauen Sie die App selbst](building#macos). Ersetzen Sie anschließend die vorhandene App.
 - **Einstellungsordner:** BlueCaster speichert seine Einstellungen in `~/Library/Application Support/BlueCaster`.
 - **Treiber:** macOS braucht keinen Treiber. Deshalb gibt es keine Treiberschaltflächen, und Kopplungen aus Windows lassen sich nicht übernehmen.
-- **Noch nicht verfügbar:** Senden des Tons einer einzelnen App sowie die Wiedergabe- und Titeltasten der Kopfhörer.
+- **Kopfhörertasten:** Um die Wiedergabe mit den Wiedergabe- und Titeltasten der Kopfhörer zu steuern, schalten Sie im Entwicklermodus **Entwickler > Funktionen > Wiedergabe über die Tasten des Audiogeräts steuern** ein. Das wurde noch nicht auf einem Mac getestet.
 
 ## Einstellungsordner {#settings-folder}
 

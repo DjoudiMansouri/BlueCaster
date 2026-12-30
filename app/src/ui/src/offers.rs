@@ -27,8 +27,14 @@ pub struct Offers {
     pub update_install: bool,
     /// Shortcut keys that work in every application
     pub shortcut_keys: bool,
+    /// The desktop holds those keys (Linux), so there are some only while the
+    /// core says that the desktop has them for applications: `host::offers`
+    /// asks
+    pub desktop_keys: bool,
     /// The headphones' buttons reach the player that plays
     pub media_keys: bool,
+    /// They do so only as a feature of developer mode
+    pub media_keys_feature: bool,
     /// The system's volume follows the audio device's and the other way
     /// round: only where audio-devices has code for the device volume
     pub volume_sync: bool,
@@ -43,6 +49,9 @@ pub struct Offers {
     pub system_adapters: bool,
     /// VB-Audio's virtual cables
     pub cables: bool,
+    /// BlueCaster adds a microphone to the system, on which applications
+    /// record the headphones': no cable is needed for it
+    pub own_microphone: bool,
     /// Bluetooth keyboards and mice, sharing with Windows, and the service
     /// add-on they need
     pub peripherals: bool,
@@ -64,12 +73,15 @@ impl Offers {
         update_check: true,
         update_install: true,
         shortcut_keys: true,
+        desktop_keys: false,
         media_keys: true,
+        media_keys_feature: false,
         volume_sync: true,
         volume_indicator: true,
         adapter_drivers: true,
         system_adapters: false,
         cables: true,
+        own_microphone: false,
         peripherals: true,
         windows_tools: true,
         voice: true,
@@ -87,12 +99,15 @@ impl Offers {
         update_check: true,
         update_install: false,
         shortcut_keys: cfg!(target_os = "macos"),
+        desktop_keys: cfg!(target_os = "linux"),
         media_keys: cfg!(target_os = "linux"),
+        media_keys_feature: cfg!(target_os = "macos"),
         volume_sync: cfg!(any(target_os = "macos", target_os = "linux")),
         volume_indicator: false,
         adapter_drivers: false,
         system_adapters: cfg!(target_os = "linux"),
         cables: false,
+        own_microphone: cfg!(target_os = "linux"),
         peripherals: false,
         windows_tools: false,
         voice: false,
@@ -103,9 +118,12 @@ impl Offers {
         match id {
             "dev-feature-tray-battery" => self.tray && !self.desktop_tray,
             "dev-hide-cable-warning" => self.cables,
+            // The own microphone tells of a change by itself
+            "dev-auto-mic-tick-poll" => !self.own_microphone,
             "dev-include-alphas" => self.update_check,
             "dev-volume-mixer" | "dev-feature-own-cable" => self.windows_tools,
             "dev-feature-peripherals" => self.peripherals,
+            "dev-feature-media-keys" => self.media_keys_feature,
             ui_model::view::developer::OWN_DRIVER_SWITCH
             | "dev-usb-priority-completions"
             | "dev-le-keys-to-windows"

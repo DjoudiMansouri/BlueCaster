@@ -154,6 +154,14 @@ service_mode: boolean,
  */
 hotkeys_failed: Array<string>, 
 /**
+ * Linux: the shortcut keys that the desktop holds, by the action's name
+ * in Settings.hotkeys, each as the desktop writes the key it is on: the
+ * user may have chosen another one there. None: the desktop has no
+ * shortcut keys for applications. It can come and go while the core
+ * runs. None on the other systems, too.
+ */
+desktop_keys?: { [key in string]: string } | null, 
+/**
  * Linux: the desktop shows the core's tray icon now. It can come and go
  * while the core runs. False on the other systems, where the window
  * knows without being told.

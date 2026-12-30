@@ -1092,6 +1092,24 @@ pub struct LeStreamInfo {
     /// Both channels play the mix of the two (stream.set_mono)
     #[serde(default)]
     pub mono: bool,
+    /// The microphone (source) preset applied in a duplex, "" when there is no
+    /// microphone side; its frame and octets below. 0 / "" from an older core.
+    #[serde(default)]
+    pub mic_preset: String,
+    #[serde(default)]
+    pub mic_frame_us: u32,
+    #[serde(default)]
+    pub mic_octets: u32,
+    /// The sink sampling rate (Hz) and the configured max transport latency
+    /// (ms), for the FlooCast/FMA120 read-out (rate | encode + transport +
+    /// decode); 0 from an older core. mic_rate_hz is the microphone side's
+    /// rate (0 when there is no microphone).
+    #[serde(default)]
+    pub rate_hz: u32,
+    #[serde(default)]
+    pub transport_ms: u32,
+    #[serde(default)]
+    pub mic_rate_hz: u32,
 }
 
 /// The audio source of a stream
@@ -2046,7 +2064,8 @@ pub struct Profile {
     #[serde(default)]
     pub le_audio: bool,
     /// The device is an ASHA hearing aid (a proof of concept; `le_audio` is
-    /// true too): G.722 at 16 kHz, no codec settings
+    /// true too): G.722 at 16 kHz, no codec settings. It can capture an
+    /// application (capture_mode "app").
     #[serde(default)]
     pub hearing_aid: bool,
     /// A classic device: the address of the saved hearing aid that plays
@@ -2393,6 +2412,10 @@ fn away_reconnect_repeat() -> String {
 
 fn away_reconnect_minutes() -> u32 {
     1
+}
+
+fn codec_test_stability_secs() -> u32 {
+    15
 }
 
 fn away_reconnect_count() -> u32 {
@@ -2745,6 +2768,12 @@ pub struct DevFeatures {
     /// BlueCaster's own virtual audio cable as an audio source, read from
     /// its driver instead of through a loopback
     pub own_cable: bool,
+    /// macOS only: the headphones' buttons act as media keys, which takes the
+    /// Accessibility permission (elsewhere they need no feature)
+    pub media_keys: bool,
+    /// Tools > Codec tester: per-headphone, which codecs and
+    /// settings really work (declared / negotiated / heard)
+    pub codec_test: bool,
 }
 
 impl DevFeatures {
@@ -2771,7 +2800,258 @@ impl DevFeatures {
         rate_test: true,
         virtual_keyboard: true,
         own_cable: true,
+        media_keys: true,
+        codec_test: true,
     };
+}
+
+// ---- Codec tester (Developer > Tools > Codec tester) -------------------
+// The data model persisted in codec_test.json and sent to the window. The
+// logic (fingerprint, merge, rollup) is in bluecaster_core::codec_test and
+// ui_model::view::codec_test; see crates/app/core/src/codec-tester-design.md.
+
+/// How thorough a codec-tester scan is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CodecScanMode {
+    /// L1 only: read the declared capabilities, attempt nothing.
+    Declared,
+    /// L1 plus a few representative L2 negotiation attempts.
+    Quick,
+    /// L1 plus the full L2 negotiation matrix.
+    Full,
+}
+
+/// How strong the evidence is that one codec/setting works for a device. A
+/// ladder: a later pass of a scan only ever raises a cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CodecVerdict {
+    /// Never looked at.
+    #[default]
+    Untested,
+    /// Advertised by the device's capabilities (L1), not yet attempted.
+    Declared,
+    /// Attempted (L2) but never configured/started.
+    Failed,
+    /// L2 succeeded: configured, QoS, enabled, SDUs flowing.
+    Negotiated,
+    /// L2 but the link proved unstable: it negotiated, then the stream dropped.
+    Unstable,
+    /// L3: the user confirmed the test signal sounded correct.
+    Heard,
+}
+
+/// The Streaming Audio Context a codec test streams a preset under. `Auto`
+/// keeps the context the preset implies (Game for the GMAP `_gr`/`_gs` and the
+/// vendor game presets, Media otherwise); the others force a specific context,
+/// so a device can be tested the way a real application would ask for it. Set
+/// per branch of the tester tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum CodecAudioContext {
+    /// The context typical for the preset's profile (the current behaviour).
+    #[default]
+    Auto,
+    Unspecified,
+    Conversational,
+    Media,
+    Game,
+}
+
+/// What the codec tester forces for a single manual test: one classic A2DP
+/// codec, or one LE Audio LC3 preset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum CodecTestTarget {
+    /// Classic A2DP codec, by key ("ldac", "aptxhd", ...).
+    Classic { codec: String },
+    /// LE Audio LC3 preset, by name ("48_6_2", ...); `mic` the microphone
+    /// (source) side, `game` the GMAP game-mode branch. `mic_preset` names the
+    /// source (microphone) preset of a duplex cell when the sink pairs with a
+    /// specific one (the sink×mic matrix); `None` keeps the automatic pairing
+    /// ([`game_mic_for`]). `audio_context` forces the Streaming Audio Context
+    /// the sink is streamed under (`Auto` keeps the preset's own).
+    Lc3 {
+        preset: String,
+        #[serde(default)]
+        mic: bool,
+        #[serde(default)]
+        game: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        mic_preset: Option<String>,
+        #[serde(default)]
+        audio_context: CodecAudioContext,
+    },
+    /// Classic/LE voice (call) codec, by key ("cvsd", "msbc", "lc3_swb"). The
+    /// test brings up the call link with the codec and plays the signal on the
+    /// downlink; the microphone (uplink) is opened but not judged.
+    Voice { codec: String },
+}
+
+/// One direction's full LC3 QoS for a manual ("build any variant") codec test:
+/// every value the stream plan would otherwise take from a named preset, so the
+/// tester can reproduce a reference device's negotiated settings exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CustomLc3Qos {
+    /// Sampling frequency in Hz (8000, 16000, 24000, 32000, 48000).
+    pub rate_hz: u32,
+    /// Frame duration in microseconds (7500 or 10000).
+    pub frame_us: u16,
+    /// Octets per codec frame and channel (sets the bitrate).
+    pub octets: u16,
+    /// Retransmission number.
+    pub rtn: u8,
+    /// Max transport latency in milliseconds.
+    pub max_transport_latency_ms: u16,
+    /// Presentation delay in microseconds.
+    pub presentation_delay_us: u32,
+}
+
+/// A manual codec test built field by field, outside the preset tree: a sink
+/// (render) direction, a microphone (source) direction, or both (a duplex), each
+/// with its full QoS, under one Audio Context. At least one direction is set; two
+/// make a conversational duplex. `suppress_classic` drops the device's classic
+/// A2DP link first, so a dual-mode headset streams only the LE Audio test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CustomLc3Test {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub sink: Option<CustomLc3Qos>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub mic: Option<CustomLc3Qos>,
+    #[serde(default)]
+    pub audio_context: CodecAudioContext,
+    #[serde(default)]
+    pub suppress_classic: bool,
+}
+
+/// One LC3 preset of the built-in catalogue with its full QoS, for the codec
+/// tester's manual panel: the filters narrow this list down to the matching
+/// ready-made presets, and the chosen one fills the QoS fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CodecPresetQos {
+    /// The BAP / GMAP name ("24_2_1", "48_4_gr", ...).
+    pub name: String,
+    pub rate_hz: u32,
+    pub frame_us: u16,
+    pub octets: u16,
+    pub rtn: u8,
+    pub max_transport_latency_ms: u16,
+    pub presentation_delay_us: u32,
+}
+
+/// The adapter a scan ran on: VID:PID, the chip's name and the Windows
+/// instance id (so two of the same model are told apart).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ScanAdapter {
+    pub vid: u16,
+    pub pid: u16,
+    /// Human name of the chip ("RTL8761BU (0x0bda:0x8771)").
+    pub chip: String,
+    pub instance_id: String,
+}
+
+/// One cell of the LC3 matrix: a preset with the microphone and game-mode
+/// axes, and the verdict reached for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CodecMatrixCell {
+    /// The BAP/LC3 preset name ("48_4_2") or the game preset ("game_48").
+    pub preset: String,
+    /// The microphone (source) was requested together with the sink.
+    pub mic: bool,
+    /// Game mode (the vendor low-latency codec) was requested.
+    pub game: bool,
+    /// The source (microphone) preset paired with the sink in a duplex cell of
+    /// the sink×mic matrix ("32_1_gs"); `None` for a sink-only cell or when the
+    /// microphone pairing was automatic. Part of the cell identity, so one sink
+    /// can hold several mic pairings as distinct cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub mic_preset: Option<String>,
+    /// The verdict reached for the sink (playback) direction.
+    pub verdict: CodecVerdict,
+    /// The microphone (source) direction's own verdict, for a duplex cell
+    /// (`mic` true): `None` when the microphone was never evaluated. The sink
+    /// keeps `verdict`; this tracks whether the source-ASE actually came up and
+    /// carried LC3 frames, so the two directions colour independently.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub mic_verdict: Option<CodecVerdict>,
+    /// When the forced codec did not take and the device played a *different*
+    /// one instead (verdict `Failed`), the codec/preset that actually streamed
+    /// ("32_2_2", or a classic codec's name) — shown after the verdict so the
+    /// result says what ran in its place. `None` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub played: Option<String>,
+}
+
+/// One classic (A2DP) codec's verdict in a scan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CodecClassicCell {
+    /// The codec key ("sbc", "aac", "aptx", "ldac", ...).
+    pub codec: String,
+    pub verdict: CodecVerdict,
+}
+
+/// One scan of a device on one adapter in one device state (fingerprint).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct CodecScan {
+    pub adapter: ScanAdapter,
+    /// A stable hash of the device's GATT UUIDs + declared PACS, hex. A
+    /// re-scan with the same (adapter, fingerprint) updates this scan in place.
+    pub fingerprint: String,
+    /// Manual label for the fingerprint; editing is a later feature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Unix time the scan was last written, milliseconds.
+    pub timestamp_ms: u64,
+    /// The LC3 preset × mic × game matrix.
+    #[serde(default)]
+    pub lc3: Vec<CodecMatrixCell>,
+    /// The classic A2DP codecs.
+    #[serde(default)]
+    pub classic: Vec<CodecClassicCell>,
+    /// The voice/call codecs ("cvsd", "msbc", "lc3_swb").
+    #[serde(default)]
+    pub voice: Vec<CodecClassicCell>,
+    /// The sink LC3 presets the device declared (L1).
+    #[serde(default)]
+    pub declared_sink_presets: Vec<String>,
+    /// The source (microphone) LC3 presets the device declared (L1).
+    #[serde(default)]
+    pub declared_source_presets: Vec<String>,
+}
+
+/// Every scan recorded for one device identity.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+pub struct DeviceScans {
+    /// The device's identity address, upper-case.
+    pub identity: String,
+    pub name: String,
+    #[serde(default)]
+    pub scans: Vec<CodecScan>,
+}
+
+/// The whole codec-tester store (codec_test.json), by identity address.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+pub struct CodecTestStore {
+    #[serde(default)]
+    pub devices: std::collections::BTreeMap<String, DeviceScans>,
+}
+
+/// A live microphone level (dBFS), the codec tester's quick signal meter. The
+/// microphone is up only while a duplex test holds it, so there is a reading
+/// only then.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+pub struct CodecMicLevel {
+    /// The latest frame's peak (dBFS; 0 = full scale, silence ≈ -120)
+    pub peak_dbfs: f32,
+    /// The latest frame's RMS (dBFS)
+    pub rms_dbfs: f32,
 }
 
 /// A crossfeed preset (issue #699): how much of each channel the other ear
@@ -2893,6 +3173,33 @@ impl HotkeyAction {
         }
     }
 
+    /// What it is called: the key of the text in app/lang
+    pub fn label_key(self) -> &'static str {
+        match self {
+            HotkeyAction::ConnectToggle => "ui.settings.key_connect_toggle",
+            HotkeyAction::Disconnect => "tray.disconnect",
+            HotkeyAction::NextDevice => "ui.settings.key_next_device",
+            HotkeyAction::VolumeUp => "ui.settings.key_volume_up",
+            HotkeyAction::VolumeDown => "ui.settings.key_volume_down",
+            HotkeyAction::MicMute => "ui.settings.key_mic_mute",
+            HotkeyAction::HeadsetMode => "ui.settings.key_headset_mode",
+            HotkeyAction::Resync => "ui.settings.resync_key",
+            HotkeyAction::EqToggle => "ui.settings.key_eq_toggle",
+            // As the volume mixer names its switch
+            HotkeyAction::MuteOutput => "capture.mute_output",
+            HotkeyAction::OpenWindow => "tray.open",
+            HotkeyAction::OpenFlyout => "ui.settings.key_open_flyout",
+            // As the tray menu names them
+            HotkeyAction::AdapterConnect => "tray.adapter_connect",
+            HotkeyAction::AdapterToWindows => "ui.adapter.restore_title",
+            HotkeyAction::NoiseCancellation => "ui.home.noise_cancellation",
+            HotkeyAction::NoiseTransparency => "ui.home.noise_transparency",
+            HotkeyAction::NoiseAdaptive => "ui.home.noise_adaptive",
+            HotkeyAction::NoiseCycle => "ui.settings.key_noise_cycle",
+            HotkeyAction::NoiseOff => "ui.home.noise_off",
+        }
+    }
+
     /// None for a key this version does not know (a newer one wrote it)
     pub fn from_name(name: &str) -> Option<HotkeyAction> {
         HotkeyAction::ALL.into_iter().find(|a| a.as_str() == name)
@@ -2974,6 +3281,15 @@ pub struct Settings {
     /// Off: the session ends and the adapter is released.
     #[serde(default = "yes")]
     pub auto_reconnect: bool,
+    /// Reset a stuck LE Audio device over classic Bluetooth, then retry LE
+    /// (on by default). Off: a device that stops answering over LE after a
+    /// failed stream is not kicked over classic.
+    #[serde(default = "yes")]
+    pub le_relink_via_classic: bool,
+    /// Codec tester: seconds a forced stream must stay up before the sweep
+    /// calls it stable; a drop within this window marks the preset Unstable.
+    #[serde(default = "codec_test_stability_secs")]
+    pub codec_test_stability_secs: u32,
     /// Developer mode: pages for headphones out of range after the quick
     /// attempts, "repeat" (`away_reconnect_count` of them), "unlimited" or
     /// "off", `away_reconnect_minutes` apart. Outside developer mode: about
@@ -3309,6 +3625,14 @@ pub struct Snapshot {
     /// has it. Names as in Settings.hotkeys.
     #[serde(default)]
     pub hotkeys_failed: Vec<String>,
+    /// Linux: the shortcut keys that the desktop holds, by the action's name
+    /// in Settings.hotkeys, each as the desktop writes the key it is on: the
+    /// user may have chosen another one there. None: the desktop has no
+    /// shortcut keys for applications. It can come and go while the core
+    /// runs. None on the other systems, too.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub desktop_keys: Option<std::collections::BTreeMap<String, String>>,
     /// Linux: the desktop shows the core's tray icon now. It can come and go
     /// while the core runs. False on the other systems, where the window
     /// knows without being told.
@@ -4229,6 +4553,9 @@ pub enum Event {
     RateTest(Option<RateTestState>),
     /// The shortcut keys were registered again (state, hotkeys_failed)
     HotkeysFailed(Vec<String>),
+    /// Linux: the shortcut keys that the desktop holds changed (state,
+    /// desktop_keys)
+    DesktopKeys(Option<std::collections::BTreeMap<String, String>>),
     /// Linux: the desktop shows the core's tray icon, or no longer does
     /// (state, tray)
     Tray(bool),
@@ -5073,6 +5400,11 @@ pub enum Method {
     /// recording device, no `capture_name`
     #[serde(rename = "audio.input_devices")]
     AudioInputDevices,
+    /// -> AudioDevice or null: the microphone BlueCaster adds to the system
+    /// (Linux), which a profile's `mic_device_id` can name. It is no output
+    /// device, so audio.devices does not list it.
+    #[serde(rename = "audio.own_microphone")]
+    AudioOwnMicrophone,
     /// -> AudioApp[]
     #[serde(rename = "audio.apps")]
     AudioApps,
@@ -5525,6 +5857,10 @@ pub enum Method {
     /// running in the tray" balloon the first time
     #[serde(rename = "app.hidden_to_tray")]
     AppHiddenToTray,
+    /// The user answered the window's question about a new version (Later,
+    /// or the update itself): no notification about `version` any more
+    #[serde(rename = "app.update_later")]
+    AppUpdateLater { version: String },
     /// Ends the core (streaming stops)
     #[serde(rename = "app.quit")]
     AppQuit,
@@ -5545,6 +5881,101 @@ pub enum Method {
     /// administrator), and the call's own.
     #[serde(rename = "app.run_as_admin")]
     AppRunAsAdmin { call: Box<Method> },
+    /// Codec tester (developer mode): the whole codec_test.json store.
+    /// -> CodecTestStore
+    #[serde(rename = "codec_test.store")]
+    CodecTestStore,
+    /// Codec tester: scan `device` (an identity address) on the active
+    /// adapter at `mode`, record the result and return the device's updated
+    /// scans. -> DeviceScans
+    #[serde(rename = "codec_test.scan")]
+    CodecTestScan { device: String, mode: CodecScanMode },
+    /// Codec tester, L2: force `device` to stream one codec/preset as a
+    /// transient stream (no saved profile touched, Windows default device left
+    /// alone), so a following scan records whether it negotiated. -> null
+    #[serde(rename = "codec_test.force")]
+    CodecTestForce { device: String, target: CodecTestTarget },
+    /// Codec tester: like `codec_test.force`, but with a fully hand-built LC3 QoS
+    /// (the manual panel, outside the preset tree) instead of a named preset, so
+    /// a sink and/or microphone direction streams at exactly the given rate,
+    /// frame, octets, RTN, transport latency and presentation delay. -> null
+    #[serde(rename = "codec_test.force_custom")]
+    CodecTestForceCustom { device: String, test: CustomLc3Test },
+    /// Codec tester: the built-in LC3 preset catalogue with full QoS, for the
+    /// manual panel's filters and preset picker. -> Vec<CodecPresetQos>
+    #[serde(rename = "codec_test.preset_catalogue")]
+    CodecPresetCatalogue,
+    /// Codec tester: record a manual verdict for one target of `device` (the
+    /// user's own "works" / "doesn't work" judgement from the tree's right-click
+    /// menu). Sets the cell in the device's most recent scan. -> DeviceScans
+    #[serde(rename = "codec_test.mark")]
+    CodecTestMark {
+        device: String,
+        target: CodecTestTarget,
+        verdict: CodecVerdict,
+        /// The codec/preset that actually streamed when the forced one did not
+        /// take (verdict `Failed` from a wrong-codec outcome); `None` otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        played: Option<String>,
+        /// A duplex (sink×mic) leaf whose two directions ended differently: the
+        /// microphone's own verdict, set apart from the sink's `verdict`. Used
+        /// when the sink (render) came up but the microphone did not — `verdict`
+        /// records the working sink, `mic_verdict` the failed microphone — so the
+        /// leaf reads "sound works, mic does not" instead of a single rollup.
+        /// `None` keeps the old behaviour: a duplex mark sets both directions to
+        /// `verdict`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mic_verdict: Option<CodecVerdict>,
+    },
+    /// Codec tester: reset `device`'s recorded verdicts before a fresh run, so
+    /// the next run measures from scratch (a plain run only raises). Every LC3
+    /// cell drops to `Declared` when the preset is advertised, else `Untested`;
+    /// every classic cell drops to `Declared` (classic cells come from the
+    /// declared codec list). `targets` None resets the whole device; `Some`
+    /// resets only those cells (one branch of the tree), leaving the rest.
+    /// -> DeviceScans
+    #[serde(rename = "codec_test.reset")]
+    CodecTestReset {
+        device: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        targets: Option<Vec<CodecTestTarget>>,
+    },
+    /// Codec tester, L3: mark one configuration heard-OK (the user confirmed
+    /// the test signal) for `device`. `codec` set marks a classic codec,
+    /// else the LC3 cell (`preset`/`mic`/`game`). -> DeviceScans
+    #[serde(rename = "codec_test.heard")]
+    CodecTestHeard {
+        device: String,
+        #[ts(optional = nullable)]
+        #[serde(default)]
+        codec: Option<String>,
+        #[serde(default)]
+        preset: String,
+        #[serde(default)]
+        mic: bool,
+        #[serde(default)]
+        game: bool,
+    },
+    /// Codec tester, L3: play (on) or stop (off) a short test signal to the
+    /// streaming headphones so the user can confirm the sound, capped at half
+    /// volume. Reuses the test-tone playback. -> bool (playing). Errors when
+    /// nothing is streaming.
+    #[serde(rename = "codec_test.signal")]
+    CodecTestSignal { on: bool },
+    /// Codec tester, L3: the live microphone level, for a quick signal meter.
+    /// The microphone is up only while a duplex test holds it. -> CodecMicLevel
+    /// | null (null: no microphone path running).
+    #[serde(rename = "codec_test.mic_level")]
+    CodecTestMicLevel,
+    /// Codec tester, L3: route the test microphone to this Windows output
+    /// device (another sound card), applied on the next forced duplex. None (or
+    /// empty) clears it — the microphone then routes the normal way (the
+    /// device's own mic output, or a throwaway WAV). -> null
+    #[serde(rename = "codec_test.mic_output")]
+    CodecTestMicOutput {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -7304,6 +7735,12 @@ mod tests {
                 channel_shift_us: -300,
                 channel_balance_mdb: 1500,
                 mono: true,
+                mic_preset: "16_2_1".into(),
+                mic_frame_us: 10000,
+                mic_octets: 40,
+                rate_hz: 48000,
+                transport_ms: 20,
+                mic_rate_hz: 16000,
             }),
             ..info
         };
@@ -7365,6 +7802,7 @@ mod tests {
             rate_test: None,
             service_mode: false,
             hotkeys_failed: Vec::new(),
+            desktop_keys: None,
             tray_menu: None,
             tray: false,
             codec_catalogue: vec![CodecCard { id: "sbc".into(), ..Default::default() }],

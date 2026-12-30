@@ -524,6 +524,12 @@ pub enum IdleListen {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServiceEvent {
+    /// The adapter a stack runs on was at another place before (instance
+    /// IDs): its Bluetooth address told
+    AdapterMoved {
+        from: String,
+        to: String,
+    },
     State(StreamState, Msg),
     StreamInfo(StreamInfo),
     /// The headphones reported their volume (0..127)
@@ -709,13 +715,13 @@ fn le_config(le_on: bool, cli: Option<&LeCliOptions>, opts: &ServiceOptions) -> 
 /// The lock behind [`Service::settings_tx`]: one thread at a time, which
 /// may enter again
 #[derive(Default)]
-pub(crate) struct SettingsTx {
+pub struct SettingsTx {
     owner: Mutex<Option<(std::thread::ThreadId, usize)>>,
     free: Condvar,
 }
 
 impl SettingsTx {
-    pub(crate) fn enter(&self) -> SettingsTxGuard<'_> {
+    pub fn enter(&self) -> SettingsTxGuard<'_> {
         let me = std::thread::current().id();
         let mut owner = self.owner.lock().unwrap_or_else(|e| e.into_inner());
         loop {
@@ -1796,7 +1802,7 @@ impl Inner {
                         crate::silent_adapter::answered(&id);
                     }
                     let s = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                    h.set_media_keys(s.media_keys);
+                    h.set_media_keys(s.media_keys());
                     h.set_afh_policy(self.opts.afh.as_deref().unwrap_or(afh_policy(&s)));
                     self.le_active.store(le_on, Ordering::Release);
                     self.asha_active.store(asha_on, Ordering::Release);
@@ -1915,6 +1921,7 @@ impl Inner {
             // back (issue #427: the first read is the ROM code's)
             let dir = self.opts.config_dir.clone();
             let host = host.clone();
+            let events = self.events.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let _ = std::thread::Builder::new().name("adapter-address".into()).spawn(move || {
                 let adapter = Which { vid, pid, instance_id: &instance };
                 let mut address: Option<String> = None;
@@ -1922,8 +1929,10 @@ impl Inner {
                     if address.is_none()
                         && let Some(a) = host.local_address()
                     {
-                        if !instance.is_empty() {
-                            crate::adapter::save_address(&dir, adapter, &a);
+                        if !instance.is_empty()
+                            && let Some(from) = crate::adapter::save_address(&dir, adapter, &a)
+                        {
+                            let _ = events.send(ServiceEvent::AdapterMoved { from, to: instance.clone() });
                         }
                         crate::adapter::save_le_audio(&dir, adapter, Some(&a), capable);
                         crate::adapter::save_loaded_firmware(&dir, adapter, Some(&a), &firmware);
@@ -2296,7 +2305,7 @@ impl Inner {
     /// Whether the headphones' buttons act as media keys (one setting for
     /// every device, issue #86)
     pub fn media_keys(&self) -> bool {
-        self.settings.lock().unwrap_or_else(|e| e.into_inner()).media_keys
+        self.settings.lock().unwrap_or_else(|e| e.into_inner()).media_keys()
     }
 
     pub fn auto_reconnect(&self) -> bool {
@@ -2313,6 +2322,12 @@ impl Inner {
     /// reconnecting is on, for this device too
     pub fn reconnects(&self, addr: [u8; 6]) -> bool {
         self.auto_reconnect() && self.auto_connects(addr)
+    }
+
+    /// Reset a stuck LE Audio device over classic Bluetooth, then retry LE
+    /// ([`Settings::relinks_via_classic`], developer mode)
+    pub fn relink_via_classic(&self) -> bool {
+        self.settings.lock().unwrap_or_else(|e| e.into_inner()).relinks_via_classic()
     }
 
     /// The pages for headphones out of range ([`Settings::away_reconnect`])
@@ -3344,7 +3359,7 @@ impl Service {
     pub fn set_settings(&self, settings: Settings) {
         tracing::debug!(
             "settings applied: media keys {}, volume sync {}, afh {:?}, LE {}, debug mode {}",
-            settings.media_keys,
+            settings.media_keys(),
             settings.volume_sync,
             settings.afh,
             settings.le_audio(),
@@ -3352,7 +3367,7 @@ impl Service {
         );
         apply_dev_overrides(&settings);
         crate::adapter_way::set(&settings.adapter_way, &self.inner.opts.config_dir);
-        let media_keys = settings.media_keys;
+        let media_keys = settings.media_keys();
         let afh = self.inner.opts.afh.clone().unwrap_or_else(|| afh_policy(&settings).to_owned());
         let old = std::mem::replace(&mut *self.inner.settings.lock().unwrap_or_else(|e| e.into_inner()), settings);
         let (new_le, new_asha, sharing_changed, sink_off, le_sink_off) = {
@@ -3365,6 +3380,10 @@ impl Service {
                 old.le_audio_sink() && !s.le_audio_sink(),
             )
         };
+        // The user is at the window now, and expects the question
+        if media_keys && !old.media_keys() && !self.inner.opts.emulated() {
+            session_host::media::ask_for_media_keys();
+        }
         // The A2DP sink tool ends with developer mode or its feature
         if sink_off && self.inner.sink.on() {
             tracing::info!("A2DP sink turned off in the settings: the tool stops");
@@ -3629,6 +3648,24 @@ impl Service {
 
     pub fn le_stream(&self) -> Option<crate::le_stream::LeStreamDetails> {
         self.inner.le_stream.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Hearing aids are the device of the running session, not one beside an
+    /// A2DP stream
+    fn plays_to_hearing_aids(&self) -> bool {
+        let asha = self.last_request.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|r| r.asha);
+        self.is_running() && asha == Some(crate::stream::AshaRequest::Device)
+    }
+
+    /// Asks the device that plays for this volume (0 to 127): with AVRCP, or
+    /// over Bluetooth LE for LE Audio headphones (issue #86) and hearing aids
+    pub fn request_volume(&self, level: u8) {
+        let Some(host) = self.host() else { return };
+        let level = level.min(127);
+        let over_le = self.le_stream().is_some() || self.plays_to_hearing_aids();
+        if !(over_le && host.le_request_volume(level)) {
+            host.request_volume(level);
+        }
     }
 
     /// A device scan runs
@@ -4272,6 +4309,7 @@ impl Service {
                 }
                 bt_store::le_sets::forget(&pairing, addr);
             }
+            bt_store::asha_pairs::forget(&crate::paths::pairing_dir(dir), addr);
             return;
         }
         // A running stack holds the keys in memory and writes them in full
@@ -4459,6 +4497,27 @@ impl Service {
     /// same thread may take it again.
     pub fn settings_tx(&self) -> SettingsTxGuard<'_> {
         self.inner.settings_tx.enter()
+    }
+
+    /// The settings follow an adapter to another place
+    /// ([`Settings::move_adapter`]): saved and applied. A stack that runs
+    /// goes on. False: they named no such adapter.
+    pub fn adapter_moved(&self, from: &str, to: &str) -> bool {
+        let _tx = self.settings_tx();
+        let mut s = self.settings();
+        if !s.move_adapter(from, to) {
+            return false;
+        }
+        tracing::info!("adapter: a chosen one is on another USB port, the settings follow it");
+        if let Err(e) = s.save(&self.inner.opts.config_dir) {
+            tracing::warn!("cannot save the settings: {e}");
+        }
+        self.set_settings(s);
+        let mut asked = self.inner.host_adapter.lock().unwrap_or_else(|e| e.into_inner());
+        if asked.eq_ignore_ascii_case(from) {
+            *asked = to.to_owned();
+        }
+        true
     }
 
     pub fn settings(&self) -> Settings {
@@ -4992,6 +5051,22 @@ impl Service {
 
     pub fn saved_volumes(&self) -> BTreeMap<String, i32> {
         self.settings().saved_volumes
+    }
+}
+
+/// For the tests of the programs built on this crate
+#[cfg(feature = "test-support")]
+impl Service {
+    /// As if a session streamed `req` and were in `state`: none runs
+    pub fn pretend_stream(&self, req: StreamRequest, state: StreamState) {
+        *self.last_request.lock().unwrap_or_else(|e| e.into_inner()) = Some(req);
+        *self.inner.state.lock().unwrap_or_else(|e| e.into_inner()) = state;
+        self.inner.running.store(true, Ordering::Release);
+    }
+
+    /// The source the session was asked to change to, as it would take it
+    pub fn asked_source(&self) -> Option<SourceRequest> {
+        self.inner.take_source_change()
     }
 }
 
@@ -5698,6 +5773,21 @@ mod tests {
     }
 
     #[test]
+    fn the_volume_goes_to_hearing_aids_only_while_they_are_the_device() {
+        use crate::stream::AshaRequest;
+        let s = service();
+        let with = |asha| Some(StreamRequest { asha, ..request() });
+        *s.last_request.lock().unwrap() = with(Some(AshaRequest::Device));
+        assert!(!s.plays_to_hearing_aids(), "no session");
+        s.inner.running.store(true, Ordering::Release);
+        assert!(s.plays_to_hearing_aids());
+        *s.last_request.lock().unwrap() = with(Some(AshaRequest::Beside { aid: [1; 6], delay_ms: 0, volume: -20 }));
+        assert!(!s.plays_to_hearing_aids());
+        *s.last_request.lock().unwrap() = with(None);
+        assert!(!s.plays_to_hearing_aids());
+    }
+
+    #[test]
     fn a_source_changes_in_place_only_on_a_running_a2dp_stream() {
         let s = service();
         let tone = || SourceRequest::TestTone;
@@ -5785,6 +5875,12 @@ mod tests {
             summary: String::new(),
             presentation_delay_us: 13_000,
             codec_delay_us: 0,
+            mic_preset: String::new(),
+            mic_frame_us: 0,
+            mic_octets: 0,
+            rate_hz: 0,
+            transport_ms: 0,
+            mic_rate_hz: 0,
         };
         let le = crate::le_request::LeRequest { preferred_preset: Some("game_48".into()), ..Default::default() };
         *s.last_request.lock().unwrap() = Some(StreamRequest { le: Some(le.clone()), ..request() });
@@ -5834,6 +5930,12 @@ mod tests {
             summary: String::new(),
             presentation_delay_us: 40_000,
             codec_delay_us: 12_500,
+            mic_preset: String::new(),
+            mic_frame_us: 0,
+            mic_octets: 0,
+            rate_hz: 0,
+            transport_ms: 0,
+            mic_rate_hz: 0,
         };
         // No session
         *s.last_request.lock().unwrap() = Some(StreamRequest { le: Some(mic.clone()), ..request() });

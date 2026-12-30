@@ -404,7 +404,8 @@ On Linux, the following is different from Windows:
 - **Updates:** BlueCaster tells you about new versions but cannot install them. Download the new packages from the release page, or build them if there are none for your system. Then [install the packages](setup#linux-package).
 - **Settings folder:** BlueCaster keeps its settings in `~/.config/bluecaster`.
 - **Drivers:** Linux needs no driver, so BlueCaster has no driver buttons and cannot import pairings from Windows.
-- **Not available yet:** Shortcut keys, and using the headphones' microphone from the window. To use the microphone, run BlueCaster from the [command line](setup#linux-microphone).
+- **Microphone:** Choose **BlueCaster Microphone** as the microphone in your app. The headphones' microphone turns on only while an app is recording. BlueCaster needs [direct access to the adapter](setup#linux-microphone).
+- **Shortcut keys:** Your desktop must let apps register shortcuts, as current versions of GNOME and KDE Plasma do. On other desktops, **Settings** has no **Shortcuts** tab. Use Super instead of Win. Your desktop may ask you to confirm the shortcuts. You can also change them in your desktop's settings.
 
 ## macOS (Experimental) {#macos}
 
@@ -418,12 +419,12 @@ On a Mac, the following is different from Windows:
 - **Settings:** You can also choose **BlueCaster > Settings…** in the menu bar or press Cmd+, (comma).
 - **Shortcut keys:** Use Control, Option and Command instead of Ctrl, Alt and Win.
 - **Notifications:** macOS asks for your permission the first time BlueCaster needs to show a notification. If you do not allow notifications, the notification options do not appear in **Settings**. You can change your choice in **System Settings > Notifications**.
-- **Output Source:** Choose **System default**, a sound device or a virtual device. BlueCaster cannot send the sound of a single app, or of an output device that also has a microphone, such as a USB headset.
+- **Output Source:** Choose **System default**, a sound device, a virtual device or an app. An app appears in the list once it has played sound. For Safari, choose **com.apple.WebKit.GPU** while a web page is playing sound. Sending the sound of an app, or of an output device that also has a microphone (such as a USB headset), has not been tested on a Mac yet.
 - **Volume:** **Windows Volume Sync** is called **System Volume Sync**.
 - **Updates:** BlueCaster tells you about new versions but cannot install them. Download the new version from the release page, or [build it](building#macos) if there is none for macOS. Then replace the app.
 - **Settings folder:** BlueCaster keeps its settings in `~/Library/Application Support/BlueCaster`.
 - **Drivers:** macOS needs no driver, so BlueCaster has no driver buttons and cannot import pairings from Windows.
-- **Not available yet:** Sending the sound of a single app, and the headphones' play/pause and track buttons.
+- **Headphone buttons:** To control playback with the headphones' play/pause and track buttons, turn on **Developer > Features > Control playback with the audio device's buttons** in developer mode. This has not been tested on a Mac yet.
 
 ## Settings Folder {#settings-folder}
 
