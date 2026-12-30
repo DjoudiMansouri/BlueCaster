@@ -752,4 +752,27 @@ mod tests {
         assert!(stored(public, &given(Some([9; 16]))).contains("dropped"));
         assert_eq!(now(), None);
     }
+
+    mod fuzz {
+        use proptest::collection::vec;
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+            /// Any record of the file; one that is taken is written the same
+            #[test]
+            fn any_record(v in vec(prop_oneof![2 => 0u8..2, 1 => any::<u8>()], 0..100)) {
+                if let Some((sequence, bond)) = decode(&v) {
+                    prop_assert_eq!(decode(&encode(sequence, &bond)), Some((sequence, bond)));
+                }
+                if let Some((hash, configs)) = decode_configs(&v) {
+                    let again = encode_configs(&[7; 6], &hash, &configs);
+                    prop_assert_eq!(decode_configs(&again), Some((hash, configs)));
+                }
+            }
+        }
+    }
 }
