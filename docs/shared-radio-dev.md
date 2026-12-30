@@ -107,8 +107,13 @@ No other process or runtime takes part, apart from usbip-win2.
   broker pauses the scan and has the adapter connect to the address it just heard. If
   that takes longer than 10 seconds (`ATTEMPT_MAX`), the broker cancels it and scans
   again. Windows sees one connection attempt.
-- **Repeated reset.** If BlueCaster's own stack repeats its HCI Reset, the broker sends the repeat to the
-  adapter at once.
+- **Commands without an answer.** The broker sends the adapter only one command
+  at a time, whether it comes from Windows or BlueCaster.
+  - If an adapter does not answer a command within 3 seconds, the broker logs a warning and
+    sends the next one. If the unanswered command came from Windows,
+    Windows gets an error.
+  - If BlueCaster's own stack repeats its HCI Reset, the broker sends the repeat to the
+    adapter at once.
 
 ### Status
 

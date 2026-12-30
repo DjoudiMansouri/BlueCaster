@@ -43,6 +43,12 @@ pub(crate) const MAX_LINKS: usize = 3;
 const RSSI_EVERY: Duration = Duration::from_secs(2);
 /// "Unspecified Error": the adapter never carried out Windows' command
 const UNSPECIFIED: u8 = 0x1F;
+/// The adapter answers a command within milliseconds. One it leaves
+/// unanswered must not hold up what waits behind it for longer than this
+const ANSWER_MAX: Duration = Duration::from_secs(3);
+/// This host gave up its command and sends the next one: BlueCaster's own
+/// stack does so after 1.5 s, for a command nothing depends on
+const HOST_GAVE_UP: Duration = Duration::from_millis(1400);
 /// Commands waiting for the controller at most
 const QUEUE_MAX: usize = 128;
 
@@ -82,6 +88,12 @@ const ASYNC_COMMANDS: [u16; 15] = [
     0x0406, 0x040F, 0x0411, 0x0413, 0x041B, 0x041C, 0x041D, 0x041F, 0x0803, 0x0804, 0x0807, 0x2013, 0x2016, 0x2019,
     0x2032,
 ];
+
+/// The other commands that go to the adapter for Windows and are answered
+/// with Command Status: Inquiry, Create Connection, Accept and Reject
+/// Connection Request, Remote Name Request, Setup, Accept and Reject
+/// Synchronous Connection, Switch Role
+const ANSWERED_BY_STATUS: [u16; 9] = [0x0401, 0x0405, 0x0409, 0x040A, 0x0419, 0x0428, 0x0429, 0x042A, 0x080B];
 
 /// The LE events of Windows' links this host's stack may leave off: Read
 /// Remote Features Complete, Data Length Change, PHY Update Complete
@@ -285,6 +297,10 @@ pub(crate) struct Broker {
     clock: Clock,
     cmdq: VecDeque<(Origin, Vec<u8>)>,
     inflight: Option<(Origin, u16)>,
+    /// When the last command went to the controller
+    sent: Instant,
+    /// Commands given up, whose answers may still come
+    given_up: Vec<(Origin, u16)>,
     /// Commands the controller takes now
     slots: u8,
     /// Windows' LE connection, and the adapter's attempt at it ([`le`])
@@ -319,6 +335,8 @@ impl Broker {
         }
         Broker {
             peers: list,
+            sent: clock(),
+            given_up: Vec::new(),
             clock,
             cmdq: VecDeque::new(),
             inflight: None,
@@ -402,14 +420,61 @@ impl Broker {
         }
         let Some((origin, packet)) = self.cmdq.pop_front() else { return };
         self.inflight = Some((origin, u16_at(&packet, 1)));
+        self.sent = (self.clock)();
         self.slots -= 1;
         io.physical(&packet);
+    }
+
+    /// The commands of both hosts wait for one the adapter does not answer:
+    /// they go on without its answer. `next`: this host sends a command now
+    fn give_up_unanswered(&mut self, io: &mut dyn Io, next: bool) {
+        let waited = (self.clock)().saturating_duration_since(self.sent);
+        let Some((origin, op)) = self.inflight else {
+            // It said that it takes no command, and not that it does again
+            if self.slots == 0 && !self.cmdq.is_empty() && waited >= ANSWER_MAX {
+                self.slots = 1;
+                self.pump(io);
+            }
+            return;
+        };
+        let host = origin == Origin::Primary;
+        let over = if host && next {
+            waited >= HOST_GAVE_UP
+        } else {
+            // This host may load firmware until the adapter is ready
+            waited >= ANSWER_MAX && (!host || self.audio_ready)
+        };
+        // A host repeats its reset itself
+        if !over || op == OP_RESET {
+            return;
+        }
+        tracing::warn!(target: "shared_radio", "the adapter left command {op:04x} unanswered");
+        io.decided("command given up: no answer");
+        self.given_up.retain(|g| g.1 != op);
+        self.given_up.push((origin, op));
+        self.slots = self.slots.max(1);
+        if host {
+            // It has a timeout of its own
+            self.inflight = None;
+            self.pump(io);
+        } else {
+            let answered = is_create(op) || ANSWERED_BY_STATUS.contains(&op) || ASYNC_COMMANDS.contains(&op);
+            let answer = if answered { status_event(op, UNSPECIFIED) } else { complete(op, UNSPECIFIED) };
+            self.answered(io, origin, &answer);
+        }
+    }
+
+    /// The late answer of a command given up: true when nobody waits for it
+    fn late_answer(&mut self, op: u16) -> bool {
+        let Some(i) = self.given_up.iter().position(|g| g.1 == op) else { return false };
+        self.given_up.remove(i).0 != Origin::Primary
     }
 
     /// This host resets the adapter: what waits for it is void, and Windows
     /// hears so. Returns whether the reset repeats one that has no answer yet
     fn void_commands(&mut self, io: &mut dyn Io) -> bool {
         let is_reset = |origin: Origin, op: u16| origin == Origin::Primary && op == OP_RESET;
+        self.given_up.clear();
         let mut repeated = self.inflight.is_some_and(|(origin, op)| is_reset(origin, op));
         for (origin, packet) in std::mem::take(&mut self.cmdq) {
             let op = u16_at(&packet, 1);
@@ -447,6 +512,7 @@ impl Broker {
             self.refuse_unsent(io, op);
         }
         self.inflight = Some((Origin::Primary, OP_RESET));
+        self.sent = (self.clock)();
         self.slots = 0;
         io.physical(packet);
     }
@@ -456,6 +522,7 @@ impl Broker {
     pub(crate) fn primary_packet(&mut self, io: &mut dyn Io, packet: &[u8]) -> bool {
         match packet.first() {
             Some(&CMD) => {
+                self.give_up_unanswered(io, true);
                 let op = u16_at(packet, 1);
                 if LINK_COMMANDS.contains(&op) && self.not_ours(u16_at(packet, 4)) {
                     io.primary(&if ASYNC_COMMANDS.contains(&op) { status_event(op, 0x02) } else { complete(op, 0x02) });
@@ -666,6 +733,7 @@ impl Broker {
     /// Now and then (once a second): read the links' RSSI
     pub(crate) fn tick(&mut self, io: &mut dyn Io) {
         let now = (self.clock)();
+        self.give_up_unanswered(io, false);
         self.classic_step(io);
         self.le_step(io, now);
         for i in 0..self.peers.len() {
@@ -756,7 +824,9 @@ impl Broker {
             return;
         }
         let ev = packet[1];
-        if (ev == 0x0E || ev == 0x0F) && packet.len() >= 7 && self.command_answer(io, packet) {
+        // An answer to no command has no status
+        let no_command = ev == 0x0E && packet.len() == 6 && u16_at(packet, 4) == 0;
+        if (((ev == 0x0E || ev == 0x0F) && packet.len() >= 7) || no_command) && self.command_answer(io, packet) {
             return;
         }
         if ev == 0x13 && packet.len() >= 4 && packet.len() == 4 + packet[3] as usize * 4 {
@@ -824,10 +894,23 @@ impl Broker {
         let complete_ev = packet[1] == 0x0E;
         let op = u16_at(packet, if complete_ev { 4 } else { 5 });
         self.slots = packet[if complete_ev { 3 } else { 4 }];
-        let Some((origin, inflight_op)) = self.inflight else { return false };
-        if inflight_op != op {
-            return false;
+        match self.inflight {
+            Some((origin, sent)) if sent == op => self.answered(io, origin, packet),
+            _ => {
+                // Of a command given up, or of none: the adapter says how
+                // many it takes now
+                let late = self.late_answer(op);
+                self.pump(io);
+                return late;
+            }
         }
+        true
+    }
+
+    /// The command in flight, of `origin`, has its answer
+    fn answered(&mut self, io: &mut dyn Io, origin: Origin, packet: &[u8]) {
+        let complete_ev = packet[1] == 0x0E;
+        let op = u16_at(packet, if complete_ev { 4 } else { 5 });
         self.inflight = None;
         let status = packet[if complete_ev { 6 } else { 3 }];
         let mut out = std::borrow::Cow::Borrowed(packet);
@@ -899,7 +982,6 @@ impl Broker {
             _ => {}
         }
         self.pump(io);
-        true
     }
 
     /// LE Meta: true when it was Windows' (or the broker's)
@@ -1275,6 +1357,88 @@ mod tests {
         r.controller(&complete(OP_LE_SCAN_ENABLE, 0));
         r.controller(&complete(OP_RESET, 0));
         assert_eq!(r.io.phy[1..], [cmd(OP_RESET, &[])]);
+    }
+
+    #[test]
+    fn an_unanswered_command_does_not_stop_the_others() {
+        let mut r = one_peer();
+        r.b.peers[0].handle = Some(0x40);
+        let (read, disconnect) = (cmd(OP_READ_RSSI, &[0x40, 0]), cmd(OP_DISCONNECT, &[0x40, 0, 0x13]));
+        // The broker's own, Windows' and this host's
+        r.b.tick(&mut r.io);
+        r.guest(&read);
+        r.primary(&cmd(0x0C14, &[]));
+        r.guest(&disconnect);
+        r.advance(2000);
+        r.b.tick(&mut r.io);
+        assert_eq!(r.io.phy, vec![read.clone()]);
+        r.advance(1000);
+        r.b.tick(&mut r.io);
+        assert_eq!(r.io.phy, vec![read.clone(); 2]);
+        assert!(r.told().is_empty());
+        r.advance(3000);
+        r.b.tick(&mut r.io);
+        assert_eq!(r.told(), vec![complete(OP_READ_RSSI, UNSPECIFIED)]);
+        assert_eq!(r.io.phy.last(), Some(&cmd(0x0C14, &[])));
+        r.advance(3000);
+        r.b.tick(&mut r.io);
+        assert_eq!(r.io.phy.last(), Some(&disconnect));
+        // This host waits for its answer itself
+        assert!(r.io.primary.is_empty());
+        // Late ones: Windows had its answer, and this host gets its own
+        r.controller(&complete_with(OP_READ_RSSI, &[0, 0x40, 0, 0xC4]));
+        r.controller(&complete(0x0C14, 0));
+        assert!(r.told().is_empty());
+        assert_eq!(r.io.primary, vec![complete(0x0C14, 0)]);
+        r.controller(&status_event(OP_DISCONNECT, 0));
+        assert_eq!(r.told(), vec![status_event(OP_DISCONNECT, 0)]);
+    }
+
+    /// Its own stack does not wait 3 s for a command nothing depends on, and
+    /// the adapter gets no other command while it loads firmware
+    #[test]
+    fn this_host_gives_up_its_own_command() {
+        let mut r = one_peer();
+        r.b.audio_ready = false;
+        r.primary(&cmd(0xFC20, &[]));
+        r.b.queue(&mut r.io, Origin::Internal, cmd(0x0C2F, &[1]));
+        r.advance(60_000);
+        r.b.tick(&mut r.io);
+        assert_eq!(r.io.phy.len(), 1);
+        r.controller(&complete(0xFC20, 0));
+        r.controller(&complete(0x0C2F, 0));
+        r.primary(&cmd(0x1408, &[1, 0, 0]));
+        r.advance(1000);
+        r.primary(&cmd(0x0C14, &[]));
+        assert_eq!(r.io.phy.len(), 3);
+        r.advance(500);
+        r.primary(&cmd(0x1001, &[]));
+        assert_eq!(r.io.phy[3..], [cmd(0x0C14, &[])]);
+        r.controller(&complete(0x0C14, 0));
+        assert_eq!(r.io.phy[4..], [cmd(0x1001, &[])]);
+    }
+
+    /// An adapter that is busy says so, and tells later that it takes
+    /// commands again, with an answer to no command
+    #[test]
+    fn commands_go_on_when_the_adapter_takes_them_again() {
+        let mut r = one_peer();
+        let busy = |op: u16| [&[EVENT, 0x0E, 4, 0], &op.to_le_bytes()[..], &[0]].concat();
+        let ready = [EVENT, 0x0E, 3, 1, 0, 0];
+        for op in [0x0C14, 0x1001, 0x1002] {
+            r.primary(&cmd(op, &[]));
+        }
+        r.controller(&busy(0x0C14));
+        assert_eq!(r.io.phy.len(), 1);
+        r.controller(&ready);
+        assert_eq!(r.io.phy.len(), 2);
+        // Or it does not tell
+        r.controller(&busy(0x1001));
+        r.b.tick(&mut r.io);
+        assert_eq!(r.io.phy.len(), 2);
+        r.advance(3000);
+        r.b.tick(&mut r.io);
+        assert_eq!(r.io.phy.len(), 3);
     }
 
     #[test]
