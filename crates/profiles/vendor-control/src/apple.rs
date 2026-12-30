@@ -356,8 +356,11 @@ impl Buds {
                     model.as_deref().unwrap_or("not given"),
                     if known.is_some() { "known" } else { "not known, its modes as they answer" }
                 );
-                // A mode already reported outweighs a table that says none
+                // A mode already reported outweighs a table without it
                 match known {
+                    Some(Modes::Basic) if self.status.noise == Some(NoiseMode::Adaptive) => {
+                        self.modes = Modes::WithAdaptive;
+                    }
                     Some(m) if !(m == Modes::None && self.status.noise.is_some()) => self.modes = m,
                     Some(_) => {}
                     None if self.modes == Modes::Waiting => self.modes = Modes::Probe,
@@ -811,6 +814,17 @@ mod tests {
         assert!(!b.status.noise_modes.is_empty());
         // No model in it
         assert_eq!(model_number(&hex("01 02")), None);
+    }
+
+    /// The mode in force was missing from the modes
+    /// offered
+    #[test]
+    fn adaptive_reported_before_a_model_without_it() {
+        let mut buds = Buds::new();
+        buds.on_packet(&noise_setting(NoiseMode::Adaptive));
+        buds.on_packet(&info("A2084"));
+        assert_eq!(buds.status.noise, Some(NoiseMode::Adaptive));
+        assert!(buds.status.noise_modes.contains(&NoiseMode::Adaptive));
     }
 
     #[test]
