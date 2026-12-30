@@ -68,39 +68,27 @@ pub enum HostEvent {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Status {
-    /// Looking for the core's pipe (also while it starts)
+    /// Looking for the core's pipe, or waiting for its first snapshot (it
+    /// starts)
     Connecting,
-    Connected {
-        server: String,
-    },
+    /// The core's snapshot is here
+    Connected { server: String },
     /// bluecaster-core.exe is not next to bluecaster.exe, or did not start
-    CoreMissing {
-        detail: String,
-    },
+    CoreMissing { detail: String },
     /// The core speaks another protocol version
-    Rejected {
-        reason: String,
-    },
+    Rejected { reason: String },
     /// The service add-on is another version than this window (or its
     /// registration is wrong): no core runs for the window until it is
     /// updated (service.rs)
-    ServiceNeedsUpdate {
-        version: String,
-        app: String,
-    },
+    ServiceNeedsUpdate { version: String, app: String },
     /// The service add-on is newer than this window: this app needs the
     /// update
-    ServiceNewer {
-        version: String,
-        app: String,
-    },
+    ServiceNewer { version: String, app: String },
     /// The service add-on is added but stopped
     ServiceStopped,
     /// The service's pipe is not the service's (service_trust::
     /// check_service_pipe says why): nothing it sends is used
-    ServiceUntrusted {
-        reason: String,
-    },
+    ServiceUntrusted { reason: String },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -548,18 +536,18 @@ async fn session<S: AsyncRead + AsyncWrite>(host: &Host, pipe: S, snapshot_wait:
                     host.set_switching(false);
                     let server = msg.get("server").and_then(Value::as_str).unwrap_or("").to_string();
                     late.as_mut().reset(tokio::time::Instant::now() + snapshot_wait);
-                    starting = Some(server.clone());
-                    host.set_status(Status::Connected { server });
-                    // A new connection has no subscription yet
-                    let merged = merge(lock(&host.subscriptions).values());
-                    if merged != Subscription::default() {
-                        host.send_subscription(merged);
-                    }
+                    starting = Some(server);
+                    // Its state comes once it has started
+                    host.set_status(Status::Connecting);
                 }
                 Some("snapshot") => {
                     if let Some(server) = starting.take() {
-                        // Again, if it was late
                         host.set_status(Status::Connected { server });
+                        // A new connection has no subscription yet
+                        let merged = merge(lock(&host.subscriptions).values());
+                        if merged != Subscription::default() {
+                            host.send_subscription(merged);
+                        }
                     }
                 }
                 Some("reject") => {
@@ -645,7 +633,8 @@ mod tests {
     }
 
     /// A core that welcomes the window but does not finish its start is
-    /// reported; when its snapshot comes after all, the window goes on
+    /// not connected and is reported; when its snapshot comes after all, the
+    /// window goes on
     #[tokio::test(flavor = "current_thread")]
     async fn a_core_without_a_snapshot_is_reported() {
         use serde_json::json;
@@ -656,8 +645,9 @@ mod tests {
             let _: Value = ipc::read_frame(&mut core).await.unwrap().unwrap();
             ipc::write_frame(&mut core, &json!({ "type": "welcome", "server": "slow" })).await.unwrap();
             let connected = Status::Connected { server: "slow".into() };
-            assert_eq!(events.recv().await, Some(HostEvent::Status(connected.clone())));
+            // The welcome alone is no connection
             assert!(matches!(events.recv().await, Some(HostEvent::Message(_))));
+            assert_eq!(host.status(), Status::Connecting);
             assert_eq!(events.recv().await, Some(HostEvent::Status(link::silent())));
             let snapshot = json!({ "type": "snapshot", "rev": 0, "state": {} });
             ipc::write_frame(&mut core, &snapshot).await.unwrap();

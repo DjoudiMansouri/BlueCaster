@@ -340,6 +340,7 @@ mod tests {
             let mut client = ipc::socket::accept(&listener, file.owner()).await.unwrap();
             assert!(read_frame::<_, ClientMessage>(&mut client).await.unwrap().is_some());
             write_frame(&mut client, &json!({ "type": "welcome", "server": "started" })).await.unwrap();
+            write_frame(&mut client, &json!({ "type": "snapshot", "rev": 0, "state": {} })).await.unwrap();
             (listener, file, client)
         });
         status(&mut events, |s| *s == Status::Connected { server: "started".into() });
@@ -467,6 +468,8 @@ mod tests {
                     assert!(matches!(hello, Some(ClientMessage::Hello { .. })), "{hello:?}");
                     let welcome = json!({ "type": "welcome", "server": format!("test {run}") });
                     write_frame(&mut client, &welcome).await.unwrap();
+                    let snapshot = json!({ "type": "snapshot", "rev": 0, "state": {} });
+                    write_frame(&mut client, &snapshot).await.unwrap();
                     let Some(ClientMessage::Request { id, .. }) = read_frame(&mut client).await.unwrap() else {
                         panic!("a request");
                     };
