@@ -579,10 +579,16 @@ fn volume_and_the_process_watch_go_through_the_agent_read_only() {
         v
     });
     let _ = host.mixer_apps();
-    // This test's own process, found by its name, runs
-    let me = std::env::current_exe().unwrap();
-    let exe = me.file_name().unwrap().to_str().unwrap();
-    assert_eq!(host.find_process(exe), Some(std::process::id()));
+    // A process found by its name: one nobody else runs. This test's own
+    // is not enough, nextest runs several of this program at once.
+    let exe = format!("{inst}.exe");
+    let copy = std::env::temp_dir().join(&exe);
+    let ping = Path::new(&std::env::var_os("SystemRoot").unwrap()).join(r"System32\ping.exe");
+    std::fs::copy(ping, &copy).unwrap();
+    let named = waiting_program(&copy);
+    assert_eq!(host.find_process(&exe.to_uppercase()), Some(named.id()));
+    drop(named);
+    let _ = std::fs::remove_file(&copy);
     assert_eq!(host.find_process("no-such-app-bluecaster.exe"), None);
     assert!(!host.process_exited(std::process::id()));
     // A process watched until it exits: the agent's event
