@@ -1134,6 +1134,8 @@ fn the_time_never_goes_back() {
             };
             let now = cable.hold.time(counter);
             assert!(now >= last, "run {run}, step {step}: {} ticks back", last - now);
+            // As the timers do
+            assert_eq!(cable.hold.time(counter), now, "run {run}, step {step}");
             last = now;
             let format = formats[random(4) as usize];
             let recorder = &mut recorders[random(2) as usize];
@@ -1173,6 +1175,8 @@ fn the_time_never_goes_back() {
                 _ => {
                     cable.advance(now, &mut memory, |_, _, out| out.fill(3));
                     if let Some(recorder) = recorder {
+                        // The stream may have looked at the time long ago
+                        let now = if random(4) == 0 { now - random(30 * MS).min(now) } else { now };
                         recorder.fill(now, &mut cable, &memory, |_, _, _| {});
                         recorder.complete(now, &mut cable);
                     }
@@ -1217,7 +1221,17 @@ fn a_changed_target_does_not_reach_older_audio() {
         h.sim.cable.write(now, FREQ, &mut h.sim.memory, &header, &[]);
         assert_eq!((h.sim.cable.ring.valid, h.sim.cable.ring.run_start), (begin, begin), "{target_us}");
     }
-    assert!(h.sim.cable.written(now).skipped > 0);
+    // Nothing was written, so nothing was left out
+    assert_eq!(h.sim.cable.written(now).skipped, 0);
+    // 10 of the 60 ms that the shorter target leaves out were audio: 50 to 60
+    // ms from now
+    let write = |cable: &mut Cable, memory: &mut [u8], now, target_us, frames: usize| {
+        let header = WriteHeader { format: DEFAULT, target_us };
+        cable.write(now, FREQ, memory, &header, &vec![5; frames * DEFAULT.block()])
+    };
+    h.sim.cable.end_writer();
+    write(&mut h.sim.cable, &mut h.sim.memory, now, 50_000, 960);
+    assert_eq!(write(&mut h.sim.cable, &mut h.sim.memory, now, 10_000, 0).skipped, 480);
 }
 
 #[test]
