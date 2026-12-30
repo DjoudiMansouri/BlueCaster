@@ -647,7 +647,7 @@ While streaming, the **Volume** slider on Home and in the tray flyout sets the v
 The headphones' play/pause, next, previous and stop buttons control playback on the PC while streaming. BlueCaster passes them to Windows as media keys, which go to the app shown in the Windows media controls.
 
 - Play and pause both act as the Windows Play/Pause key.
-- Fast forward / rewind have no Windows media key and are ignored.
+- Fast forward and rewind have no Windows media key. They work only with LE Audio headphones, in apps that support them.
 - To turn the buttons off, for example if another program also reacts to the media keys, use **Audio Devices > Control playback with the audio device's buttons**.
 - The buttons need AVRCP, which nearly all headphones have.
 

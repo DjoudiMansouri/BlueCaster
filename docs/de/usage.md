@@ -648,7 +648,7 @@ Während des Streamings stellt der Regler **Lautstärke** auf Start und im Flyou
 Die Tasten der Kopfhörer für Wiedergabe/Pause, nächsten und vorherigen Titel und Stopp steuern während des Streamings die Wiedergabe auf dem PC. BlueCaster gibt sie als Medientasten an Windows weiter, und diese gehen an die App, die in der Mediensteuerung von Windows angezeigt wird.
 
 - Wiedergabe und Pause wirken beide als Windows-Taste Wiedergabe/Pause.
-- Vor- und Zurückspulen haben keine Medientaste in Windows und werden ignoriert.
+- Für das Vor- und Zurückspulen gibt es in Windows keine Medientaste. Das Spulen funktioniert nur mit LE-Audio-Kopfhörern und in Apps, die es unterstützen.
 - Um die Tasten auszuschalten, etwa wenn ein anderes Programm ebenfalls auf die Medientasten reagiert, verwenden Sie **Audiogeräte > Wiedergabe über die Tasten des Audiogeräts steuern**.
 - Die Tasten brauchen AVRCP, was fast alle Kopfhörer haben.
 

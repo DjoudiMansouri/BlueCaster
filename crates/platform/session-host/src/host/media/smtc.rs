@@ -10,7 +10,7 @@
 //!   Controls, Windows.Media.Control: the player of the volume flyout)
 //!   about once a second: player, state, title, duration, position;
 //! - carries out the commands through that session (Play / Pause / Stop /
-//!   Next / Previous / seek), or as media keys (as AVRCP buttons are) when
+//!   Next / Previous / seek / Fast Forward / Rewind), or as media keys (as AVRCP buttons are) when
 //!   Windows has no media session.
 
 use std::collections::{HashMap, VecDeque};
@@ -20,9 +20,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use le_audio::mcp_model::{
-    self, ChangedFn, DoneFn, MediaBackend, MediaInfo, OP_MOVE_RELATIVE, OP_NEXT_TRACK, OP_PAUSE, OP_PLAY,
+    self, ChangedFn, DoneFn, MediaBackend, MediaInfo, OP_FAST_FORWARD, OP_FAST_REWIND, OP_MOVE_RELATIVE, OP_NEXT_TRACK, OP_PAUSE, OP_PLAY,
     OP_PREVIOUS_TRACK, OP_STOP, RESULT_COMMAND_CANNOT_BE_COMPLETED, RESULT_MEDIA_PLAYER_INACTIVE,
     RESULT_OPCODE_NOT_SUPPORTED, RESULT_SUCCESS, STATE_INACTIVE, STATE_PAUSED, STATE_PLAYING,
+    STATE_SEEKING,
 };
 use win_sys::media_keys::MediaKey;
 use windows::ApplicationModel::AppInfo;
@@ -40,6 +41,8 @@ const POLL_AFTER_COMMAND: Duration = Duration::from_millis(300);
 const RETRY_MANAGER: Duration = Duration::from_secs(30);
 /// An async WinRT call answers within
 const WINRT_TIMEOUT: Duration = Duration::from_secs(2);
+/// A player asked to fast forward plays faster within
+const SEEK_START: Duration = Duration::from_secs(3);
 /// 100 ns units per 0.01 s
 const TICKS_PER_CENTISECOND: i64 = 100_000;
 
@@ -213,6 +216,54 @@ struct Worker {
     /// The last Play or Pause, and whether it went out as the Play/Pause
     /// media key ([`route`])
     last: Option<(u8, bool)>,
+    seeks: Seeks,
+}
+
+/// Whether the player seeks. Windows' media session never says so: it is
+/// read from the playback rate ([`mcp_model::seeking_speed_from_rate`]). A
+/// player that jumps ahead instead keeps its rate and is not told as seeking.
+struct Seeks {
+    /// The playback rate while not seeking
+    normal: f64,
+    /// A Fast Forward the player took, and when
+    forward: Option<Instant>,
+    /// It plays faster since
+    begun: bool,
+}
+
+impl Default for Seeks {
+    fn default() -> Seeks {
+        Seeks { normal: 1.0, forward: None, begun: false }
+    }
+}
+
+impl Seeks {
+    /// The player took the command `op` at `now`
+    fn took(&mut self, op: u8, now: Instant) {
+        if op == OP_FAST_FORWARD {
+            // Again while seeking: faster still, or the same
+            self.forward = Some(now);
+        } else {
+            self.forward = None;
+            self.begun = false;
+        }
+    }
+
+    /// The session's playback `rate` at `now`: the seeking speed (0: none)
+    fn read(&mut self, plays: bool, rate: f64, now: Instant) -> i8 {
+        let asked = self.forward.is_some_and(|t| self.begun || now.duration_since(t) < SEEK_START);
+        let speed = if plays { mcp_model::seeking_speed_from_rate(rate, self.normal, asked) } else { 0 };
+        if speed > 0 {
+            self.begun = true;
+        } else if self.begun || !asked {
+            self.forward = None;
+            self.begun = false;
+        }
+        if speed == 0 && rate > 0.0 && rate.is_finite() {
+            self.normal = rate;
+        }
+        speed
+    }
 }
 
 /// Where a Play or Pause goes
@@ -260,6 +311,7 @@ impl Worker {
             manager_logged: false,
             names: HashMap::new(),
             last: None,
+            seeks: Seeks::default(),
         }
     }
 
@@ -274,13 +326,14 @@ impl Worker {
             return;
         }
         tracing::debug!(
-            "MCP media: changed: state {}, track {:08x} -> {:08x}, duration {} cs, position {} cs, rate {}, seek {}",
+            "MCP media: changed: state {}, track {:08x} -> {:08x}, duration {} cs, position {} cs, rate {}, seeking {}, seek {}",
             mcp_model::state_name(next.state),
             prev.track,
             next.track,
             next.duration,
             next.position,
             next.rate,
+            next.seeking_speed,
             next.can_seek
         );
         if prev.state != next.state || prev.player != next.player {
@@ -358,10 +411,22 @@ impl Worker {
             // paused, stopped, opened, changing
             _ => STATE_PAUSED,
         };
+        // How fast the position moves
+        let mut speed = mi.rate;
         if let Ok(rate) = pb.PlaybackRate().and_then(|r| r.Value()) {
-            mi.rate = rate;
+            speed = rate;
+            mi.seeking_speed = self.seeks.read(mi.state == STATE_PLAYING, rate, Instant::now());
+            mi.rate = if mi.seeking_speed == 0 { rate } else { self.seeks.normal };
         }
-        mi.can_seek = pb.Controls().and_then(|c| c.IsPlaybackPositionEnabled()).unwrap_or(false);
+        let plays = mi.state == STATE_PLAYING;
+        if mi.seeking_speed != 0 {
+            mi.state = STATE_SEEKING;
+        }
+        if let Ok(can) = pb.Controls() {
+            mi.can_seek = can.IsPlaybackPositionEnabled().unwrap_or(false);
+            mi.can_fast_forward = can.IsFastForwardEnabled().unwrap_or(false);
+            mi.can_rewind = can.IsRewindEnabled().unwrap_or(false);
+        }
         let mut artist = String::new();
         if let Some(props) = wait_result!(s.TryGetMediaPropertiesAsync()) {
             mi.title = props.Title().map(|t| t.to_string_lossy()).unwrap_or_default();
@@ -376,12 +441,12 @@ impl Worker {
         }
         if end > start || pos > 0 {
             let mut p = pos - start;
-            if mi.state == STATE_PLAYING
+            if plays
                 && let Ok(updated) = tl.LastUpdatedTime()
             {
                 let elapsed = filetime_now() - updated.UniversalTime;
                 if elapsed > 0 && elapsed < 36_000_000_000 {
-                    p += (elapsed as f64 * mi.rate) as i64;
+                    p += (elapsed as f64 * speed) as i64;
                 }
             }
             mi.position = (p / TICKS_PER_CENTISECOND).clamp(0, i64::from(i32::MAX - 1)) as i32;
@@ -422,7 +487,7 @@ impl Worker {
             }
             return RESULT_SUCCESS;
         };
-        match route(&mut self.last, op, cur.state == STATE_PLAYING) {
+        match route(&mut self.last, op, matches!(cur.state, STATE_PLAYING | STATE_SEEKING)) {
             Route::Session => {}
             Route::Done => {
                 tracing::info!("MCP: {} again: already sent as the media key", mcp_model::opcode_name(op));
@@ -458,6 +523,8 @@ impl Worker {
                     }
                 }
             }
+            OP_FAST_FORWARD => wait_result!(s.TryFastForwardAsync()),
+            OP_FAST_REWIND => wait_result!(s.TryRewindAsync()),
             OP_NEXT_TRACK => wait_result!(s.TrySkipNextAsync()),
             OP_PREVIOUS_TRACK => wait_result!(s.TrySkipPreviousAsync()),
             OP_MOVE_RELATIVE => {
@@ -490,6 +557,9 @@ impl Worker {
                 Some(false) => "refused by the player",
             }
         );
+        if ok == Some(true) {
+            self.seeks.took(op, Instant::now());
+        }
         if ok == Some(true) { RESULT_SUCCESS } else { RESULT_COMMAND_CANNOT_BE_COMPLETED }
     }
 
@@ -756,6 +826,38 @@ mod tests {
         // Another command in between: the next Pause is judged afresh
         assert_eq!(route(&mut last, OP_NEXT_TRACK, false), Route::Session);
         assert_eq!(route(&mut last, OP_PAUSE, false), Route::Key);
+    }
+
+    #[test]
+    fn a_seek_is_told_from_the_playback_rate() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        // The user plays faster: no seek
+        let mut seeks = Seeks::default();
+        assert_eq!(seeks.read(true, 1.5, at(0)), 0);
+        assert_eq!(seeks.normal, 1.5);
+        // Fast Forward: the player needs a moment, then seeks for long
+        seeks.took(OP_FAST_FORWARD, at(1));
+        assert_eq!(seeks.read(true, 1.5, at(1)), 0);
+        assert_eq!(seeks.read(true, 4.0, at(2)), 4);
+        assert_eq!(seeks.read(true, 8.0, at(60)), 8);
+        assert_eq!(seeks.normal, 1.5);
+        // Over: faster playback later is the user's again
+        assert_eq!(seeks.read(true, 1.5, at(61)), 0);
+        assert_eq!(seeks.read(true, 2.0, at(61)), 0);
+        // A player that jumped ahead instead
+        seeks.took(OP_FAST_FORWARD, at(70));
+        assert_eq!(seeks.read(true, 2.0, at(71)), 0);
+        assert_eq!(seeks.read(true, 3.0, at(74)), 0);
+        // Back is a seek, whoever asked. Paused: none
+        assert_eq!(seeks.read(true, -2.0, at(80)), -2);
+        assert_eq!(seeks.normal, 3.0);
+        assert_eq!(seeks.read(false, -2.0, at(81)), 0);
+        // Play ends a seek for a player that keeps its rate
+        seeks.took(OP_FAST_FORWARD, at(90));
+        assert_eq!(seeks.read(true, 6.0, at(91)), 6);
+        seeks.took(OP_PLAY, at(92));
+        assert_eq!(seeks.read(true, 6.0, at(93)), 0);
     }
 
     #[test]

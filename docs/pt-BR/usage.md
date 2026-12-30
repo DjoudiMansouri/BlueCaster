@@ -648,7 +648,7 @@ A **Sincronização de volume do Windows** (em **Dispositivos de áudio**; ativa
 Os botões de reproduzir/pausar, próxima, anterior e parar dos fones controlam a reprodução no PC durante a transmissão. O BlueCaster repassa esses botões ao Windows como teclas de mídia, que vão para o aplicativo exibido nos controles de mídia do Windows.
 
 - Reproduzir e pausar funcionam como a tecla Reproduzir/Pausar do Windows.
-- Avançar e retroceder não têm tecla de mídia no Windows e são ignorados.
+- Avançar e retroceder não têm tecla de mídia no Windows. Só funcionam com fones de ouvido LE Audio, em aplicativos compatíveis.
 - Para desativar os botões, por exemplo se outro programa também responde às teclas de mídia, use **Dispositivos de áudio > Controlar a reprodução pelos botões do dispositivo de áudio**.
 - Os botões requerem o AVRCP, que quase todos os fones têm.
 

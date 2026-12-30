@@ -648,7 +648,7 @@ Durante la transmisión, el control deslizante **Volumen** de Inicio y del panel
 Los botones de reproducir/pausar, pista siguiente, pista anterior y detener de los auriculares controlan la reproducción en el PC durante la transmisión. BlueCaster los pasa a Windows como teclas multimedia, que llegan a la aplicación que aparece en los controles multimedia de Windows.
 
 - Reproducir y pausar actúan como la tecla Reproducir/Pausar de Windows.
-- El avance y el retroceso rápidos no tienen tecla multimedia en Windows y se ignoran.
+- El avance y el retroceso rápidos no tienen tecla multimedia en Windows. Solo funcionan con auriculares LE Audio, en las aplicaciones que los admiten.
 - Para desactivar los botones, por ejemplo si otro programa también responde a las teclas multimedia, use **Dispositivos de audio > Controlar la reproducción con los botones del dispositivo de audio**.
 - Los botones necesitan AVRCP, que tienen casi todos los auriculares.
 

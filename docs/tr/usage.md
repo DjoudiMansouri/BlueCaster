@@ -648,7 +648,7 @@ Akış sırasında Giriş ekranındaki ve bildirim alanı penceresindeki **Ses d
 Akış sırasında kulaklığın çal/duraklat, sonraki, önceki ve durdur düğmeleri bilgisayardaki çalmayı denetler. BlueCaster bu düğmeleri Windows'a medya tuşları olarak iletir. Medya tuşları, Windows medya denetimlerinde gösterilen uygulamaya gider.
 
 - Çal ve duraklat düğmelerinin ikisi de Windows Çal/Duraklat tuşu gibi çalışır.
-- İleri sarma / geri sarma için Windows'ta medya tuşu olmadığından bu düğmeler yok sayılır.
+- İleri ve geri sarma için Windows'ta medya tuşu yoktur. Sarma düğmeleri yalnızca LE Audio kulaklıklarla ve sarmayı destekleyen uygulamalarda çalışır.
 - Düğmeleri kapatmak için, örneğin başka bir program da medya tuşlarına tepki veriyorsa, **Ses cihazları > Çalmayı ses cihazının düğmeleriyle denetle** ayarını kullanın.
 - Düğmeler, neredeyse tüm kulaklıklarda bulunan AVRCP'yi gerektirir.
 

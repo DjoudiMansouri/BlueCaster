@@ -648,7 +648,7 @@ Pendant la diffusion, le curseur **Volume** de l'Accueil et du volet de la zone 
 Les boutons lecture/pause, piste suivante, piste précédente et stop du casque contrôlent la lecture sur le PC pendant la diffusion. BlueCaster les transmet à Windows sous forme de touches multimédias, qui vont à l'application affichée dans les contrôles multimédias de Windows.
 
 - Lecture et pause agissent toutes deux comme la touche Lecture/Pause de Windows.
-- L'avance et le retour rapides n'ont pas de touche multimédia Windows et sont ignorés.
+- L'avance et le retour rapides n'ont pas de touche multimédia Windows. Ils fonctionnent uniquement avec un casque LE Audio, dans les applications qui les prennent en charge.
 - Pour désactiver les boutons, par exemple si un autre programme réagit aussi aux touches multimédias, utilisez **Périphériques audio > Contrôler la lecture avec les boutons de l'appareil audio**.
 - Les boutons nécessitent AVRCP, que presque tous les casques prennent en charge.
 
