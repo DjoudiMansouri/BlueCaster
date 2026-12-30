@@ -291,7 +291,7 @@ En el modo de desarrollador, **Todos los dispositivos de audio** también tiene 
 - Los paquetes se guardan en `logs\bundles\` de la carpeta de configuración. Se conservan los 3 más recientes.
 
 {: .note }
-Deje las capturas HCI desactivadas salvo que se las hayan pedido. Las capturas HCI conservan las direcciones Bluetooth y los nombres de dispositivo, pero no las claves de emparejamiento.
+Deje las capturas HCI desactivadas salvo que se las hayan pedido. Las capturas HCI del paquete no contienen audio, direcciones Bluetooth, nombres de dispositivos ni claves de emparejamiento. Si incluye las capturas HCI y ha usado **Leer datos del chip** en el modo de desarrollador, el paquete también contiene ese informe, con la dirección del adaptador.
 
 #### Registro continuo {#always-recorded}
 
@@ -338,7 +338,7 @@ Un adaptador que BlueCaster no puede usar (algunos modelos de MediaTek, Qualcomm
 | Pestaña | Ajustes |
 |:--------|:--------|
 | General | Apariencia: Idioma, tema (Sistema / Claro / Oscuro), orden de los dispositivos (Por nombre / Según se añadieron)<br>Inicio: **Iniciar con Windows** e **Iniciar en la bandeja** (consulte [Iniciar con Windows](#autostart)), **Minimizar en la bandeja del sistema** y **Abrir la ventana de la bandeja desde** (consulte [Bandeja y panel desplegable](#tray))<br>Notificaciones: **Notificar cuando se conecta un dispositivo** (activado de forma predeterminada); **Avisar cuando la batería esté baja**: **Por debajo del 20%** (el valor predeterminado), **Por debajo del 10%**, **Por debajo del 5%** o **Nunca**, una vez por conexión<br>**Pedir un informe cuando un dispositivo funcione bien** (activado de forma predeterminada): Inicio pregunta tras 30 minutos de reproducción sin problemas en al menos dos días. El informe se abre en el navegador y no se envía nada hasta que usted lo envíe |
-| Atajos | Atajos para **Conectar o desconectar**, **Desconectar**, **Cambiar al siguiente dispositivo**, **Silenciar o activar el micrófono**, **Activar o desactivar el ecualizador**, **Abrir BlueCaster**, **Abrir o cerrar la ventana de la bandeja** y **Restablecer el retraso del audio** (consulte [Retardo que aumenta](#growing-delay)). |
+| Atajos | Atajos para **Conectar o desconectar**, **Desconectar**, **Cambiar al siguiente dispositivo**, **Subir el volumen**, **Bajar el volumen**, **Silenciar o activar el micrófono**, **Cambiar el modo del micrófono de los auriculares**, **Activar o desactivar el ecualizador**, **Abrir BlueCaster**, **Abrir o cerrar la ventana de la bandeja** y **Restablecer el retraso del audio** (consulte [Retardo que aumenta](#growing-delay)). |
 | Actualizaciones | **Buscar actualizaciones**, **Buscar actualizaciones al iniciar**, **Incluir versiones preliminares al buscar actualizaciones**, **Actualizar ahora** (consulte [Actualizaciones](#updates)) |
 | Avanzado | **Modo de desarrollador** (consulte [Opciones avanzadas y modo de desarrollador](advanced#developer-mode)), **Abrir la carpeta de configuración**, **Ejecutar la configuración inicial**, **Crear copia**, **Restaurar**, **Restablecer todos los ajustes** |
 
@@ -357,7 +357,7 @@ El **Asistente de configuración** se abre en el primer inicio, hasta que lo ter
 
 - **Haga clic con el botón izquierdo** en el icono de la bandeja para abrir el panel desplegable.
 - **Haga clic con el botón derecho** para abrir el menú: **Abrir BlueCaster**, sus dispositivos (haga clic en uno para conectarlo; si hay más de 10, los demás están en **Más dispositivos**), los modos de **Control de ruido** mientras transmite a unos auriculares con control de ruido, **Desconectar** y **Salir**.
-- Mientras transmite, el menú también puede mostrar **Silenciar micrófono** (si hay configurado un micrófono de auriculares), **Ecualizador** (si el dispositivo tiene un [ecualizador](#equalizer) configurado) y **Restablecer el retraso del audio** (consulte [Retardo que aumenta](#growing-delay)).
+- Mientras transmite, el menú también puede mostrar **Volumen** (si los auriculares informan de su volumen), **Micrófono de los auriculares** con sus modos (si **Micrófono para las apps** está configurado), **Ecualizador** (si el dispositivo tiene un [ecualizador](#equalizer) configurado) y **Restablecer el retraso del audio** (consulte [Retardo que aumenta](#growing-delay)).
 - En el modo de desarrollador, active **Desarrollador > Funciones > Mostrar el nivel de batería en el icono de la bandeja** para mostrar como número el nivel de batería del dispositivo al que se transmite. Si el dispositivo no informa del nivel de batería, se mantiene el icono de BlueCaster.
 
 ### Cambiar el adaptador desde la bandeja {#tray-adapter}
@@ -413,7 +413,7 @@ BlueCaster para macOS aún no se ha probado con adaptadores Bluetooth ni auricul
 
 En un Mac cambia lo siguiente con respecto a Windows:
 
-- **Barra de menús:** BlueCaster tiene un icono en la barra de menús en lugar del icono de la bandeja y el panel desplegable. El menú muestra el estado de la conexión y el nivel de batería. Desde el menú también puede conectar o desconectar un dispositivo, silenciar el micrófono, restablecer el retraso del audio, activar o desactivar el ecualizador, cambiar el control de ruido, abrir BlueCaster o salir de la aplicación.
+- **Barra de menús:** BlueCaster tiene un icono en la barra de menús en lugar del icono de la bandeja y el panel desplegable. El menú muestra el estado de la conexión y el nivel de batería. Desde el menú también puede conectar o desconectar un dispositivo, cambiar el volumen, cambiar el modo del micrófono de los auriculares, restablecer el retraso del audio, activar o desactivar el ecualizador, cambiar el control de ruido, abrir BlueCaster o salir de la aplicación.
 - **Al cerrar la ventana:** El audio continúa y BlueCaster permanece en el Dock. Haga clic en el icono del Dock para volver a abrir la ventana. Para detener BlueCaster, elija **Salir de BlueCaster** o pulse Cmd+Q.
 - **Inicio automático:** Active **Configuración > General > Abrir al iniciar sesión**. La ventana de BlueCaster se abre cada vez que inicia sesión en el Mac.
 - **Ajustes:** También puede elegir **BlueCaster > Ajustes…** en la barra de menús o pulsar Cmd+, (coma).

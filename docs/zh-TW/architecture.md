@@ -142,6 +142,7 @@ USB 傳輸層保留了 v1 時實際介面卡所需的復原步驟，讓下一個
 BlueCaster 自有的協定堆疊（`bt-stack-host`）使用同一個 USB 傳輸層。在 Windows 以外的系統上，這是唯一的協定堆疊。在 Windows 上，開發時可以用環境變數 `BLUECASTER_STACK=rust` 選用這個協定堆疊。
 
 - **Linux**：傳輸層透過 usbfs 從 Linux 核心的藍牙驅動程式接手介面卡，關閉時再把介面卡交還給該驅動程式。耳機麥克風使用等時傳輸，BlueCaster 內附的 `nusb` 副本加入了對它的支援。
+- **macOS**：傳輸層透過 IOKit 存取介面卡。與 Linux 上相同，耳機麥克風使用等時傳輸。麥克風尚未以實際的介面卡測試過。
 - **韌體**：`bt-stack` 會在設定控制器之前執行 `bt-chips` 的晶片載入程式。`realtek_common` 涵蓋大多數 Realtek 晶片（RTL8761B 等）。`bt-stack` 會拒絕沒有載入程式的 Realtek 晶片。
 - **封包順序**：事件與 ACL 資料經由不同的 USB 端點送達，因此送達的順序可能顛倒。`bt-engine` 會先保留新連結的資料，等到宣告該連結的事件送達為止。
 - **LE Audio**：`bt-stack-host` 也支援播放 LE Audio、Auracast 廣播與助聽器（ASHA）音訊。LE Audio 接收器工具也能在這個堆疊上使用。這個部分目前只在模擬器上執行過。`bt-engine` 會依串流控制代碼辨識從 bulk 管道收到的 ISO 資料。
@@ -264,7 +265,7 @@ flowchart LR
 | `crates/transport` | `bt-hci` | 協定堆疊與其 HCI 傳輸之間的約定：封包、USB 控制要求、回到協定堆疊的路徑；HCI 擷取（`.pklg`） |
 | `crates/transport` | `hci-transport` | HCI over USB（「H2」），以 `nusb`（WinUSB、macOS 的 IOKit、Linux 的 usbfs）或 BlueCaster 自有的 Windows 驅動程式傳輸；透過 TCP 以 H4 連線到虛擬控制器（`tools/bluecaster-emu`）；以及在 Linux 上，透過 `bluecaster-hci-open` 開啟的原始 socket 傳輸 HCI。也能與系統本身的藍牙協定堆疊共用介面卡（`shared`，實驗性） |
 | `crates/transport` | `bt-chips` | HCI 初始化之前的控制器準備：晶片載入程式（`bringup`）、韌體搜尋、晶片探測與晶片指令碼、晶片偵測 |
-| `crates/transport` | `hci-socket-sys` | 從 Linux 核心的藍牙驅動程式接手控制器的 Linux 系統呼叫：開啟 socket、關閉控制器、繫結。只有 `bluecaster-hci-open` 使用 |
+| `crates/transport` | `hci-socket-sys` | 從 Linux 核心的藍牙驅動程式接手控制器的 Linux 系統呼叫：開啟 socket、關閉控制器、繫結。由 `bluecaster-hci-open` 與測試接收器 `bluecaster-sink` 使用 |
 | `crates/transport` | `hci-open-proto` | BlueCaster 的核心傳給 `bluecaster-hci-open` 的引數，以及輔助程式的回覆 |
 | `crates/transport` | `driver-proto` | 應用程式與 BlueCaster 自有 USB 驅動程式之間傳遞的訊息 |
 | `crates/transport` | `driver-logic` | BlueCaster 自有 USB 驅動程式中不需呼叫 Windows 就能做出的判斷，因此不用驅動程式套件也能測試。只有該驅動程式使用 |
@@ -751,6 +752,7 @@ AAC 與 SBC 使用 A2DP 規格中定義的標準 Codec ID。
 | `eq_presets.json` | 已儲存的等化器預設集，所有裝置共用 |
 | `devices\devices.txt` | 已知裝置 |
 | `devices\le_audio_devices.txt` | LE Audio：裝置清單中的 LE Audio 項目 |
+| `devices\play_record.json` | 每個裝置使用各編解碼器與介面卡型號順利播放的時間，用於決定是否請您提交裝置回報；僅保存在電腦上 |
 | `devices\le_audio_sets.txt` | LE Audio：已儲存裝置的協調集（僅成員位址；一對耳機視為一個裝置） |
 | `devices\device_codecs.json` | 每個傳統藍牙裝置上次連線時提供的內容（以及是否曾向 OPPO 耳機要求 Hi-Res、是否已檢查裝置的 LE Audio 支援，以及哪些編解碼器在變更製造商的設定後仍未出現） |
 | `pairing\link_keys.txt` | 連結金鑰：與 v1 或 2.0.x 配對過的耳機不需重新配對即可重新連線 |
@@ -760,7 +762,7 @@ AAC 與 SBC 使用 A2DP 規格中定義的標準 Codec ID。
 | `adapters\driver\<instance id>.json` | 每個曾由 BlueCaster 變更驅動程式的介面卡先前使用的驅動程式 |
 | `firmware\` | 韌體檔案（`*.bin`、`*.hcd`、`ibt-*`；Intel 的也放在 `firmware\intel\`，與 linux-firmware 的配置相同）；舊版直接放在設定資料夾中的檔案會移到這裡 |
 | `logs\<YYYY-MM-DD>\core.log`、`ui.log`、`driver.log` | 核心、視窗與驅動程式輔助程式的記錄，每天一個資料夾（UTC）；未經遮蔽 |
-| `hci_<date>_<time>.pklg` | 您自行開始的 HCI 擷取檔（診斷）。其中保留配對金鑰，因此不會放入診斷套件 |
+| `hci_<date>_<time>.pklg` | 您自行開始的 HCI 擷取檔（診斷）。診斷套件只包含經過遮蔽的擷取檔：不含音訊、位址、名稱、金鑰以及鍵盤和滑鼠輸入 |
 | `logs\hci\*.pklg` | HCI 擷取檔：飛行記錄器的擷取檔，在串流失敗或連線中斷時寫入（最新的 10 個） |
 | `logs\probe\` | 晶片探測與晶片指令碼的報告（最新的 10 個） |
 | `logs\crash\` | 當機報告：每次當機一個文字檔，在 Windows 上還有一個 minidump（`*.dmp`）（每個程式最新的 5 個） |

@@ -291,7 +291,7 @@ En mode développeur, **Tous les appareils audio** comporte aussi un onglet **D�
 - Les paquets sont enregistrés dans `logs\bundles\` du dossier des paramètres. Les 3 plus récents sont conservés.
 
 {: .note }
-Laissez les captures HCI désactivées, sauf si on vous les a demandées. Les captures HCI conservent les adresses Bluetooth et les noms d'appareils, mais pas les clés d'association.
+Laissez les captures HCI désactivées, sauf si on vous les a demandées. Les captures HCI du paquet ne contiennent ni audio, ni adresses Bluetooth, ni noms d'appareils, ni clés d'association. Si vous incluez les captures HCI et avez utilisé **Lire les infos de la puce** en mode développeur, le paquet contient aussi ce rapport, avec l'adresse de l'adaptateur.
 
 #### Toujours enregistré {#always-recorded}
 
@@ -338,7 +338,7 @@ Un adaptateur que BlueCaster ne peut pas utiliser (certains modèles MediaTek, Q
 | Onglet | Paramètres |
 |:--------|:-----------|
 | Général | Apparence: Langue, thème (Système / Clair / Sombre), ordre des appareils (Par nom / Par date d'ajout)<br>Démarrage: **Démarrer avec Windows** et **Démarrer dans la zone de notification** (voir [Démarrer avec Windows](#autostart)), **Réduire dans la zone de notification** et **Ouvrir la petite fenêtre depuis** (voir [Zone de notification et volet](#tray))<br>Notifications: **Notifier lorsqu'un appareil se connecte** (activé par défaut) ; **Prévenir quand la batterie est faible** : **Sous 20%** (par défaut), **Sous 10%**, **Sous 5%** ou **Jamais**, une fois par connexion<br>**Demander un rapport lorsqu'un appareil fonctionne bien** (activé par défaut) : l'accueil pose la question après 30 minutes de lecture sans problème sur au moins deux jours. Le rapport s'ouvre dans le navigateur, et rien n'est envoyé tant que vous ne l'envoyez pas |
-| Raccourcis | Raccourcis pour **Connecter ou déconnecter**, **Déconnecter**, **Passer à l’appareil suivant**, **Activer ou désactiver le micro**, **Activer ou désactiver l'égaliseur**, **Ouvrir BlueCaster**, **Ouvrir ou fermer la petite fenêtre** et **Réinitialiser le retard audio** (voir [Délai qui augmente](#growing-delay)). |
+| Raccourcis | Raccourcis pour **Connecter ou déconnecter**, **Déconnecter**, **Passer à l’appareil suivant**, **Augmenter le volume**, **Baisser le volume**, **Activer ou désactiver le micro**, **Changer le mode du micro du casque**, **Activer ou désactiver l'égaliseur**, **Ouvrir BlueCaster**, **Ouvrir ou fermer la petite fenêtre** et **Réinitialiser le retard audio** (voir [Délai qui augmente](#growing-delay)). |
 | Mises à jour | **Rechercher des mises à jour**, **Rechercher les mises à jour au démarrage**, **Inclure les préversions dans les mises à jour**, **Mettre à jour maintenant** (voir [Mises à jour](#updates)) |
 | Avancé | **Mode développeur** (voir [Options avancées et mode développeur](advanced#developer-mode)), **Ouvrir le dossier des paramètres**, **Lancer la configuration**, **Sauvegarder**, **Restaurer**, **Réinitialiser tous les paramètres** |
 
@@ -357,7 +357,7 @@ L'**Assistant de configuration** s'ouvre au premier démarrage, jusqu'à ce que 
 
 - **Clic gauche** sur l'icône pour ouvrir le volet.
 - **Clic droit** pour le menu : **Ouvrir BlueCaster**, vos appareils (cliquez sur un appareil pour le connecter ; au-delà de 10, les suivants sont sous **Autres appareils**), les modes de **Contrôle du bruit** pendant la diffusion vers des écouteurs avec contrôle du bruit, **Déconnecter** et **Quitter**.
-- Pendant la diffusion, le menu peut aussi proposer **Couper le micro** (si un micro de casque est configuré), **Égaliseur** (si un [égaliseur](#equalizer) est configuré pour l'appareil) et **Réinitialiser le retard audio** (voir [Délai qui augmente](#growing-delay)).
+- Pendant la diffusion, le menu peut aussi proposer **Volume** (si le casque indique son volume), **Micro du casque** avec ses modes (si **Micro pour les applis** est configuré), **Égaliseur** (si un [égaliseur](#equalizer) est configuré pour l'appareil) et **Réinitialiser le retard audio** (voir [Délai qui augmente](#growing-delay)).
 - En mode développeur, activez **Développeur > Fonctionnalités > Afficher le niveau de batterie sur l'icône de la zone de notification** pour afficher sous forme de nombre le niveau de batterie de l'appareil vers lequel vous diffusez. Si l'appareil n'indique pas son niveau de batterie, l'icône BlueCaster reste affichée.
 
 ### Basculer l'adaptateur depuis la zone de notification {#tray-adapter}
@@ -413,7 +413,7 @@ BlueCaster pour macOS n'a pas encore été testé avec de vrais adaptateurs Blue
 
 Sur un Mac, voici ce qui change par rapport à Windows :
 
-- **Barre des menus :** BlueCaster a une icône dans la barre des menus au lieu de l'icône de zone de notification et du volet. Le menu affiche l'état de la connexion et le niveau de batterie. Il permet aussi de connecter ou déconnecter un appareil, de couper le micro, de réinitialiser le retard audio, d'activer ou de désactiver l'égaliseur, de changer de mode de contrôle du bruit, d'ouvrir BlueCaster et de le quitter.
+- **Barre des menus :** BlueCaster a une icône dans la barre des menus au lieu de l'icône de zone de notification et du volet. Le menu affiche l'état de la connexion et le niveau de batterie. Il permet aussi de connecter ou déconnecter un appareil, de régler le volume, de changer le mode du micro du casque, de réinitialiser le retard audio, d'activer ou de désactiver l'égaliseur, de changer de mode de contrôle du bruit, d'ouvrir BlueCaster et de le quitter.
 - **Fermeture de la fenêtre :** Le son continue et BlueCaster reste dans le Dock. Cliquez sur l'icône du Dock pour rouvrir la fenêtre. Pour arrêter BlueCaster, choisissez **Quitter BlueCaster** ou appuyez sur Cmd+Q.
 - **Démarrage automatique :** Activez **Paramètres > Général > Lancer à l'ouverture de session**. La fenêtre de BlueCaster s'ouvre à chaque ouverture de session sur votre Mac.
 - **Réglages :** Vous pouvez aussi choisir **BlueCaster > Réglages…** dans la barre des menus ou appuyer sur Cmd+, (virgule).
