@@ -1854,8 +1854,14 @@ Collected from the v1 profile branches (2026-10-16) and the v2 port
   search time is fixed.
 - [ ] VCP: "remember volume" per device, Mute and relative opcodes, mute
   mirrored to Windows. Volume Flags are read and logged, but not used.
-- [ ] MCP: fast forward / rewind and seeking state, artist in the track
-  title.
+- [ ] MCP: fast forward / rewind and the seeking state. `mcp.rs` in both
+  stacks always answers Seeking Speed with 0, which MCS 3.9 reserves for a
+  player that is not seeking. It has to serve and notify the real speed first.
+  Windows' media session has fast forward and rewind commands but never
+  reports that a player is seeking. MPRIS has neither.
+- [ ] MCP: the artist. MCS has no characteristic for it: Track Title (3.5) is
+  the title only. The one place is the ID3v2 tag of the Current Track Object,
+  which needs an Object Transfer Service.
 - [ ] CCP: a real call source (softphone integration via
   `ccp_model::Backend`), Join, TBS instances besides GTBS, signal strength
   reports.
