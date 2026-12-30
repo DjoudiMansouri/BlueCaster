@@ -124,7 +124,31 @@ impl MediaBackend for NoPlayer {
 #[cfg(target_os = "linux")]
 pub(crate) use mpris::send_media_key;
 
-#[cfg(not(target_os = "linux"))]
+/// Presses the key a keyboard has for it, which needs the user's permission
+#[cfg(target_os = "macos")]
+pub(crate) fn send_media_key(key: Key) -> Result<(), String> {
+    use mac_sys::media_key::{self, MediaKey};
+    let key = match key {
+        Key::PlayPause => MediaKey::Play,
+        Key::Next => MediaKey::Next,
+        Key::Previous => MediaKey::Previous,
+        // No keyboard has one
+        Key::Stop => return Err(unsupported().to_string()),
+    };
+    if !media_key::allowed() {
+        return Err("macOS has no Accessibility permission for BlueCaster".into());
+    }
+    media_key::press(key).map_err(|e| e.to_string())
+}
+
+/// Has macOS ask the user whether BlueCaster may press media keys
+#[cfg(target_os = "macos")]
+pub(crate) fn ask_for_media_keys() {
+    let allowed = mac_sys::media_key::ask();
+    tracing::info!("media keys: Accessibility permission {}", if allowed { "granted" } else { "not granted yet" });
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn send_media_key(_key: Key) -> Result<(), String> {
     Err(unsupported().to_string())
 }

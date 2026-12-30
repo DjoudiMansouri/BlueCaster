@@ -54,6 +54,8 @@ A feature that is off is hidden and not used.
 
 The tab also has **Crossfeed** (see [Crossfeed](#crossfeed)) and **Show battery level on the tray icon** (see [Tray and Flyout](usage#tray)).
 
+On a Mac, the tab also has **Control playback with the audio device's buttons**. When you turn it on, macOS asks for Accessibility permission. You can change your choice in **System Settings > Privacy & Security > Accessibility**. The buttons then work like the media keys on a keyboard, so macOS may open Music when no app is playing. A stop button does nothing. This feature has not been tested on a Mac yet.
+
 ### Codec settings {#developer-codec-settings}
 
 On the **Stream** tab, under **Codec settings**:
@@ -453,7 +455,7 @@ This shows what BlueCaster sent, and that it is valid for the negotiated codec. 
 
 - Red channels are those the adapter's own AFH left out. With LHDC V5 at a fixed 900 or 1000 kbps on an RTL8761BU adapter, BlueCaster also leaves out channels where packets keep failing.
 - When most of a Wi-Fi channel's width is red, the tab names that channel.
-- Channels BlueCaster asked the adapter to avoid (Auto or Manual, see [Avoiding Wi-Fi channels](usage#avoid-wifi)) are outlined.
+- Gray, outlined channels are those BlueCaster asked the adapter to avoid (Auto or Manual, see [Avoiding Wi-Fi channels](usage#avoid-wifi)). The matching Wi-Fi channel numbers are highlighted. A Wi-Fi channel is about 22 MHz wide, but the numbers are only 5 MHz apart. Avoiding 4 to 9 therefore grays out about 2 to 11.
 
 In developer mode, **Scan** asks Windows for a fresh Wi-Fi scan, and draws each 2.4 GHz network over the band, higher the stronger it is.
 
@@ -836,7 +838,7 @@ The main options of `bluecaster-core.exe --cli` (basic use: [CLI Mode](usage#cli
 | `--fallback` | If the headphones do not offer the `-c` codec, fall back to the best one they offer, as the app does, instead of stopping with an error |
 | `-m <mode>` | Capture mode: `loopback` (default), `virtual`, `app`, `bluetooth` (with `--a2dp-sink`), `pc_link` (see [PC Audio Link](#pc-audio-link)) |
 | `--audio-device <id>` | Render device for `-m virtual` |
-| `--app <exe>` | The app's program file for `-m app`, such as `spotify.exe` on Windows or `firefox` on Linux. Not available on macOS yet |
+| `--app <exe>` | The app's program file for `-m app`, such as `spotify.exe` on Windows, `firefox` on Linux or `Music` on macOS |
 | `--headset-mic` | Headset microphone (see [Input Source](usage#input-source)): plays the headphones' microphone into `--mic-output`; a classic device plays at call quality meanwhile. With `--le-audio`, uses the LE Audio setup that also carries the microphone |
 | `--mic-output <name>` | The output device the microphone plays into, by part of its name (e.g. `"CABLE Input"`; default: the Windows default output), or a `.wav` file to write. On Linux, the default is an input device named [BlueCaster Microphone](setup#linux-microphone) |
 | `--voice-codec <cvsd\|msbc\|lc3_swb>` | With `--headset-mic`, a classic device: the best call codec to use (the next lower one if the headphones do not support it; default: the best both sides support) |

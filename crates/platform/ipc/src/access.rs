@@ -254,7 +254,7 @@ pub fn access(m: &Method) -> Access {
         // Only removes a device being added (the way out, as hid.disable);
         // nothing confirms a device but its input reaching Windows
         Method::HidCheckCancel { .. } | Method::HidCheckDismiss => Open,
-        Method::AppCheckUpdate | Method::AppHiddenToTray => Open,
+        Method::AppCheckUpdate | Method::AppHiddenToTray | Method::AppUpdateLater { .. } => Open,
         // Windows starts and stops a service; the UI's Exit closes the UI
         Method::AppQuit | Method::AppQuitForUpdate => NotInService,
         // The user's Exit: the UI and the tray close, the service runs on

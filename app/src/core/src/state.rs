@@ -21,8 +21,9 @@ use bluecaster_core::receiver::{self, ReceiverClient};
 use bluecaster_core::settings::Settings as CoreSettings;
 use bluecaster_core::vendor;
 use bluecaster_core::{
-    CodecStopKind, IdleListen, LeStreamDetails, MicTarget, ScannedDevice, Service, ServiceEvent, SourceRequest,
-    StreamRequest, StreamState as CoreStreamState, VolumeSync, devices, le_sets, measure_mic, realtek_usb_firmware,
+    CodecStopKind, IdleListen, LeStreamDetails, MicTarget, ScannedDevice, Service, ServiceEvent, SettingsTx,
+    SourceRequest, StreamRequest, StreamState as CoreStreamState, VolumeSync, devices, le_sets, measure_mic,
+    realtek_usb_firmware,
 };
 use bt_api::HeadsetMic;
 use bt_chips::chips::{self, ChipVendor};
@@ -63,6 +64,9 @@ pub struct BalloonRequest {
 /// settings.json key (kept among the unknown ones): the "still running in
 /// the tray" hint was shown once
 const TRAY_HINT_SHOWN: &str = "tray_hint_shown";
+
+/// settings.json: the newer release no notification tells of any more
+const UPDATE_NOTIFIED: &str = "update_notified";
 /// The broadcast's level (0..127) and whether it follows the Windows
 /// volume, kept between runs of the app (a broadcast started at full
 /// volume was easily too loud)
@@ -233,6 +237,11 @@ pub struct CoreState {
     /// read from its files once (the outer None: not read yet; see
     /// bluecaster_core::auracast_last)
     last_broadcast: Mutex<Option<Option<Last>>>,
+    /// Held from reading the audio devices until what they change is saved
+    /// ([`CoreState::look_at_outputs`]), and from reading the profiles until
+    /// they are saved. Entered before [`Service::settings_tx`], never while
+    /// that is held.
+    device_look: SettingsTx,
     /// The source the stream played before measure.play put the test
     /// signal in its place, and the stream's profile: measure.play off
     /// gives it back to a stream of that profile
@@ -1740,6 +1749,19 @@ fn with_memo(
     }
 }
 
+/// Off Windows an adapter's ID names the USB port it is on: the settings
+/// follow a chosen one to its new port. True: they changed.
+fn follow_adapters(service: &Service) -> bool {
+    use os_api::Adapters as _;
+    let s = service.settings();
+    let (present, _) = bluecaster_core::adapter::scan(false, s.adapter_filter_on());
+    let serials = crate::os::host().usb_serials();
+    let mut saved = vec![s.adapter_id.as_str(), s.auracast_adapter_id.as_str(), s.auracast_assist_adapter_id.as_str()];
+    saved.extend(s.adapter_labels.keys().map(String::as_str).filter(|k| k.contains('\\')));
+    let moved = bluecaster_core::adapter::follow_ports(service.config_dir(), &saved, &present, &serials);
+    moved.iter().fold(false, |any, (from, to)| service.adapter_moved(from, to) || any)
+}
+
 /// The adapters, and whether one seems hung (AdapterState::hung). `busy`:
 /// the adapters a stack has open (Service::adapters_in_use); None opens
 /// no adapter to read its address (the read-only tests on a PC)
@@ -3172,6 +3194,23 @@ fn outputs_with_stable_ids(
         .collect()
 }
 
+/// The device a source names, as [`Last::device`] gives a broadcast's
+fn source_device(source: &SourceRequest) -> Option<(SourceSide, &str)> {
+    match source {
+        SourceRequest::OutputDevice { id, .. } => Some((SourceSide::Output, id)),
+        SourceRequest::InputDevice { id, .. } => Some((SourceSide::Input, id)),
+        _ => None,
+    }
+}
+
+/// Windows' outputs now, with their stable IDs
+fn read_outputs() -> Result<OutputsRead, audio_capture::CaptureError> {
+    Ok((session_host::devices::render_devices()?, session_host::devices::render_stable_ids()))
+}
+
+/// What [`read_outputs`] read
+type OutputsRead = (Vec<audio_capture::DeviceInfo>, Vec<session_host::devices::StableId>);
+
 /// Windows' recording devices now, with their stable IDs; none when they
 /// could not be read
 fn inputs_now() -> Vec<profiles::Output> {
@@ -3605,6 +3644,9 @@ impl CoreState {
         let legacy = settings.legacy_max_media_payload();
         let profiles: Vec<Profile> = profiles::load(&dir).iter().map(|p| to_ipc_profile(p, legacy)).collect();
         let active = Some(settings.last_profile.clone()).filter(|n| profiles.iter().any(|p| &p.name == n));
+        if !cfg!(windows) && follow_adapters(&service) {
+            settings = service.settings();
+        }
         let (adapters, hung) = adapter_infos(&dir, &settings, Some(&service.adapters_in_use()));
         warn_invalid_firmware(&firmware_change(&[], &adapters).invalid);
         let service_mode = paths::service_mode();
@@ -3687,6 +3729,7 @@ impl CoreState {
             starting_profile: Mutex::new(None),
             starting_broadcast: Mutex::new(None),
             last_broadcast: Mutex::new(None),
+            device_look: SettingsTx::default(),
             measure_back: Mutex::new(None),
             measure_recorder: Mutex::new(None),
             measure_second: Mutex::new(None),
@@ -3774,31 +3817,45 @@ impl CoreState {
     fn follow_broadcast(&self, outputs: &[profiles::Output], inputs: impl FnOnce() -> Vec<profiles::Output>) {
         let mut side = None;
         self.remember_broadcast(|last| side = last.as_ref().and_then(|l| Some(l.device()?.0)));
-        let inputs = if side == Some(SourceSide::Input) { inputs() } else { Vec::new() };
-        let mut moved = None;
+        let Some(side) = side else { return };
+        let inputs = if side == SourceSide::Input { inputs() } else { Vec::new() };
+        let devices = if side == SourceSide::Input { &inputs } else { outputs };
+        let listed = |id: &str| devices.iter().any(|d| d.id == id);
+        let (mut moved_from, mut start) = (None, None);
         self.remember_broadcast(|last| {
             let Some(last) = last else { return };
             // Another source meanwhile: its devices were not read
-            let Some((now, before)) = last.device().map(|(side, id)| (side, id.to_string())) else { return };
-            if Some(now) != side {
-                return;
-            }
-            let devices = if now == SourceSide::Input { &inputs } else { outputs };
+            let Some((_, before)) = last.device().filter(|(now, _)| *now == side) else { return };
+            let before = before.to_string();
             if last.follow(devices).moved > 0 {
-                moved = Some((before, last.start.clone()));
+                moved_from = Some(before);
             }
+            start = last.device().is_some_and(|(_, id)| listed(id)).then(|| last.start.clone());
         });
-        let Some((before, Method::StreamStartBroadcast { source, source_id, source_name, .. })) = moved else { return };
-        tracing::info!("audio devices: the last broadcast's source follows its device to its new ID");
-        let plays_it = self.with_snapshot(|s| s.stream.broadcast.is_some())
-            && matches!(
-                self.service.streaming_source(),
-                Some(SourceRequest::OutputDevice { id, .. } | SourceRequest::InputDevice { id, .. }) if id == before
-            );
-        if plays_it
-            && let Ok(Some(source)) =
-                broadcast_source(&source, source_id.as_deref(), source_name.as_deref(), "auracast.set_source")
-        {
+        let Some(Method::StreamStartBroadcast { source, source_id: Some(id), source_name, .. }) = start else { return };
+        let Ok(Some(source)) = broadcast_source(&source, Some(&id), source_name.as_deref(), "auracast.set_source")
+        else {
+            return;
+        };
+        if let Some(before) = moved_from {
+            tracing::info!("audio devices: the last broadcast's source follows its device to its new ID");
+            // The test signal plays in its place: this is what it gives back
+            if let Some((_, back)) = self.measure_back.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+                && source_device(back) == Some((side, &before))
+            {
+                *back = source.clone();
+            }
+        }
+        // By what plays, not by what just moved: a broadcast that could not
+        // take the new ID then (it was starting again) takes it now
+        let behind = self.with_snapshot(|s| s.stream.broadcast.is_some())
+            && self
+                .service
+                .streaming_source()
+                .as_ref()
+                .and_then(source_device)
+                .is_some_and(|(playing, id)| playing == side && !listed(id));
+        if behind {
             let taken = self.service.change_source(self.service.settings().received_source(source));
             tracing::info!("audio devices: the broadcast takes its source's new ID: {taken}");
         }
@@ -3816,8 +3873,8 @@ impl CoreState {
         if unknown {
             let me = self.clone();
             tokio::task::spawn_blocking(move || {
-                if let Ok(outputs) = session_host::devices::render_devices() {
-                    let stable = session_host::devices::render_stable_ids();
+                let _look = me.device_look.enter();
+                if let Ok((outputs, stable)) = read_outputs() {
                     me.follow_broadcast(&outputs_with_stable_ids(&outputs, &stable), inputs_now);
                 }
             });
@@ -3994,9 +4051,7 @@ impl CoreState {
     /// Windows' audio devices changed (resident.rs: watch_audio_endpoints):
     /// a cable that came is taken into use, and the UI reads its lists again
     pub fn audio_endpoints_changed(&self) {
-        if let Ok(devices) = session_host::devices::render_devices() {
-            self.watch_cables(&devices);
-        }
+        let _ = self.look_at_outputs();
         let n = self.with_snapshot(|s| s.audio_endpoints).wrapping_add(1);
         self.publish(Event::AudioEndpoints(n));
     }
@@ -4110,6 +4165,7 @@ impl CoreState {
             return None;
         }
         let dir = self.config_dir();
+        let _look = self.device_look.enter();
         let mut list = profiles::load(&dir);
         let p = list.iter().find(|p| p.name == name)?.clone();
         if p.hearing_aid {
@@ -4450,6 +4506,14 @@ impl CoreState {
                 return;
             }
             // PC audio link (developer mode)
+            // Windows' IDs may name a port too, but Windows keeps them: as
+            // before there
+            ServiceEvent::AdapterMoved { from, to } => {
+                if !cfg!(windows) {
+                    self.adapter_moved(&from, &to);
+                }
+                return;
+            }
             ServiceEvent::PcLink => {
                 let v = self.service.pc_link_status();
                 if v != s.pc_link {
@@ -4578,6 +4642,7 @@ impl CoreState {
     /// one ([`merge_le_set_entries`]), published
     fn merge_le_sets(&self) {
         let dir = self.config_dir();
+        let _look = self.device_look.enter();
         let _tx = self.service.settings_tx();
         let mut settings = self.service.settings();
         let (_, list, volumes) = merge_le_set_entries(&dir, &self.service.known_le_sets(), &mut settings);
@@ -4601,6 +4666,7 @@ impl CoreState {
     /// identity (issue #827): its profiles and saved volume follow
     fn move_to_identity(&self, moved: &le_sets::Merge) {
         let dir = self.config_dir();
+        let _look = self.device_look.enter();
         let _tx = self.service.settings_tx();
         let mut settings = self.service.settings();
         let merges = std::slice::from_ref(moved);
@@ -4635,12 +4701,22 @@ impl CoreState {
         Ok(())
     }
 
+    fn delete_profile(&self, name: &str) -> Result<Value, ErrorInfo> {
+        let _look = self.device_look.enter();
+        let mut list = profiles::load(&self.config_dir());
+        list.retain(|p| p.name != name);
+        let (_, s) = self.snapshot();
+        let active = s.active_profile.filter(|a| a != name);
+        self.save_profiles(&list, active)?;
+        Ok(Value::Null)
+    }
+
     /// Forgets a device: its stream ends, and its entry, profile, volume,
     /// what it offered and its link key go, so nothing can connect it again
     /// (issue #86: the tray still could, with the profile left behind)
     fn forget_device(&self, address: &str, le_audio: bool) -> Result<Value, ErrorInfo> {
         let dir = self.config_dir();
-        let mut list = profiles::load(&dir);
+        let list = profiles::load(&dir);
         // An LE Audio device of a coordinated set: every member goes (both
         // earbuds of a pair are one device)
         let mut members = vec![address.to_uppercase()];
@@ -4666,10 +4742,14 @@ impl CoreState {
             le_sets::forget(&dir, address);
             tracing::info!("device forgotten with the other {} member(s) of its coordinated set", members.len() - 1);
         }
+        // As they are now: the end of the stream was waited for
+        let look = self.device_look.enter();
+        let mut list = profiles::load(&dir);
         let gone: Vec<String> = list.iter().filter(|p| of_it(p)).map(|p| p.name.clone()).collect();
         list.retain(|p| !of_it(p));
         let active = s.active_profile.filter(|a| !gone.contains(a));
         self.save_profiles(&list, active)?;
+        drop(look);
         // Off every list now (Home, Codecs, the sidebar): what
         // follows may wait for the stack (up to seconds per entry)
         self.refresh_devices();
@@ -4741,6 +4821,22 @@ impl CoreState {
         Ok(Value::from(had))
     }
 
+    /// Reads Windows' outputs and takes them into use
+    /// ([`CoreState::watch_cables`]). One look at a time, the reading
+    /// included: a look with an older list would otherwise come after one
+    /// with a newer list, and give a device that a driver update moved its
+    /// old ID back.
+    pub fn look_at_outputs(&self) -> Result<Vec<audio_capture::DeviceInfo>, audio_capture::CaptureError> {
+        self.look_at(read_outputs)
+    }
+
+    fn look_at<E>(&self, read: impl FnOnce() -> Result<OutputsRead, E>) -> Result<Vec<audio_capture::DeviceInfo>, E> {
+        let _look = self.device_look.enter();
+        let (devices, stable) = read()?;
+        self.watch_cables(&devices, &stable);
+        Ok(devices)
+    }
+
     /// The virtual cables taken into use (issue #86): once one came after it
     /// was missing, the profiles set up by the rules alone are set up again
     /// with what Windows has now, as the first-run setup would: both cables,
@@ -4760,19 +4856,15 @@ impl CoreState {
     /// ([`profiles::follow_outputs`]). After it, the devices saved outside
     /// the profiles are: the last broadcast's source and the PC audio
     /// link's microphone output.
-    pub fn watch_cables(&self, devices: &[audio_capture::DeviceInfo]) {
-        let stable = session_host::devices::render_stable_ids();
-        self.watch_outputs(devices, &stable);
-        let outputs = outputs_with_stable_ids(devices, &stable);
+    fn watch_cables(&self, devices: &[audio_capture::DeviceInfo], stable: &[session_host::devices::StableId]) {
+        self.watch_outputs(devices, stable);
+        let outputs = outputs_with_stable_ids(devices, stable);
         self.follow_broadcast(&outputs, inputs_now);
         self.follow_pc_link_output(&outputs);
     }
 
-    /// [`CoreState::watch_cables`] with the outputs' stable IDs
+    /// [`CoreState::watch_cables`] for the profiles
     fn watch_outputs(&self, devices: &[audio_capture::DeviceInfo], stable: &[session_host::devices::StableId]) {
-        // One look at a time: two would both save the profiles
-        static WATCHING: Mutex<()> = Mutex::new(());
-        let _one = WATCHING.lock().unwrap_or_else(|e| e.into_inner());
         let s = self.service.settings();
         let now = cables(devices);
         // Missing at the last look; both there before the first one
@@ -4978,6 +5070,15 @@ impl CoreState {
             .map(|a| a.instance_id.clone())
     }
 
+    /// A stack read at `to` the address an adapter had at `from`. With one
+    /// still at `from` the two share an address, and nothing moved.
+    fn adapter_moved(&self, from: &str, to: &str) {
+        let there = |s: &Snapshot| s.adapter.adapters.iter().any(|a| a.instance_id.eq_ignore_ascii_case(from));
+        if !self.with_snapshot(there) && self.service.adapter_moved(from, to) {
+            self.publish(Event::Settings(Box::new(to_ipc_settings(&self.service.settings()))));
+        }
+    }
+
     pub fn refresh_adapters(&self) -> Vec<AdapterInfo> {
         let (list, fixed) = self.list_adapters();
         if fixed {
@@ -4992,6 +5093,9 @@ impl CoreState {
     /// The adapters anew, published; true if an adapter's firmware is there
     /// now that was missing or invalid
     fn list_adapters(&self) -> (Vec<AdapterInfo>, bool) {
+        if !cfg!(windows) && follow_adapters(&self.service) {
+            self.publish(Event::Settings(Box::new(to_ipc_settings(&self.service.settings()))));
+        }
         let (list, hung) =
             adapter_infos(&self.config_dir(), &self.service.settings(), Some(&self.service.adapters_in_use()));
         // Listing takes a while: the state it is put into is the one now (a
@@ -6293,6 +6397,9 @@ impl CoreState {
             return Err(err("profile.invalid", "error.invalid_address_format"));
         }
         let dir = self.config_dir();
+        // No look at the devices between reading the profiles and saving
+        // them: what it changed in the others would be lost
+        let look = self.device_look.enter();
         let mut list = profiles::load(&dir);
         let key = original_name.as_deref().unwrap_or(&profile.name).to_string();
         let pos = list.iter().position(|p| p.name == key);
@@ -6349,9 +6456,9 @@ impl CoreState {
         // a driver update gives it a new ID
         let names = |p: &CoreProfile| (p.audio_device_id.clone(), p.mic_device_id.clone());
         if before.as_ref().map(names).unwrap_or_default() != names(&merged)
-            && let Ok(devices) = session_host::devices::render_devices()
+            && let Ok((devices, stable)) = read_outputs()
         {
-            let outputs = outputs_with_stable_ids(&devices, &session_host::devices::render_stable_ids());
+            let outputs = outputs_with_stable_ids(&devices, &stable);
             profiles::follow_outputs(std::slice::from_mut(&mut merged), &outputs);
         }
         match pos {
@@ -6365,6 +6472,7 @@ impl CoreState {
             other => other.or(Some(profile.name.clone())),
         };
         self.save_profiles(&list, active)?;
+        drop(look);
         // A renamed active profile (its name follows the codec chosen
         // on the Codecs screen) stays the one remembered
         if renamed_active {
@@ -7018,11 +7126,11 @@ impl CoreState {
         }
         // Another microphone output for the PC audio link: its stable ID is
         // kept with it, for the time a driver update gives it a new ID
-        if base.pc_link.mic_output != merged.pc_link.mic_output
-            && !merged.pc_link.mic_output.is_empty()
-            && let Ok(devices) = session_host::devices::render_devices()
-        {
-            me.follow_pc_link_output(&outputs_with_stable_ids(&devices, &session_host::devices::render_stable_ids()));
+        if base.pc_link.mic_output != merged.pc_link.mic_output && !merged.pc_link.mic_output.is_empty() {
+            let _look = me.device_look.enter();
+            if let Ok((devices, stable)) = read_outputs() {
+                me.follow_pc_link_output(&outputs_with_stable_ids(&devices, &stable));
+            }
         }
         if chip {
             me.reload_adapter();
@@ -7724,10 +7832,34 @@ impl CoreState {
     }
 
     /// The automatic check found a newer release: a balloon whose click
-    /// opens its page (v1)
-    fn announce_update(&self, u: &UpdateState) {
+    /// opens its page (v1), until [`Self::update_told`]. `repeat`: at every
+    /// daily check, as on Windows; else once per release
+    fn announce_update(&self, u: &UpdateState, repeat: bool) {
         let Some(a) = &u.available else { return };
-        (self.balloon)(update_balloon(&self.service.settings().language, a, &u.current_version));
+        let s = self.service.settings();
+        if s.other.get(UPDATE_NOTIFIED).and_then(Value::as_str) == Some(a.version.as_str()) {
+            tracing::debug!("update: {} was told of already, no notification", a.version);
+            return;
+        }
+        (self.balloon)(update_balloon(&s.language, a, &u.current_version));
+        if !repeat {
+            self.update_told(&a.version);
+        }
+    }
+
+    /// No notification about the release `version` any more: Settings has it.
+    /// app.update_later: the user answered the window's question about it.
+    fn update_told(&self, version: &str) {
+        let _tx = self.service.settings_tx();
+        let mut s = self.service.settings();
+        if s.other.get(UPDATE_NOTIFIED).and_then(Value::as_str) == Some(version) {
+            return;
+        }
+        s.other.insert(UPDATE_NOTIFIED.into(), Value::from(version));
+        if let Err(e) = s.save(&self.config_dir()) {
+            tracing::warn!("cannot save the settings: {e}");
+        }
+        self.service.set_settings(s);
     }
 
     // ---- Audio rates (flow) ------------------------------------------------
@@ -8928,14 +9060,7 @@ impl CoreState {
                     err("media_eq.preset_save_failed", "error.settings_save")
                 })
             }
-            Method::ProfileDelete { name } => {
-                let mut list = profiles::load(&self.config_dir());
-                list.retain(|p| p.name != name);
-                let (_, s) = self.snapshot();
-                let active = s.active_profile.filter(|a| *a != name);
-                self.save_profiles(&list, active)?;
-                Ok(Value::Null)
-            }
+            Method::ProfileDelete { name } => blocking(Box::new(move |me| me.delete_profile(&name))).await,
             Method::ProfileSetActive { name } => {
                 self.set_active_profile(Some(name));
                 Ok(Value::Null)
@@ -9142,11 +9267,8 @@ impl CoreState {
             }
             Method::AudioDevices => {
                 blocking(Box::new(|me| {
-                    let devices = session_host::devices::render_devices();
-                    if let Ok(d) = &devices {
-                        me.watch_cables(d);
-                    }
-                    let list: Vec<AudioDevice> = devices.unwrap_or_default().into_iter().map(audio_device).collect();
+                    let devices = me.look_at_outputs().unwrap_or_default();
+                    let list: Vec<AudioDevice> = devices.into_iter().map(audio_device).collect();
                     Ok(json(&list))
                 }))
                 .await
@@ -9166,9 +9288,7 @@ impl CoreState {
                 blocking(Box::new(|me| {
                     let found = crate::vb_cable::install()?;
                     // Taken into use as any VB-CABLE that comes (watch_cables)
-                    if let Ok(d) = session_host::devices::render_devices() {
-                        me.watch_cables(&d);
-                    }
+                    let _ = me.look_at_outputs();
                     Ok(json(&found))
                 }))
                 .await
@@ -9634,6 +9754,10 @@ impl CoreState {
                 self.hidden_to_tray();
                 Ok(Value::Null)
             }
+            Method::AppUpdateLater { version } => {
+                self.update_told(&version);
+                Ok(Value::Null)
+            }
             Method::SettingsBackup { path, pairings } => {
                 not_in_service_mode()?;
                 blocking(Box::new(move |me| {
@@ -9749,7 +9873,9 @@ impl CoreState {
         std::thread::spawn(move || {
             // A failure is in the update state
             if let Ok(u) = me.check_update() {
-                me.announce_update(&u);
+                // Elsewhere BlueCaster cannot install it: a reminder every
+                // day would be nothing the user can act on in the app
+                me.announce_update(&u, cfg!(windows));
             }
         });
     }
@@ -10299,6 +10425,65 @@ mod tests {
         assert_eq!(b.url.as_deref(), Some("https://example.com/v3.3.0"));
         let b = update_balloon("ja", &u, "3.2.0");
         assert!(b.text.ends_with("\n更新するには、新しいバージョンをソースからビルドしてください。"), "{}", b.text);
+    }
+
+    #[test]
+    fn a_release_is_told_of_once_or_until_the_user_answers() {
+        crate::os::install();
+        let dir = std::env::temp_dir().join(format!("bluecaster-state-update-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = || {
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let options = bluecaster_core::ServiceOptions {
+                config_dir: dir.clone(),
+                hci_tcp: None,
+                capture: bt_hci::capture::HciCapture::new(),
+                afh: None,
+                usb: Default::default(),
+            };
+            let service = Arc::new(Service::new(options, tx));
+            service.set_settings(CoreSettings::load(&dir));
+            let (told, shown) = std::sync::mpsc::channel();
+            let balloon = move |b: BalloonRequest| told.send(b.url.unwrap()).unwrap();
+            (CoreState::new(service, Box::new(|_| {}), Box::new(|| {}), Box::new(balloon)), shown)
+        };
+        let found = |version: &str| UpdateState {
+            available: Some(ipc::UpdateInfo {
+                version: version.into(),
+                url: version.into(),
+                prerelease: false,
+                manifest_url: String::new(),
+                notes: String::new(),
+                has_build: false,
+            }),
+            ..UpdateState::default()
+        };
+        let (state, shown) = start();
+        state.announce_update(&UpdateState::default(), false);
+        for version in ["3.3.0", "3.3.0"] {
+            state.announce_update(&found(version), false);
+        }
+        assert_eq!(shown.try_iter().collect::<Vec<_>>(), ["3.3.0"]);
+        // Kept over a start; the next release is told of
+        let (state, shown) = start();
+        for version in ["3.3.0", "3.4.0", "3.4.0"] {
+            state.announce_update(&found(version), false);
+        }
+        assert_eq!(shown.try_iter().collect::<Vec<_>>(), ["3.4.0"]);
+        // Windows: at every daily check, until the user answers the window
+        for _ in 0..2 {
+            state.announce_update(&found("3.5.0"), true);
+        }
+        assert_eq!(shown.try_iter().count(), 2);
+        state.update_told("3.5.0");
+        state.announce_update(&found("3.5.0"), true);
+        let (state, shown) = start();
+        for version in ["3.5.0", "3.6.0"] {
+            state.announce_update(&found(version), true);
+        }
+        assert_eq!(shown.try_iter().collect::<Vec<_>>(), ["3.6.0"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -11085,7 +11270,7 @@ mod tests {
             CoreState::new(Arc::new(Service::new(options, tx)), Box::new(|_| {}), Box::new(|| {}), Box::new(|_| {}));
         let hifi = render_device("{hifi}", "Hi-Fi Cable Input (VB-Audio Hi-Fi Cable)", false);
         let before = [render_device("{spk}", "Speakers (Realtek(R) Audio)", true), hifi.clone()];
-        state.watch_cables(&before);
+        state.watch_cables(&before, &[]);
         assert!(state.service.settings().awaiting_vb_cable);
         // A device added on Audio Devices: Windows default, and the Hi-Fi
         // Cable for its microphone as the rules gave it then
@@ -11103,7 +11288,7 @@ mod tests {
             hifi,
             render_device("{vb}", "CABLE Input (VB-Audio Virtual Cable)", true),
         ];
-        state.watch_cables(&after);
+        state.watch_cables(&after, &[]);
         let p = &profiles::load(&dir)[0];
         assert_eq!((p.capture_mode.as_str(), p.audio_device_id.as_str()), ("virtual", "{hifi}"));
         assert_eq!(
@@ -11214,6 +11399,225 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn the_settings_follow_an_adapter_to_its_new_port() {
+        crate::os::install();
+        let dir = std::env::temp_dir().join(format!("bluecaster-state-ports-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (old, new) = (r"USB\VID_1234&PID_0001\1-4", r"USB\VID_1234&PID_0001\1-5");
+        let mut settings =
+            CoreSettings { adapter_id: old.into(), auracast_adapter_id: "other".into(), ..Default::default() };
+        settings.adapter_labels.insert(old.into(), "Desk".into());
+        settings.save(&dir).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let options = bluecaster_core::ServiceOptions {
+            config_dir: dir.clone(),
+            hci_tcp: None,
+            capture: bt_hci::capture::HciCapture::new(),
+            afh: None,
+            usb: Default::default(),
+        };
+        let service = Arc::new(Service::new(options, tx));
+        service.set_settings(CoreSettings::load(&dir));
+        let state = CoreState::new(service, Box::new(|_| {}), Box::new(|| {}), Box::new(|_| {}));
+        // Two adapters with one address: the chosen one is still there
+        let there: AdapterInfo = serde_json::from_value(serde_json::json!({
+            "instance_id": old, "vid": 0x1234, "pid": 1, "display_name": "", "device_name": "", "vendor": "",
+            "driver": "winusb", "driver_service": "", "realtek_chip": null, "firmware_present": null,
+            "firmware_files": []
+        }))
+        .unwrap();
+        let (_, s) = state.snapshot();
+        state.publish(Event::Adapter(AdapterState { adapters: vec![there], ..s.adapter.clone() }));
+        state.adapter_moved(old, new);
+        assert_eq!(state.service.settings().adapter_id, old);
+        state.publish(Event::Adapter(AdapterState { adapters: Vec::new(), ..s.adapter }));
+        state.adapter_moved(old, new);
+        assert_eq!(state.with_snapshot(|s| s.settings.adapter_id.clone()), new);
+        let kept = CoreSettings::load(&dir);
+        assert_eq!((kept.adapter_id.as_str(), kept.auracast_adapter_id.as_str()), (new, "other"));
+        assert_eq!(kept.adapter_labels.get(new).map(String::as_str), Some("Desk"));
+        assert_eq!(kept.adapter_labels.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_running_broadcast_takes_its_sources_new_id_in_place() {
+        crate::os::install();
+        let dir = std::env::temp_dir().join(format!("bluecaster-state-follow-live-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let device = |id: &str| profiles::Output {
+            id: id.into(),
+            name: format!("Cable {id}"),
+            stable_id: Some("stable".into()),
+        };
+        let plays = |kind: &str, id: &str| {
+            let name = if id == "{old}" { "Cable".into() } else { format!("Cable {id}") };
+            broadcast_source(kind, Some(id), Some(&name), "").unwrap().unwrap()
+        };
+        for kind in ["output", "input"] {
+            let text = serde_json::json!({"method": "stream.start_broadcast", "params": {
+                "name": "Room", "quality": "hq", "source": kind, "source_id": "{old}", "source_name": "Cable"}});
+            std::fs::write(paths::auracast_last_file(&dir), text.to_string()).unwrap();
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let options = bluecaster_core::ServiceOptions {
+                config_dir: dir.clone(),
+                hci_tcp: None,
+                capture: bt_hci::capture::HciCapture::new(),
+                afh: None,
+                usb: Default::default(),
+            };
+            let s = CoreState::new(
+                Arc::new(Service::new(options, tx)),
+                Box::new(|_| {}),
+                Box::new(|| {}),
+                Box::new(|_| {}),
+            );
+            let look = |id: &str| {
+                let list = vec![device(id)];
+                match kind {
+                    "output" => s.follow_broadcast(&list, || panic!("read")),
+                    _ => s.follow_broadcast(&[], || list),
+                }
+            };
+            let request = |source| {
+                let p = CoreProfile { device_address: "00:11:22:33:44:55".into(), ..CoreProfile::default() };
+                let le = bluecaster_core::le_request::LeRequest {
+                    broadcast: Some(Default::default()),
+                    ..Default::default()
+                };
+                bluecaster_core::StreamRequest { source, le: Some(le), ..p.to_request(1000).unwrap() }
+            };
+            s.publish(Event::Stream(StreamStatus { broadcast: Some("Room".into()), ..StreamStatus::default() }));
+            s.service.pretend_stream(request(plays(kind, "{old}")), CoreStreamState::Streaming);
+            look("{old}");
+            assert_eq!(s.service.asked_source(), None, "{kind}: nothing moved");
+            look("{new}");
+            assert_eq!(s.service.asked_source(), Some(plays(kind, "{new}")), "{kind}");
+            // Once: it plays the new one now
+            look("{new}");
+            assert_eq!(s.service.asked_source(), None, "{kind}");
+            // The next update while the broadcast starts again: taken at
+            // the look after that
+            s.service.pretend_stream(request(plays(kind, "{new}")), CoreStreamState::Reconnecting);
+            look("{third}");
+            assert_eq!(s.service.asked_source(), None, "{kind}");
+            s.service.pretend_stream(request(plays(kind, "{new}")), CoreStreamState::Streaming);
+            look("{third}");
+            assert_eq!(s.service.asked_source(), Some(plays(kind, "{third}")), "{kind}");
+            // The test signal in its place stays, and gives the new ID back
+            *s.measure_back.lock().unwrap() = Some((None, plays(kind, "{third}")));
+            s.service.pretend_stream(request(SourceRequest::TestTone), CoreStreamState::Streaming);
+            look("{fourth}");
+            assert_eq!(s.service.asked_source(), None, "{kind}");
+            assert_eq!(*s.measure_back.lock().unwrap(), Some((None, plays(kind, "{fourth}"))), "{kind}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A look at the devices has read the profiles and not saved them yet
+    #[test]
+    fn a_profile_or_device_that_goes_keeps_what_a_device_check_changes() {
+        type Remove = fn(&CoreState) -> Result<Value, ErrorInfo>;
+        let removals: [(&str, Remove); 2] =
+            [("profile", |s| s.delete_profile("Gone")), ("device", |s| s.forget_device("00:11:22:33:44:66", false))];
+        crate::os::install();
+        for (what, remove) in removals {
+            let dir = std::env::temp_dir().join(format!("bluecaster-state-removes-{what}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let profile = |name: &str, address: &str, output: &str| CoreProfile {
+                name: name.into(),
+                device_address: address.into(),
+                audio_device_id: output.into(),
+                ..CoreProfile::default()
+            };
+            let (kept, gone) = ("00:11:22:33:44:55", "00:11:22:33:44:66");
+            profiles::save(&dir, &[profile("Kept", kept, "{old}"), profile("Gone", gone, "{old}")]).unwrap();
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let options = bluecaster_core::ServiceOptions {
+                config_dir: dir.clone(),
+                hci_tcp: None,
+                capture: bt_hci::capture::HciCapture::new(),
+                afh: None,
+                usb: Default::default(),
+            };
+            let state = CoreState::new(
+                Arc::new(Service::new(options, tx)),
+                Box::new(|_| {}),
+                Box::new(|| {}),
+                Box::new(|_| {}),
+            );
+            let look = state.device_look.enter();
+            let mut read = profiles::load(&dir);
+            std::thread::scope(|scope| {
+                let removal = scope.spawn(|| remove(&state).unwrap());
+                std::thread::sleep(Duration::from_millis(200));
+                read.iter_mut().for_each(|p| p.audio_device_id = "{new}".into());
+                profiles::save(&dir, &read).unwrap();
+                drop(look);
+                removal.join().unwrap();
+            });
+            let left: Vec<_> = profiles::load(&dir).into_iter().map(|p| (p.name, p.audio_device_id)).collect();
+            assert_eq!(left, [("Kept".to_owned(), "{new}".to_owned())], "{what}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn of_two_looks_at_the_devices_the_newer_list_counts() {
+        crate::os::install();
+        let dir = std::env::temp_dir().join(format!("bluecaster-state-two-looks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let options = bluecaster_core::ServiceOptions {
+            config_dir: dir.clone(),
+            hci_tcp: None,
+            capture: bt_hci::capture::HciCapture::new(),
+            afh: None,
+            usb: Default::default(),
+        };
+        let state =
+            CoreState::new(Arc::new(Service::new(options, tx)), Box::new(|_| {}), Box::new(|| {}), Box::new(|_| {}));
+        let chosen = CoreProfile {
+            name: "Buds".into(),
+            device_address: "C0:11:22:33:44:55".into(),
+            capture_mode: "output".into(),
+            audio_device_id: "{old}".into(),
+            audio_device_name: "Headset".into(),
+            ..CoreProfile::default()
+        };
+        profiles::save(&dir, &[chosen]).unwrap();
+        let outputs = |id: &str| -> Result<OutputsRead, ()> {
+            let stable = session_host::devices::StableId { id: id.into(), stable_id: "stable".into() };
+            Ok((vec![render_device(id, "Headset", true)], vec![stable]))
+        };
+        state.look_at(|| outputs("{old}")).unwrap();
+        let (reading, read) = std::sync::mpsc::channel();
+        let (done, newer) = std::sync::mpsc::channel();
+        let (older, outputs) = (&state, &outputs);
+        std::thread::scope(|threads| {
+            threads.spawn(move || {
+                older.look_at(|| {
+                    let list = outputs("{old}");
+                    reading.send(()).unwrap();
+                    // Time for the newer look to end before this one goes on,
+                    // were it not made to wait
+                    let _ = newer.recv_timeout(Duration::from_millis(300));
+                    list
+                })
+            });
+            read.recv().unwrap();
+            state.look_at(|| outputs("{new}")).unwrap();
+            let _ = done.send(());
+        });
+        assert_eq!(profiles::load(&dir)[0].audio_device_id, "{new}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// One profile for each virtual output of this PC, followed over a real
     /// driver update: run once before it and once after it, with the same
     /// folder in BLUECASTER_FOLLOW_DIR (docs/virtual-audio-driver-dev.md)
@@ -11256,7 +11660,7 @@ mod tests {
             assert!(!before.is_empty(), "no virtual output");
             profiles::save(&dir, &before).unwrap();
         }
-        state.watch_cables(&devices);
+        state.watch_cables(&devices, &session_host::devices::render_stable_ids());
         let after = profiles::load(&dir);
         assert_eq!(after.len(), before.len());
         let mut moved = 0;
@@ -11292,7 +11696,7 @@ mod tests {
             CoreState::new(Arc::new(Service::new(options, tx)), Box::new(|_| {}), Box::new(|| {}), Box::new(|_| {}));
         let hdmi = |default| render_device("{hdmi}", "LG TV (NVIDIA High Definition Audio)", default);
         let vb = |default| render_device("{vb}", "CABLE Input (VB-Audio Virtual Cable)", default);
-        state.watch_cables(&[hdmi(true)]);
+        state.watch_cables(&[hdmi(true)], &[]);
         let added = CoreProfile {
             name: "Buds".into(),
             device_address: "C0:11:22:33:44:55".into(),
@@ -11306,27 +11710,27 @@ mod tests {
         };
         // The microphone, the sound from the HDMI output: before and after
         // the cable's setup makes it Windows' default output
-        state.watch_cables(&[hdmi(true), vb(false)]);
+        state.watch_cables(&[hdmi(true), vb(false)], &[]);
         assert_eq!(set_up(), ("output".into(), "{hdmi}".into(), "{vb}".into()));
-        state.watch_cables(&[hdmi(false), vb(true)]);
+        state.watch_cables(&[hdmi(false), vb(true)], &[]);
         assert_eq!(set_up(), ("output".into(), "{hdmi}".into(), "{vb}".into()));
         // Windows lists nothing for a moment: nothing is known
-        state.watch_cables(&[]);
+        state.watch_cables(&[], &[]);
         assert_eq!(set_up(), ("output".into(), "{hdmi}".into(), "{vb}".into()));
         // The cable uninstalled: as before it came, nothing left unchosen
-        state.watch_cables(&[hdmi(true)]);
+        state.watch_cables(&[hdmi(true)], &[]);
         assert_eq!(set_up(), ("loopback".into(), String::new(), String::new()));
         // And installed again
-        state.watch_cables(&[hdmi(true), vb(false)]);
+        state.watch_cables(&[hdmi(true), vb(false)], &[]);
         assert_eq!(set_up(), ("output".into(), "{hdmi}".into(), "{vb}".into()));
         // Uninstalled where there is a sound card too: the microphone into
         // it, Off (Auto would open for the card's own microphone)
         let speakers = render_device("{spk}", "Speakers (Realtek(R) Audio)", true);
-        state.watch_cables(&[speakers.clone(), hdmi(false)]);
+        state.watch_cables(&[speakers.clone(), hdmi(false)], &[]);
         assert_eq!(set_up(), ("output".into(), "{hdmi}".into(), "{spk}".into()));
         assert_eq!(profiles::load(&dir)[0].headset_mic, "off");
         // A cable again: the microphone on it, on Auto
-        state.watch_cables(&[speakers, hdmi(false), vb(false)]);
+        state.watch_cables(&[speakers, hdmi(false), vb(false)], &[]);
         assert_eq!(set_up(), ("output".into(), "{hdmi}".into(), "{vb}".into()));
         assert_eq!(profiles::load(&dir)[0].headset_mic, "auto");
         let _ = std::fs::remove_dir_all(&dir);
@@ -11465,9 +11869,9 @@ mod tests {
                             (p.capture_mode, source, p.mic_device_id, p.headset_mic)
                         };
                         // Nothing moves while nothing came or went
-                        state.watch_cables(&before);
+                        state.watch_cables(&before, &[]);
                         let settled = read();
-                        state.watch_cables(&after);
+                        state.watch_cables(&after, &[]);
                         let got = read();
                         let want = fresh_setup(&after);
                         // The display it had (Windows' default then) stays:

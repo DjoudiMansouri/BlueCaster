@@ -3504,6 +3504,7 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
     let mut health = StreamHealth::start(host.stats().clone(), format.sample_rate, active.health());
     let mut idle = pipeline::idle_suspend::IdleSuspend::new(codec::dev::overrides().idle_suspend_secs);
     let mut resync = pipeline::loss_resync::LossResync::from_env();
+    let mut link_rate = crate::link_clock_rate::LinkClockRate::default();
     if resync.pct() > 0 {
         tracing::info!(
             "stream: restarts after losing {}% of the audio over 10 s, once the link is clean",
@@ -3794,6 +3795,15 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
         let period = active.running().and_then(Running::period).map_or(0, |p| p.as_micros() as u32);
         host.stats().capture_period_us.store(period, std::sync::atomic::Ordering::Relaxed);
         health.tick(|| active.health());
+        // BlueCaster's own cable runs as fast as a stream that is timed by
+        // the link's clock. Others play at the headphones' own pace, which
+        // nothing tells: the cable stays on the PC's clock.
+        if matches!(current_source, SourceRequest::Cable { .. })
+            && let Some(running) = active.running()
+        {
+            let timed = timed_by_link_clock(kind, &encoder_config.peer);
+            running.clock().follow(link_rate.observe(host.stats().piconet_clock().filter(|_| timed)));
+        }
 
         // Sleep, or an adapter that stopped working, leaves a stack that
         // reports no disconnect: it is started anew and the device connected
