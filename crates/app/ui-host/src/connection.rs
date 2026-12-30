@@ -25,6 +25,7 @@ use std::time::Duration;
 use ipc::{ClientMessage, ErrorInfo, LogLevel, Method, Msg, PROTOCOL_VERSION};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::APP_VERSION;
@@ -39,6 +40,12 @@ mod link;
 /// app.run_as_admin: the user may take a while on the UAC prompt, and the
 /// call itself may take minutes (a driver change)
 const ADMIN_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// How long the core may take from its welcome to its first snapshot: it
+/// reads the adapters first, seconds on a busy PC. Longer, and the window says
+/// that the core does not respond; it stays connected and goes on when the
+/// snapshot comes.
+const SNAPSHOT_WAIT: Duration = Duration::from_secs(60);
 
 /// What the host tells the window
 #[derive(Debug, Clone, PartialEq)]
@@ -461,7 +468,7 @@ async fn run_at(host: Arc<Host>, address: link::Address) {
     loop {
         host.set_status(Status::Connecting);
         let pipe = link::connect(&host, &address).await;
-        let ended = session(&host, pipe).await;
+        let ended = session(&host, pipe, SNAPSHOT_WAIT).await;
         *lock(&host.out) = None;
         host.fail_pending();
         match ended {
@@ -493,7 +500,7 @@ fn rejected(reason: String, service: bool) -> Status {
     }
 }
 
-async fn session(host: &Host, pipe: link::Stream) -> Ended {
+async fn session<S: AsyncRead + AsyncWrite>(host: &Host, pipe: S, snapshot_wait: Duration) -> Ended {
     let (rd, mut wr) = tokio::io::split(pipe);
     let mut frames = ipc::FrameReader::new(rd);
     let hello = ClientMessage::Hello {
@@ -514,11 +521,24 @@ async fn session(host: &Host, pipe: link::Stream) -> Ended {
         }
     };
     let reader = async {
+        // The core's name, from its welcome to its first snapshot
+        let mut starting: Option<String> = None;
+        let late = tokio::time::sleep(snapshot_wait);
+        tokio::pin!(late);
+        let mut told = false;
         loop {
             // Read as plain JSON: a newer minor version of the core may send
             // event kinds this build does not know; the window ignores
             // them instead of the connection failing here
-            let msg: Value = match frames.read().await {
+            let read = tokio::select! {
+                m = frames.read() => m,
+                () = &mut late, if starting.is_some() && !told => {
+                    told = true;
+                    host.set_status(link::silent());
+                    continue;
+                }
+            };
+            let msg: Value = match read {
                 Ok(Some(m)) => m,
                 Ok(None) | Err(_) => return Ended::Broken,
             };
@@ -527,11 +547,19 @@ async fn session(host: &Host, pipe: link::Stream) -> Ended {
                     // A set-up that switched cores is over
                     host.set_switching(false);
                     let server = msg.get("server").and_then(Value::as_str).unwrap_or("").to_string();
+                    late.as_mut().reset(tokio::time::Instant::now() + snapshot_wait);
+                    starting = Some(server.clone());
                     host.set_status(Status::Connected { server });
                     // A new connection has no subscription yet
                     let merged = merge(lock(&host.subscriptions).values());
                     if merged != Subscription::default() {
                         host.send_subscription(merged);
+                    }
+                }
+                Some("snapshot") => {
+                    if let Some(server) = starting.take() {
+                        // Again, if it was late
+                        host.set_status(Status::Connected { server });
                     }
                 }
                 Some("reject") => {
@@ -614,6 +642,36 @@ mod tests {
         // The core waits up to 10 s for the stack and 10 s for the self-test
         assert!(timeout_for("hid.enable", &Value::Null) > Duration::from_secs(20));
         assert!(timeout_for("hid.add", &Value::Null) >= Duration::from_secs(30));
+    }
+
+    /// A core that welcomes the window but does not finish its start is
+    /// reported; when its snapshot comes after all, the window goes on
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_core_without_a_snapshot_is_reported() {
+        use serde_json::json;
+        let (host, mut events) = tests_support::host(tokio::runtime::Handle::current());
+        let (window, mut core) = tokio::io::duplex(1 << 16);
+        let wait = Duration::from_millis(300);
+        let talk = async {
+            let _: Value = ipc::read_frame(&mut core).await.unwrap().unwrap();
+            ipc::write_frame(&mut core, &json!({ "type": "welcome", "server": "slow" })).await.unwrap();
+            let connected = Status::Connected { server: "slow".into() };
+            assert_eq!(events.recv().await, Some(HostEvent::Status(connected.clone())));
+            assert!(matches!(events.recv().await, Some(HostEvent::Message(_))));
+            assert_eq!(events.recv().await, Some(HostEvent::Status(link::silent())));
+            let snapshot = json!({ "type": "snapshot", "rev": 0, "state": {} });
+            ipc::write_frame(&mut core, &snapshot).await.unwrap();
+            assert_eq!(events.recv().await, Some(HostEvent::Status(connected)));
+            assert_eq!(events.recv().await, Some(HostEvent::Message(snapshot)));
+            // Once is enough: nothing more is reported while it runs
+            assert!(tokio::time::timeout(2 * wait, events.recv()).await.is_err());
+            drop(core);
+        };
+        let limit = Duration::from_secs(20);
+        let (ended, ()) = tokio::time::timeout(limit, async { tokio::join!(session(&host, window, wait), talk) })
+            .await
+            .expect("the core is reported");
+        assert!(matches!(ended, Ended::Broken));
     }
 
     /// Without a connection, a request answers "not connected" on its
