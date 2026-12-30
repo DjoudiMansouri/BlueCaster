@@ -55,6 +55,8 @@ nav_order: 2.3
 
 이 탭에는 **크로스피드**([크로스피드](#crossfeed) 참조)와 **트레이 아이콘에 배터리 잔량 표시**([트레이와 플라이아웃](usage#tray) 참조)도 있습니다.
 
+Mac에서는 이 탭에 **오디오 장치 버튼으로 재생 제어**도 있습니다. 이 옵션을 켜면 macOS가 손쉬운 사용 권한을 요청합니다. 권한은 **시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용**에서 바꿀 수 있습니다. 헤드폰 버튼은 키보드의 미디어 키처럼 작동하므로, 재생 중인 앱이 없으면 macOS가 음악 앱을 열 수 있습니다. 정지 버튼은 작동하지 않습니다. 이 기능은 아직 Mac에서 테스트하지 않았습니다.
+
 ### 코덱 설정 {#developer-codec-settings}
 
 **스트림** 탭의 **코덱 설정**에는 다음이 있습니다.
@@ -454,7 +456,7 @@ bluecaster_decode "%APPDATA%\BlueCaster\hci_20260925_120000.pklg" -o C:\temp\che
 
 - 빨간 채널은 어댑터 자체의 AFH가 뺀 채널입니다. RTL8761BU 어댑터에서 LHDC V5를 900 또는 1000 kbps로 고정하면, 패킷 전송이 계속 실패하는 채널도 BlueCaster가 제외합니다.
 - Wi-Fi 채널 폭의 대부분이 빨가면 탭에 그 채널 이름이 표시됩니다.
-- BlueCaster가 어댑터에 피하도록 요청한 채널(자동 또는 수동, [Wi-Fi 채널 피하기](usage#avoid-wifi) 참조)에는 테두리가 그려집니다.
+- 테두리가 있는 회색 채널은 BlueCaster가 어댑터에 피하도록 요청한 채널입니다(자동 또는 수동, [Wi-Fi 채널 피하기](usage#avoid-wifi) 참조). 해당 Wi-Fi 채널 번호도 강조 표시됩니다. Wi-Fi 채널 하나의 폭은 약 22 MHz이지만 번호 간격은 5 MHz에 불과합니다. 그래서 4~9를 피하면 대략 2~11까지 회색으로 표시됩니다.
 
 개발자 모드의 **스캔**은 Windows에 새 Wi-Fi 스캔을 요청하고, 2.4 GHz 네트워크를 대역 위에 그립니다. 신호가 강할수록 높게 그립니다.
 
@@ -837,7 +839,7 @@ LE 키를 얻는 방법:
 | `--fallback` | 헤드폰이 `-c` 코덱을 제공하지 않으면 오류로 중지하는 대신, 앱처럼 헤드폰이 제공하는 가장 좋은 코덱으로 대체 |
 | `-m <mode>` | 캡처 모드: `loopback` (기본값), `virtual`, `app`, `bluetooth` (`--a2dp-sink`와 함께), `pc_link` ([PC 오디오 연결](#pc-audio-link) 참조) |
 | `--audio-device <id>` | `-m virtual`에 사용할 렌더링 장치 |
-| `--app <exe>` | `-m app`으로 소리를 보낼 앱의 프로그램 파일 (예: Windows에서는 `spotify.exe`, Linux에서는 `firefox`). macOS에서는 아직 사용할 수 없음 |
+| `--app <exe>` | `-m app`으로 소리를 보낼 앱의 프로그램 파일 (예: Windows에서는 `spotify.exe`, Linux에서는 `firefox`, macOS에서는 `Music`) |
 | `--headset-mic` | 헤드셋 마이크([입력 소스](usage#input-source) 참조): 헤드폰의 마이크를 `--mic-output`으로 재생합니다. 그동안 클래식 장치는 통화 음질로 재생합니다. `--le-audio`와 함께 쓰면 마이크도 전달하는 LE Audio 구성을 사용합니다 |
 | `--mic-output <name>` | 마이크를 재생할 출력 장치. 이름의 일부로 지정 (예: `"CABLE Input"`. 기본값: Windows 기본 출력), 또는 기록할 `.wav` 파일. Linux에서 기본값은 [BlueCaster Microphone](setup#linux-microphone)이라는 입력 장치 |
 | `--voice-codec <cvsd\|msbc\|lc3_swb>` | `--headset-mic`와 함께, 클래식 장치: 사용할 가장 좋은 통화 코덱 (헤드폰이 지원하지 않으면 한 단계 낮은 코덱. 기본값: 양쪽이 지원하는 가장 좋은 코덱) |

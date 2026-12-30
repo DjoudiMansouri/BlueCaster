@@ -222,7 +222,7 @@ flowchart LR
 
 | 文件夹 | Crate | 作用 |
 |:--|:--|:--|
-| `crates/audio` | `audio-capture` | WASAPI 捕获（`wasapi` crate）：系统环回、虚拟设备、单个应用（进程环回）、BlueCaster 自有的虚拟线缆；在 Linux 上是 PipeWire 捕获（`pipewire` crate）：默认输出设备、BlueCaster 自有的输出设备、单个应用；在 macOS 上是 Core Audio 捕获（`cpal` crate）：输出设备或输入设备；应用列表、测试音、重新打开已停止的音源（`supervise`） |
+| `crates/audio` | `audio-capture` | WASAPI 捕获（`wasapi` crate）：系统环回、虚拟设备、单个应用（进程环回）、BlueCaster 自有的虚拟线缆；在 Linux 上是 PipeWire 捕获（`pipewire` crate）：默认输出设备、BlueCaster 自有的输出设备、单个应用；在 macOS 上是 Core Audio 捕获（`cpal` crate）：输出设备、输入设备或单个应用；应用列表、测试音、重新打开已停止的音源（`supervise`） |
 | `crates/audio` | `audio-render` | 播放：在输出设备上播放耳机麦克风和 A2DP 接收工具的音乐（WASAPI、Core Audio 或 PipeWire）、Linux 上 BlueCaster 自己的麦克风设备、WAV 文件、在第二个输出上播放测试信号 |
 | `crates/audio` | `audio-devices` | 系统的音频设备：设备列表、默认设备、输出音量、按应用的音量（音量合成器，仅限 Windows 和 Linux） |
 | `crates/audio` | `audio-driver-proto` | 应用与 BlueCaster 自有虚拟音频驱动程序之间的消息 |
@@ -271,7 +271,7 @@ flowchart LR
 | `crates/transport` | `driver-logic` | BlueCaster 自有 USB 驱动程序中无需调用 Windows 就能做出的判断，因此不用驱动程序工具包也能测试。只有该驱动程序使用 |
 | `crates/transport` | `driver-info` | 以纯数据表示 Windows 中有关 USB 适配器及其驱动程序的信息：设备的 ID 和状态、驱动程序包的 INF、Zadig 等工具生成的程序包、已安装的驱动程序。由 `win-sys` 读取，供 `bt-chips` 和核心使用 |
 | `crates/platform` | `win-sys` | 没有 Rust 库可用的 Win32 API：MMCSS、默认音频设备（IPolicyConfig）、WLAN API（AFH）、电源通知、Run 注册表项、媒体键、管道的 DACL、权限提升、WinUSB 驱动程序分配（SetupAPI），以及 Windows 自带的蓝牙（其无线电、已配对设备和链接密钥） |
-| `crates/platform` | `mac-sys` | 没有安全的 Rust 库可用的 macOS API：音频线程的调度、音频设备的连接方式及其音量、默认设备、设备变更通知、共享时钟、睡眠和唤醒、电源、macOS 版本、进程的 CPU 时间和线程、为进程停用 App Nap、Wi-Fi 信道、菜单栏中的图标、强调色、正在录音的应用、应用的通知，以及在所有应用中都有效的快捷键。在其他系统上为空 |
+| `crates/platform` | `mac-sys` | 没有安全的 Rust 库可用的 macOS API：音频线程的调度、音频设备的连接方式及其音量、默认设备、设备变更通知、共享时钟、睡眠和唤醒、电源、macOS 版本、进程的 CPU 时间和线程、为进程停用 App Nap、Wi-Fi 信道、菜单栏中的图标、强调色、正在录音的应用、录制应用或设备所播放声音的 tap、应用的通知、在所有应用中都有效的快捷键，以及按下媒体键。在其他系统上为空 |
 | `crates/platform` | `linux-sys` | 没有安全的 Rust 库可用的 Linux 服务：提高音频线程的优先级（通过 D-Bus 使用 RealtimeKit，或直接调用内核），并通过 D-Bus 处理睡眠和唤醒、与系统配对的设备、媒体播放器、桌面通知、托盘图标和 Wi-Fi 频率（来自 NetworkManager）。在其他系统上为空 |
 | `crates/platform` | `os-api` | 核心需要操作系统提供的功能：每种角色一个 trait（加密文件、USB 适配器、Windows 自带的蓝牙、Wi-Fi、电源、系统信息、进程、输入、名称）及其数据类型 |
 | `crates/platform` | `os-host` | 实现 `os-api` 的 trait：在 Windows 上使用 `win-sys`，在 macOS 上使用 `mac-sys`，在 Linux 上使用 `linux-sys`、内核和 D-Bus |
@@ -518,7 +518,10 @@ flowchart TD
 - **来源**：默认输出设备的系统环回、所选（虚拟）设备的环回，或单个应用及其子进程的进程环回（Windows 10 内部版本 19041 或更高版本）
 - **格式**：提供设备在共享模式下的混音格式（通常为 float32）。由流水线为编码器转换。
 - **应用程序模式**：等待应用启动，并在应用重启后继续捕获
-- **在 macOS 上**（`src/macos/`）：通过 Core Audio（`cpal` crate）捕获，没有单个应用的音源。捕获输出设备需要 macOS 14.6 或更高版本。
+- **在 macOS 上**（`src/macos/`）：通过 Core Audio（`cpal` crate）捕获。捕获输出设备或应用需要 macOS 14.6 或更高版本。
+  - 应用程序模式通过 Core Audio 的 tap 录制该应用各个进程的声音，并随进程的启动和结束自动更新。应用包内的辅助程序也属于该应用。
+  - 同时带有输入的输出设备通过 `mac-sys` 的 tap 录制，因为 `cpal` 会改为录制麦克风。
+  - 这两种 tap 都尚未在 Mac 上测试过。
 - **在 Linux 上**（`src/linux/`）：通过 PipeWire（`pipewire` crate）捕获。
   - 应用程序模式会将该应用的所有 PipeWire 流连接到捕获流。应用的声音仍会在其自己的输出设备上播放。
   - 系统环回录制默认输出设备，默认设备更改时会跟着切换。
@@ -758,7 +761,7 @@ AAC 和 SBC 使用 A2DP 规范中定义的标准 A2DP 编解码器 ID。
 | `pairing\link_keys.txt` | 链接密钥：与 v1 或 2.0.x 配对过的耳机无需重新配对即可再次连接 |
 | `pairing\le_audio_bonds.tlv`、`pairing\le_audio_csip.txt` | LE Audio：LE 绑定信息（含 GATT 服务器持久保存的 CCC 值）以及协调集 |
 | `pairing\windows_le_keys.txt`、`pairing\replaced_windows_keys.json` | 从 Windows 接管的 LE 密钥（保留到某个协议栈将其加入为止）；**恢复原始驱动程序**替换掉的 Windows 密钥 |
-| `adapters\adapter_caps.json` | 堆栈对每个适配器所了解的信息（是否支持 LE Audio、地址、HCI 版本、Windows 中的名称） |
+| `adapters\adapter_caps.json` | 堆栈对每个适配器所了解的信息（是否支持 LE Audio、地址、HCI 版本、Windows 中的名称，在 Linux 和 macOS 上还有 USB 序列号） |
 | `adapters\driver\<instance id>.json` | 每个被 BlueCaster 更改过驱动程序的适配器之前的驱动程序 |
 | `firmware\` | 固件文件（`*.bin`、`*.hcd`、`ibt-*`；Intel 的固件也位于 `firmware\intel\`，与 linux-firmware 的布局相同）；早期版本散放在设置文件夹中的文件会被移到这里 |
 | `logs\<YYYY-MM-DD>\core.log`、`ui.log`、`driver.log` | 核心、窗口和驱动程序辅助程序的日志，每天一个文件夹（UTC）；内容未做遮盖 |

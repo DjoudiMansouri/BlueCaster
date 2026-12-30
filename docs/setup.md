@@ -534,4 +534,4 @@ Turning off Bluetooth disconnects all Bluetooth devices from your Mac, including
 - **Menu bar:** BlueCaster has a menu bar item instead of a tray icon. The menu shows the connection status and the battery level. From the menu you can also connect or disconnect a device, change noise control, open BlueCaster and quit.
 - **Closing the window:** The audio continues and BlueCaster stays in the Dock. To stop BlueCaster, choose **Quit BlueCaster** or press Cmd+Q.
 - **Updates:** BlueCaster tells you about new versions but cannot install them. Download the new version from the release page, or [build it](building#macos) if there is none for macOS. Then replace the app.
-- **Not available yet:** Sending the sound of a single app, and the headphones' play/pause and track buttons.
+- **Headphone buttons:** To control playback with the headphones' play/pause and track buttons, turn on **Developer > Features > Control playback with the audio device's buttons** in developer mode. This has not been tested on a Mac yet.

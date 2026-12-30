@@ -419,12 +419,12 @@ No Mac, há estas diferenças em relação ao Windows:
 - **Ajustes:** Você também pode escolher **BlueCaster > Ajustes…** na barra de menus ou pressionar Cmd+, (vírgula).
 - **Atalhos de teclado:** Use Control, Option e Command em vez de Ctrl, Alt e Win.
 - **Notificações:** O macOS pede sua permissão na primeira vez que o BlueCaster precisa mostrar uma notificação. Se você não permitir notificações, as opções de notificação não aparecem em **Configurações**. Você pode mudar sua escolha em **Ajustes do Sistema > Notificações**.
-- **Fonte de saída:** Escolha **Padrão do sistema**, um dispositivo de som ou um dispositivo virtual. O BlueCaster não consegue enviar o som de um único aplicativo nem o de um dispositivo de saída que também tenha microfone, como um headset USB.
+- **Fonte de saída:** Escolha **Padrão do sistema**, um dispositivo de som, um dispositivo virtual ou um aplicativo. Um aplicativo aparece na lista depois de reproduzir som pela primeira vez. Para o Safari, escolha **com.apple.WebKit.GPU** enquanto uma página da Web reproduz som. O envio do som de um aplicativo, ou de um dispositivo de saída que também tenha microfone (como um headset USB), ainda não foi testado em um Mac.
 - **Volume:** **Sincronização de volume do Windows** aparece como **Sincronização de volume do sistema**.
 - **Atualizações:** O BlueCaster avisa quando há uma nova versão, mas não consegue instalá-la. Baixe a nova versão na página da versão ou, se não houver uma para macOS, [compile-a](building#macos). Depois, substitua o aplicativo antigo.
 - **Pasta de configurações:** O BlueCaster guarda suas configurações em `~/Library/Application Support/BlueCaster`.
 - **Drivers:** O macOS não precisa de driver. Por isso, o BlueCaster não mostra os botões de driver nem consegue importar pareamentos do Windows.
-- **Ainda não disponível:** Envio do som de um único aplicativo e os botões de reproduzir/pausar e de troca de faixa dos fones de ouvido.
+- **Botões dos fones de ouvido:** Para controlar a reprodução com os botões de reproduzir/pausar e de troca de faixa dos fones de ouvido, ative **Desenvolvedor > Recursos > Controlar a reprodução pelos botões do dispositivo de áudio** no modo de desenvolvedor. Esse recurso ainda não foi testado em um Mac.
 
 ## Pasta de configurações {#settings-folder}
 

@@ -82,7 +82,7 @@ pub use le_stream::{
 pub use messages::{CodecStop, CodecStopKind, Msg};
 pub use service::{
     IdleListen, LeCliOptions, NamedController, OUTPUT_IS_STREAM, ScannedDevice, Service, ServiceEvent, ServiceOptions,
-    VoiceChange, is_start_error, preflight_remedy,
+    SettingsTx, VoiceChange, is_start_error, preflight_remedy,
 };
 pub use stack::realtek_usb_firmware;
 pub use stream::{

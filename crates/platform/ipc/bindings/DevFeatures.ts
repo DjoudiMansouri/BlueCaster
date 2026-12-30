@@ -105,4 +105,9 @@ virtual_keyboard: boolean,
  * BlueCaster's own virtual audio cable as an audio source, read from
  * its driver instead of through a loopback
  */
-own_cable: boolean, };
+own_cable: boolean, 
+/**
+ * macOS only: the headphones' buttons act as media keys, which takes the
+ * Accessibility permission (elsewhere they need no feature)
+ */
+media_keys: boolean, };
