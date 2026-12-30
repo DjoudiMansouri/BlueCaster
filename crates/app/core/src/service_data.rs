@@ -327,6 +327,7 @@ pub fn migrate<C: Into<Collected>>(
     let listed = crate::hid::listed_addresses(root)
         .map_err(|e| format!("cannot read the keyboard and mouse list: {}", e.kind()))?;
     let Collected { entries, adapter_le_bonds } = collect()?.into();
+    let listed = with_identities(root, listed, &entries, &adapter_le_bonds);
     let mut out = Outcome::default();
     let mut seen = Vec::new();
     for e in entries {
@@ -418,6 +419,57 @@ pub fn migrate<C: Into<Collected>>(
         .map_err(|err| format!("cannot record the move: {}", err.kind()))?;
     let _ = std::fs::remove_file(root.join(PENDING));
     Ok(out)
+}
+
+/// `listed`, and the other addresses of the same devices: one that was
+/// listed with a private address, which changes, has its keys saved under
+/// its identity address. The keys tell which one, in the service's files and
+/// in the user's.
+fn with_identities(
+    root: &Path,
+    mut listed: Vec<[u8; 6]>,
+    entries: &[Entry],
+    adapters: &[AdapterLeBonds],
+) -> Vec<[u8; 6]> {
+    // Resolvable private addresses only
+    let private: Vec<[u8; 6]> = listed.iter().copied().filter(|a| a[0] >> 6 == 0b01).collect();
+    if private.is_empty() {
+        return listed;
+    }
+    let is_listed = |irk: &[u8; 16]| private.iter().any(|a| bt_stack_host::resolves(irk, *a));
+    let bonds = |data: &[u8]| -> Vec<[u8; 6]> {
+        bt_store::le_bond_file::parse(data).iter().filter(|b| is_listed(&b.irk)).map(|b| b.addr).collect()
+    };
+    // A line has the device's addresses and its keys among its fields
+    let lines = |data: &[u8]| -> Vec<[u8; 6]> {
+        let key = |f: &str| from_hex(f).and_then(|k| <[u8; 16]>::try_from(k).ok()).is_some_and(|k| is_listed(&k));
+        let text = String::from_utf8_lossy(data);
+        let theirs = text.lines().filter(|l| l.split_whitespace().any(key));
+        theirs.flat_map(|l| l.split_whitespace().filter_map(bt_api::parse_addr)).collect()
+    };
+    let sent = |found: &Found, max: usize| match found {
+        Found::Data { hex } if hex.len() <= max * 2 => from_hex(hex).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let own = |path: &Path| crate::os_hooks::os().read_secret(path).unwrap_or_default();
+    let shared = item_path(root, Item::LeBonds);
+    let mut found = bonds(&own(&shared));
+    for file in bt_store::le_bond_file::adapter_files(&shared) {
+        found.extend(bonds(&own(&file)));
+    }
+    found.extend(lines(&own(&item_path(root, Item::WindowsLeKeys))));
+    for e in entries {
+        match e.item {
+            Item::LeBonds => found.extend(bonds(&sent(&e.found, e.item.max_bytes()))),
+            Item::WindowsLeKeys => found.extend(lines(&sent(&e.found, e.item.max_bytes()))),
+            _ => {}
+        }
+    }
+    for b in adapters {
+        found.extend(bonds(&sent(&b.found, Item::LeBonds.max_bytes())));
+    }
+    listed.extend(found);
+    listed
 }
 
 /// `checked`, the user's file for `path`, with the keys of the keyboards
@@ -1600,6 +1652,53 @@ mod tests {
             .collect();
         waiting.sort_unstable();
         assert_eq!(waiting, [(KEYBOARD, 0x11), (BUDS, 0x33)]);
+    }
+
+    /// A keyboard listed with a private address: its keys are saved under its
+    /// identity address, and are its own all the same
+    #[test]
+    fn a_keyboard_listed_with_a_private_address_keeps_its_keys() {
+        let t = TempDir::new("private");
+        let root = &t.0;
+        // The specification's example of a key and an address made with it
+        const IRK: &str = "ec0234a357c8ad05341010a60a397d9b";
+        const IDENTITY: [u8; 6] = [0x00, 0xA2, 0xD0, 0x00, 0x00, 0x02];
+        const BUDS: [u8; 6] = [0x00, 0xA2, 0xD0, 0x00, 0x00, 0x03];
+        let bonds = |ltk: u8| {
+            let mut out = b"BTstack\0".to_vec();
+            for (i, addr, irk) in [(0, IDENTITY, from_hex(IRK).unwrap()), (1, BUDS, vec![5; 16])] {
+                let mut v = vec![0u8; 60];
+                v[8..14].copy_from_slice(&addr);
+                v[14..30].copy_from_slice(&irk);
+                v[30..46].fill(ltk);
+                v[56] = 16;
+                out.extend([b'B', b'T', b'D', i, 0, 0, 0, 60]);
+                out.extend(v);
+            }
+            out
+        };
+        let sent = |ltk: u8| Collected {
+            entries: vec![
+                data(Item::LinkKeys, KEY_LINE.replace("0011", &format!("{ltk:02x}11")).as_bytes()),
+                data(Item::LeBonds, &bonds(ltk)),
+            ],
+            adapter_le_bonds: Vec::new(),
+        };
+        migrate(root, || Ok(sent(0x11))).unwrap();
+        std::fs::create_dir_all(paths::devices_dir(root)).unwrap();
+        std::fs::write(crate::hid::devices_file(root), "70:81:94:0D:FB:AA|Keyboard|le:random\n").unwrap();
+        assert!(move_again(root).unwrap());
+        migrate(root, || Ok(sent(0x33))).unwrap();
+        let mut now: Vec<_> = bt_store::le_bond_file::read(&paths::le_bonds_file(root))
+            .unwrap()
+            .iter()
+            .map(|b| (b.addr, b.ltk[0]))
+            .collect();
+        now.sort_unstable();
+        assert_eq!(now, [(IDENTITY, 0x11), (BUDS, 0x33)]);
+        // The key of its classic side, too
+        let keys = bt_store::link_keys::FileLinkKeyStore::open(&paths::link_keys_file(root));
+        assert_eq!(keys.entries().iter().find(|e| e.addr == IDENTITY).unwrap().key[0], 0x11);
     }
 
     #[test]
