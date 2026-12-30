@@ -940,6 +940,7 @@
   "ui.dev.auracast_broadcast_stop": "Остановить трансляцию",
   "ui.dev.auracast_rx_say_hint": "Ненадолго прерывает музыку на этой колонке, чтобы озвучить канал.",
   "ui.dev.auracast_rx_say_failed": "Невозможно озвучить канал: в Windows не установлен ни один голос.",
+  "ui.dev.auracast_rx_say_failed_system": "Не удалось озвучить канал. Проверьте, установлен ли системный голос.",
   "ui.dev.auracast_arrangement": "Кто что воспроизводит",
   "ui.dev.auracast_rx_one": "Один приёмник",
   "ui.dev.auracast_rx_left_right": "Левый + правый",
