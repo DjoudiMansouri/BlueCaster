@@ -34,6 +34,7 @@ use bt_api::{Hid, LeAddr};
 use bt_config::HidConfig;
 use bt_hci::capture::HciCapture;
 use bt_stack::{BdAddr, Event, LeEvent, Stack, status};
+use bt_store::saver::Saver;
 use hid_types::{HidCounters, InputSink, StartVirtualKeyboard};
 
 use self::classic::{Link, UsbKeyboard};
@@ -236,6 +237,7 @@ impl Keyboards {
         counters: Arc<HidCounters>,
         shared: Arc<Shared>,
         (bonds, keys): (Bonds, Keys),
+        saver: Option<Arc<Saver>>,
         capture: HciCapture,
         devices: Arc<Devices>,
     ) -> (Keyboards, Told) {
@@ -243,7 +245,7 @@ impl Keyboards {
         let (le, le_told) = mpsc::channel();
         let start_usb = config.virtual_keyboard;
         let state = State {
-            engine: Engine::new(config, counters, shared),
+            engine: Engine::new(config, counters, shared, saver),
             links: Vec::new(),
             usb: None,
             has_le: false,
