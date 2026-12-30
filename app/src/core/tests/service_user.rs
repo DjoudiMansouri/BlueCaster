@@ -255,6 +255,14 @@ fn the_service_core_closes_for_the_user_and_keeps_running() {
         if let Some(v) = v {
             assert_eq!(v["value"]["level"], "debug");
         }
+        // The most detailed log, which any client can read, names a request
+        // without its arguments
+        assert_eq!(c.ask("diag.set_verbose", Some(json!({"level": "trace"})), &mut events).await, "ok");
+        c.ask("pc_link.forget", Some(json!({"id": "an-argument-to-hide"})), &mut events).await;
+        assert_eq!(c.ask("diag.set_verbose", Some(json!({"level": "debug"})), &mut events).await, "ok");
+        let log = wait_log(&svc, |l| l.contains("pc_link.forget"), &mut core.0);
+        assert!(log.lines().any(|l| l.contains("TRACE") && l.contains("pc_link.forget")), "{log}");
+        assert!(!log.contains("an-argument-to-hide"), "{log}");
         // The tray is the agent's; wait until it shows the menu
         wait_log(&svc, |l| tray_items(l).last().is_some_and(|&n| n > 0), &mut core.0);
         // Windows stops a service: app.quit is refused, app.close is not

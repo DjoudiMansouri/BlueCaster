@@ -176,7 +176,8 @@ pub fn access(m: &Method) -> Access {
         | Method::AudioMixerSet { .. } => Open,
         // Installs or removes a driver
         Method::AudioInstallVbCable | Method::AudioUninstallCable { .. } => Admin,
-        // Log lines hold counts and states only
+        // The log names a request, never its arguments, which can hold codes
+        // and keys (the core's server). A device's address can be in it.
         Method::DiagSubscribe { .. } => Open,
         // HCI captures hold link keys and typed input
         Method::DiagCaptureStart | Method::DiagBundle(_) => Admin,
