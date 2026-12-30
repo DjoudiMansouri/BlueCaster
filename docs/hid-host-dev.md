@@ -579,6 +579,8 @@ core keeps all its data in that folder instead of the user's folder.
   if the signed catalog of an installed driver package lists the file's content,
   or if BlueCaster downloads the same file itself. The log says how many files
   the core did not use.
+- This check does not compare versions. A user can still place an older firmware
+  file that comes from a genuine signed driver package.
 - In service mode, the core encrypts the pairing keys for its own account
   (`dpapi::Scope::Service`).
 - The window keeps its log in the user's folder.
@@ -954,9 +956,10 @@ own prompt.
   - Each copy is read back and compared before it replaces the old file.
   - The service depends on Windows' Cryptographic Services (`CryptSvc`), which it
     needs to check firmware files. A service that an earlier version added gets
-    this dependency with its next update. If Cryptographic Services are disabled,
-    the tool removes the dependency and starts the service without them. The
-    service then cannot use the firmware of Windows drivers.
+    this dependency with its next update. If Cryptographic Services is disabled,
+    the tool removes the dependency and starts the BlueCaster service without it.
+    The BlueCaster service then cannot use firmware files from Windows driver
+    packages.
   - A failed step undoes what the run did.
 - **Remove**: the tool stops the service, deletes it and deletes the service folder.
 - `--remove-data` also deletes `%ProgramData%\BlueCaster` and the
@@ -987,7 +990,7 @@ own prompt.
 | Exit code | Meaning |
 | --- | --- |
 | 0 | done |
-| 1 | failed (everything undone) |
+| 1 | failed (install and update undo everything; remove may leave some data behind) |
 | 2 | bad arguments |
 | 5 | not elevated |
 | 20 | a file to copy is missing |
