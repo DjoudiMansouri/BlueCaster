@@ -174,7 +174,7 @@ need someone signed in to the guest, because Windows plays silence until then.
 | `rate exclusive\|shared event\|timer <seconds> <ppm>` | As `play`, while a reader makes the cable faster by this many ppm (at most 1000, slower if negative) |
 | `status <seconds>` | Shows what every cable does, once a second. Checks that the status device refuses everything else. Needs no administrator rights |
 | `access` | Checks who may open the private devices, as Windows applies it. Needs administrator rights |
-| `misuse` | Sends requests the driver must refuse, tries a second reader or writer and a rate from another program, writes from 4 threads and cancels pending reads, 200 times each. Closes a handle 3,000 times while 4 threads still use it |
+| `misuse` | Sends requests the driver must refuse, tries a second reader or writer and a rate from another program, writes from 4 threads and cancels pending reads, 200 times each. Closes a handle 3,000 times while 4 threads still write, and 3,000 times while they still read |
 | `write <seconds> [<format> [<ppm> [play]]]` | Writes a known pattern to the microphone, from a clock that is faster than the PC's by this many ppm. Records the pattern, compares every frame and measures the delay. With `play`, also plays to the speaker, which nobody should hear |
 | `write-ends <seconds>` | Plays to the speaker and writes to the microphone for the middle third. Checks that the recording changes to the writer and back |
 | `write-hang <seconds>` | Writes to the microphone for this long while the program that plays hangs. Checks that the recording continues when the writing program leaves |
@@ -339,7 +339,8 @@ microphone, and BlueCaster's own code.
 | A program without administrator rights opens the audio device | **Was allowed before protocol 2.3. Now refused** (error 5) |
 | Update the driver from protocol 2.2 to 2.3 with 2 cables, without uninstalling the old driver, then `access` | Before the update, everyone could open all 4 private devices. Afterwards, only the intended users can. The class entries were already in the registry from an earlier test |
 | `write-hang` with 5, 20 and 60 s | The recording continues after 0.11 s. **Before the fix, the recording stopped** for 4.9 s after a 5 s hang and for 20.0 s after a 20 s hang |
-| Close a handle 3,000 times while 4 threads use it (`misuse`) | No writer left behind in 6 runs. **Before the fix, 3 were left behind** in one run |
+| Close a handle 3,000 times while 4 threads write and set the rate (`misuse`) | No writer left behind in 9 runs. **Before the fix, 3 were left behind** in one run |
+| The same while 4 threads send reads | No read left behind in 3 runs. The version before this fix also passed its only run |
 
 ### Lost audio in the VM
 
