@@ -2283,6 +2283,7 @@
   "ui.state_off": "關閉",
   "ui.headset_mic_quality": "麥克風開啟期間，播放音質可能會下降。",
   "ui.headset_mic_no_output": "未選擇麥克風輸出，因此耳機麥克風保持關閉。",
+  "ui.mic_adapter_unsupported": "耳機麥克風無法與此介面卡搭配使用。",
   "ui.headset_mic_off": "關閉",
   "ui.headset_mic_auto": "自動",
   "ui.headset_mic_on": "開啟",

@@ -2283,6 +2283,7 @@
   "ui.state_off": "Desativado",
   "ui.headset_mic_quality": "A qualidade da reprodução pode cair enquanto o microfone estiver aberto.",
   "ui.headset_mic_no_output": "Nenhuma saída de microfone selecionada, portanto o microfone do headset permanece desativado.",
+  "ui.mic_adapter_unsupported": "O microfone do headset não funciona com este adaptador.",
   "ui.headset_mic_off": "Desativado",
   "ui.headset_mic_auto": "Automático",
   "ui.headset_mic_on": "Ativado",

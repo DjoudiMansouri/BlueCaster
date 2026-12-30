@@ -2283,6 +2283,7 @@
   "ui.state_off": "Desactivado",
   "ui.headset_mic_quality": "Mientras el micrófono esté abierto, la calidad de reproducción puede bajar.",
   "ui.headset_mic_no_output": "No se ha seleccionado ninguna salida de micrófono, así que el micrófono del auricular sigue desactivado.",
+  "ui.mic_adapter_unsupported": "El micrófono del auricular no funciona con este adaptador.",
   "ui.headset_mic_off": "Desactivado",
   "ui.headset_mic_auto": "Auto",
   "ui.headset_mic_on": "Activado",

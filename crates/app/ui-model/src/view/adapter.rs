@@ -531,6 +531,14 @@ pub fn way_choice(state: &AdapterState, s: &Settings, a: Option<&AdapterInfo>) -
     }
 }
 
+/// The text about a headset microphone that the adapter in use does not
+/// carry (Linux: the system's driver takes no voice links). It names the way
+/// out where there is one.
+pub fn microphone_limit(state: &AdapterState, s: &Settings) -> Option<&'static str> {
+    let a = current_adapter(state, s).filter(|a| a.way == Some(AdapterWay::System))?;
+    Some(if a.direct_possible { "status.headset_mic_system_driver" } else { "ui.mic_adapter_unsupported" })
+}
+
 /// The card the chip choice goes in (an index into the sorted list); none
 /// for an adapter BlueCaster cannot use, the choice then stands on its own
 /// below the cards
@@ -1400,6 +1408,20 @@ mod tests {
         state.active_instance = Some("B".into());
         assert_eq!(current(&state, "C").as_deref(), Some("B"), "the one in use");
         assert_eq!(current(&AdapterState::default(), ""), None);
+    }
+
+    #[test]
+    fn a_microphone_behind_the_systems_driver_is_told_of() {
+        let limit = |way, direct_possible| {
+            let a = AdapterInfo { way, direct_possible, ..winusb("A", 0x0BDA, 0x8771) };
+            microphone_limit(&AdapterState { adapters: vec![a], ..Default::default() }, &settings())
+        };
+        assert_eq!(limit(Some(AdapterWay::System), true), Some("status.headset_mic_system_driver"));
+        assert_eq!(limit(Some(AdapterWay::System), false), Some("ui.mic_adapter_unsupported"));
+        assert_eq!(limit(Some(AdapterWay::Direct), true), None);
+        // Windows and macOS: no ways to tell apart
+        assert_eq!(limit(None, false), None);
+        assert_eq!(microphone_limit(&AdapterState::default(), &settings()), None);
     }
 
     #[test]

@@ -2283,6 +2283,7 @@
   "ui.state_off": "オフ",
   "ui.headset_mic_quality": "マイクを使っている間は、再生の音質が下がることがあります。",
   "ui.headset_mic_no_output": "マイクの出力先が選ばれていないため、ヘッドセットマイクはオフのままです。",
+  "ui.mic_adapter_unsupported": "このアダプターではヘッドセットマイクを使えません。",
   "ui.headset_mic_off": "オフ",
   "ui.headset_mic_auto": "自動",
   "ui.headset_mic_on": "オン",

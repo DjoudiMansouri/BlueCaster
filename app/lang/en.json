@@ -2376,6 +2376,7 @@
   "ui.state_off": "Off",
   "ui.headset_mic_quality": "Playback quality may drop while the microphone is open.",
   "ui.headset_mic_no_output": "No microphone output selected, so the headset microphone stays off.",
+  "ui.mic_adapter_unsupported": "The headset microphone does not work with this adapter.",
   "ui.headset_mic_off": "Off",
   "ui.headset_mic_auto": "Auto",
   "ui.headset_mic_on": "On",

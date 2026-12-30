@@ -2283,6 +2283,7 @@
   "ui.state_off": "Kapalı",
   "ui.headset_mic_quality": "Mikrofon açıkken çalma kalitesi düşebilir.",
   "ui.headset_mic_no_output": "Mikrofon çıkışı seçilmedi, bu nedenle kulaklık seti mikrofonu kapalı kalır.",
+  "ui.mic_adapter_unsupported": "Kulaklık seti mikrofonu bu bağdaştırıcıyla çalışmaz.",
   "ui.headset_mic_off": "Kapalı",
   "ui.headset_mic_auto": "Otomatik",
   "ui.headset_mic_on": "Açık",

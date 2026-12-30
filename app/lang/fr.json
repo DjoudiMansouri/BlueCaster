@@ -2283,6 +2283,7 @@
   "ui.state_off": "Désactivé",
   "ui.headset_mic_quality": "Tant que le micro est ouvert, la qualité de lecture peut baisser.",
   "ui.headset_mic_no_output": "Aucune sortie de micro sélectionnée : le micro du casque reste désactivé.",
+  "ui.mic_adapter_unsupported": "Le micro du casque ne fonctionne pas avec cet adaptateur.",
   "ui.headset_mic_off": "Désactivé",
   "ui.headset_mic_auto": "Auto",
   "ui.headset_mic_on": "Activé",

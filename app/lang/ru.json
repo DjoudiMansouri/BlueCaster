@@ -2283,6 +2283,7 @@
   "ui.state_off": "Выкл.",
   "ui.headset_mic_quality": "Пока микрофон открыт, качество воспроизведения может снизиться.",
   "ui.headset_mic_no_output": "Выход микрофона не выбран, поэтому микрофон гарнитуры остаётся выключенным.",
+  "ui.mic_adapter_unsupported": "Микрофон гарнитуры не работает с этим адаптером.",
   "ui.headset_mic_off": "Выкл.",
   "ui.headset_mic_auto": "Авто",
   "ui.headset_mic_on": "Вкл.",

@@ -385,8 +385,8 @@ fn an_update_to_get_by_hand(cx: &mut TestAppContext) {
     report(all);
 }
 
-/// The adapters on Linux: how BlueCaster reaches them, chosen or set by the
-/// command line
+/// Linux: how BlueCaster reaches the adapters, chosen or set by the command
+/// line, and the headset microphone that needs one of the ways
 #[gpui_kit::test]
 fn the_adapters_where_there_are_two_ways(cx: &mut TestAppContext) {
     let offers = SETUP_OFFERS[1].1;
@@ -394,18 +394,28 @@ fn the_adapters_where_there_are_two_ways(cx: &mut TestAppContext) {
     for (language, times) in ui_model::i18n::LANGUAGES.iter().map(|l| (l.0, 1)).chain([("de", 2)]) {
         ui_model::i18n::for_tests::show(language, times);
         for width in WIDTHS {
-            for forced in [Value::Null, json!("system")] {
-                let place = format!("{language} x{times} {width} forced={forced}");
+            for (route, forced, shown) in [
+                (RouteName::Adapter, Value::Null, "adapter-way"),
+                (RouteName::Adapter, json!("system"), "adapter-way"),
+                (RouteName::Devices, Value::Null, "mic-adapter-note"),
+            ] {
+                let place = format!("{language} x{times} {width} {} forced={forced}", route.as_str());
                 let mut s = state();
-                s["adapter"]["adapters"][0]["way_auto"] = json!("system");
+                let a = &mut s["adapter"]["adapters"][0];
+                a["way"] = json!("system");
+                a["way_auto"] = json!("system");
+                a["direct_possible"] = json!(true);
+                for p in s["profiles"].as_array_mut().unwrap() {
+                    p["headset_mic"] = json!("auto");
+                }
                 s["adapter"]["way_forced"] = forced;
-                let (mut h, w) = open_with(cx, s, RouteName::Adapter, width);
+                let (mut h, w) = open_with(cx, s, route, width);
                 cx.update(|cx| {
                     crate::host::set_offers(offers, cx);
                     cx.refresh_windows();
                 });
                 h.settle(cx);
-                assert!(h.on(cx, w, |window, _| window.try_find("adapter-way").is_some()), "{place}");
+                assert!(h.on(cx, w, |window, _| window.try_find(shown).is_some()), "{place}");
                 check(&mut h, cx, w, &place, &mut all);
                 close(&mut h, cx, w);
             }

@@ -2283,6 +2283,7 @@
   "ui.state_off": "Aus",
   "ui.headset_mic_quality": "Solange das Mikrofon offen ist, kann die Wiedergabequalität sinken.",
   "ui.headset_mic_no_output": "Keine Mikrofonausgabe ausgewählt, daher bleibt das Headset-Mikrofon aus.",
+  "ui.mic_adapter_unsupported": "Das Headset-Mikrofon funktioniert mit diesem Adapter nicht.",
   "ui.headset_mic_off": "Aus",
   "ui.headset_mic_auto": "Auto",
   "ui.headset_mic_on": "An",

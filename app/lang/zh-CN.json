@@ -2283,6 +2283,7 @@
   "ui.state_off": "关",
   "ui.headset_mic_quality": "麦克风开启期间，播放音质可能会下降。",
   "ui.headset_mic_no_output": "未选择麦克风输出，因此耳机麦克风保持关闭。",
+  "ui.mic_adapter_unsupported": "耳机麦克风无法与此适配器配合使用。",
   "ui.headset_mic_off": "关",
   "ui.headset_mic_auto": "自动",
   "ui.headset_mic_on": "开",
