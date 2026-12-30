@@ -573,6 +573,24 @@ through the agent (group `migration`):
 - The user's files stay where they are.
 - The move skips the keyboard and mouse list and turns the feature off.
 - Driver records, Windows' replaced keys and firmware stay behind too.
+- Any program that the user runs can change the user's files, but the service
+  runs as SYSTEM for every user of the PC. The move therefore resets these settings,
+  and an administrator can turn them on again in the service:
+  - the BlueCaster driver, sharing the adapter with Windows, and the network
+    receiver
+  - the PC audio link with its paired PCs, whose keys are not moved
+  - the log settings, the Debug options and the packet dump
+  - makers' own commands, sent to headphones that did not ask for them
+  - developer features that receive audio, accept other devices, send raw
+    commands or change pairing keys, the adapter or a cable
+  - settings that this version does not know
+- Developer mode and its **Peripherals** tool stay on, because the service was
+  added there. The adapter's chip, firmware and AFH choices also stay, because
+  some adapters do not start without them.
+- A profile whose microphone output is a `.wav` file loses that output. The
+  service does not write files that a user names.
+- `SETTINGS`, `FEATURES` and `OVERRIDES` in `service_data.rs` have a row for
+  every setting. A new setting without a row does not compile.
 - Run `cargo test -p bluecaster-core-exe --test service_data` to test the move
   with a real agent.
 

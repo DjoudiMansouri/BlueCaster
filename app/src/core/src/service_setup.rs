@@ -1334,6 +1334,56 @@ mod tests {
         assert!(!d.data().exists());
     }
 
+    /// The move into the service (service_data) and the rule for
+    /// settings.set agree: a settings file with everything on brings nothing
+    /// that an ordinary client may not set, but for the exceptions named
+    /// here
+    #[test]
+    fn the_move_brings_nothing_that_needs_an_administrator() {
+        use bluecaster_core::settings::Settings;
+        crate::os::install();
+        fn all_on(v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::Bool(b) => *b = true,
+                serde_json::Value::Object(o) => o.values_mut().for_each(all_on),
+                _ => {}
+            }
+        }
+        let mut s = Settings { remote_sink: "10.0.0.1".into(), ..Settings::default() };
+        s.pc_link.role = "receive".into();
+        s.pc_link.host = "10.0.0.1".into();
+        s.pc_link.mic_output = "x".into();
+        s.dev_log.keep_days = 300;
+        s.dev_debug.mtk_command = "01 02".into();
+        s.dev_vendors.insert("oppo".into(), serde_json::from_str(r#"{"mode":"always"}"#).unwrap());
+        s.shared_radio_adapter = "0A12:0001".into();
+        s.bt_chip_pid = 0x8771;
+        s.bt_chip_fw_stem = "rtl8761bu".into();
+        s.afh = "6,11".into();
+        let mut file = serde_json::to_value(&s).unwrap();
+        all_on(&mut file);
+        let moved =
+            bluecaster_core::service_data::check(session_host::migration::Item::Settings, file.to_string().as_bytes())
+                .unwrap();
+        let mut moved: Settings = serde_json::from_slice(&moved).unwrap();
+        let fresh = Settings::default();
+        let needs_admin =
+            |s: &Settings| crate::state::admin_settings_change(&fresh, &crate::state::test_ipc_settings(s));
+        assert!(needs_admin(&moved));
+        // Developer mode with Peripherals, the page the service was added on
+        assert!(moved.debug_mode && moved.dev_features.peripherals);
+        moved.debug_mode = false;
+        moved.dev_features.peripherals = false;
+        // The adapter's chip and radio: it may not start without them
+        assert_eq!((moved.bt_chip_pid, moved.afh.as_str()), (0x8771, "6,11"));
+        moved.bt_chip_pid = fresh.bt_chip_pid;
+        moved.bt_chip_fw_stem.clear();
+        moved.realtek_custom_firmware = fresh.realtek_custom_firmware;
+        moved.afh.clone_from(&fresh.afh);
+        assert!(!needs_admin(&moved));
+        assert!(!moved.hid_host && !moved.own_driver && !moved.dev_overrides.packet_dump);
+    }
+
     #[test]
     fn added_again_over_kept_data_the_users_files_are_copied_again() {
         let d = Dirs::new("readd");

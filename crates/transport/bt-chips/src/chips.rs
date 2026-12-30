@@ -1156,11 +1156,24 @@ pub fn resolve_chip_pid(setting_pid: u16, fw_stem: &str, detected: impl IntoIter
 /// firmware stem of a chip known only by its files ("rtl8723bu" ->
 /// rtl8723bu_fw.bin / rtl8723bu_config.bin). None if there is no Realtek
 /// chip to load (another vendor, or Not Realtek).
+///
+/// The stem comes from the settings: one that could name a file outside the
+/// firmware folder ([`stem_stays_in_its_folder`]) is no choice.
 pub fn firmware_files(chip_pid: u16, fw_stem: &str) -> Option<(String, String)> {
     if let Some(c) = realtek_chip(chip_pid) {
         return Some((format!("{}.bin", c.fw_name), format!("{}.bin", c.cfg_name)));
     }
-    (!fw_stem.is_empty()).then(|| (format!("{fw_stem}_fw.bin"), format!("{fw_stem}_config.bin")))
+    (!fw_stem.is_empty() && stem_stays_in_its_folder(fw_stem))
+        .then(|| (format!("{fw_stem}_fw.bin"), format!("{fw_stem}_config.bin")))
+}
+
+/// Whether a firmware stem is a plain part of a file name: no folder, drive
+/// or stream. Firmware is code the adapter runs, and the Windows service
+/// reads it as SYSTEM.
+pub fn stem_stays_in_its_folder(fw_stem: &str) -> bool {
+    fw_stem.len() <= 64
+        && fw_stem != ".."
+        && fw_stem.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
 /// Signatures BTstack's Realtek loader checks (btstack_chipset_realtek.c):

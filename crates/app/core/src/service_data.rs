@@ -39,10 +39,18 @@
 //! elevated helpers (driver records, Windows' replaced keys) nor firmware
 //! (code the adapter runs). Headphones' pairing keys are moved: a forged
 //! key can at worst let a device connect as headphones.
+//!
+//! settings.json and profiles.json move without what the service would ask
+//! an administrator for or refuse ([`SETTINGS`], [`profiles`]).
 
 use std::path::{Path, PathBuf};
 
+use codec::dev::DevOverrides;
+use ipc::DevFeatures;
+use serde_json::{Map, Value};
 use session_host::migration::{AdapterLeBonds, Entry, Found, Item, MAX_ADAPTER_LE_BONDS, adapter_address, from_hex};
+
+use crate::settings::Settings;
 
 /// The record that the move ran, in the service's folder
 pub const MARKER: &str = "migration.json";
@@ -97,15 +105,28 @@ pub const CLASSIFICATION: &[DataFile] = &[
     f("settings.json", Place::Machine, Moved::Yes),
     f("profiles.json", Place::Machine, Moved::Yes),
     f("eq_presets.json", Place::Machine, Moved::Yes),
+    // Developer mode's tools: their last choices
+    f("auracast_mix.json", Place::Machine, Moved::No),
+    f("auracast_last.json", Place::Machine, Moved::No),
+    f("auracast_volumes.json", Place::Machine, Moved::No),
+    f("game_codec.json", Place::Machine, Moved::No),
+    f("tws_mix.json", Place::Machine, Moved::No),
+    f("measure_signal.txt", Place::Machine, Moved::No),
+    f("measure_mic.json", Place::Machine, Moved::No),
     f("devices/devices.txt", Place::Machine, Moved::Yes),
     f("devices/le_audio_devices.txt", Place::Machine, Moved::Yes),
     f("devices/le_audio_sets.txt", Place::Machine, Moved::Yes),
     f("devices/device_codecs.json", Place::Machine, Moved::Yes),
     f("devices/device_services.json", Place::Machine, Moved::Yes),
+    // Learned again: at the next stream, by the codec tester, by playing
+    f("devices/device_le_presets.json", Place::Machine, Moved::No),
+    f("devices/codec_test.json", Place::Machine, Moved::No),
+    f("devices/play_record.json", Place::Machine, Moved::No),
     // Whose a classic device is that connects by itself: written again when
     // Windows pairs with it
     f("devices/shared_radio_paired.txt", Place::Machine, Moved::No),
     f("devices/hid_devices.txt", Place::Machine, Moved::NeedsConsent),
+    f("devices/hid_unconfirmed.txt", Place::Machine, Moved::NeedsConsent),
     f("devices/hid_descriptors/", Place::Machine, Moved::NeedsConsent),
     f("pairing/link_keys.txt", Place::Machine, Moved::Yes),
     f("pairing/le_audio_bonds.tlv", Place::Machine, Moved::Yes),
@@ -120,6 +141,10 @@ pub const CLASSIFICATION: &[DataFile] = &[
     f(ADAPTER_LINK_KEYS, Place::Machine, Moved::No),
     f("pairing/le_audio_csip.txt", Place::Machine, Moved::Yes),
     f("pairing/windows_le_keys.txt", Place::Machine, Moved::Yes),
+    // Hearing aids: learned again when they connect
+    f("pairing/hearing_aids.txt", Place::Machine, Moved::No),
+    f("pairing/hearing_aid_volumes.txt", Place::Machine, Moved::No),
+    f("pairing/hearing_aid_pairs.txt", Place::Machine, Moved::No),
     // There only between a re-pair and the device's next connection
     f("pairing/repair_backup.txt", Place::Machine, Moved::No),
     // A cache, read again at the next connection
@@ -129,10 +154,14 @@ pub const CLASSIFICATION: &[DataFile] = &[
     // PC audio link (developer mode): its PCs are paired again (the paired
     // list in settings.json loses the PCs without a key)
     f("pairing/pc_link_keys.txt", Place::Machine, Moved::No),
+    // The last broadcast's code (its other parameters stay behind too)
+    f("pairing/auracast_code.bin", Place::Machine, Moved::No),
     // Written back to Windows by the elevated helper: its input
     f("pairing/replaced_windows_keys.json", Place::Machine, Moved::No),
     // A cache of what the adapters can do
     f("adapters/adapter_caps.json", Place::Machine, Moved::No),
+    // A cache of Windows' driver packages
+    f("adapters/driver_packages.json", Place::Machine, Moved::No),
     // The driver helper's and the uninstaller's records: the installer's job
     f("adapters/driver/", Place::Machine, Moved::No),
     // Code the adapter runs: downloaded again
@@ -432,28 +461,272 @@ fn text(data: &[u8]) -> Option<&str> {
     ok.then_some(t)
 }
 
-/// settings.json with the keyboard and mouse feature off and the developer
-/// experiments that reach the adapter or the network reset: those need the
-/// elevated confirmation in the service. Must read as the settings.
+/// What the move does with one setting
+#[derive(Clone, Copy)]
+enum Crosses {
+    /// Taken as the user has it
+    Yes,
+    /// Taken only when the value passes, else as [`Crosses::No`]
+    If(fn(&Value) -> bool),
+    /// Not taken: the service starts with the default
+    No,
+    /// An object, field by field
+    Each(&'static [(&'static str, Crosses)]),
+}
+
+/// A table with what happens to each field of a settings struct, by its
+/// name in settings.json (`as` where that is another one). The struct is
+/// taken apart without `..`, so a field without a row does not compile.
+macro_rules! crossing {
+    (@key $field:ident) => { stringify!($field) };
+    (@key $field:ident $key:literal) => { $key };
+    ($(#[$doc:meta])* $table:ident for $ty:ident { $($field:ident $(as $key:literal)? => $crosses:expr,)* }) => {
+        $(#[$doc])*
+        const $table: &[(&str, Crosses)] = &[$((crossing!(@key $field $($key)?), $crosses)),*];
+        const _: fn(&$ty) = |s| {
+            let $ty { $($field: _),* } = s;
+        };
+    };
+}
+
+crossing! {
+    /// What the move does with each setting.
+    ///
+    /// The user's file is not trusted, and the service runs as SYSTEM for
+    /// every user of the PC. So a setting does not cross when it opens the
+    /// service to the network or to other devices, weakens pairing or what the
+    /// logs keep private, or needs a secret that is not moved. Neither does
+    /// what `settings.set` asks an administrator for in the service (the core
+    /// program's `admin_settings_change`). The user turns it on again there.
+    ///
+    /// Three exceptions that need an administrator there do cross: developer
+    /// mode with the Peripherals tool, where the user has just added the
+    /// service, and the adapter's chip, firmware and AFH choices, without
+    /// which some adapters do not start.
+    SETTINGS for Settings {
+        schema_version => Crosses::Yes,
+        language => Crosses::Yes,
+        theme => Crosses::Yes,
+        start_with_windows => Crosses::Yes,
+        start_minimized => Crosses::Yes,
+        minimize_to_tray => Crosses::Yes,
+        tray_click_opens_window => Crosses::Yes,
+        flyout_with_quick_settings => Crosses::Yes,
+        device_order => Crosses::Yes,
+        notify_connected => Crosses::Yes,
+        ask_device_report => Crosses::Yes,
+        battery_low_percent => Crosses::Yes,
+        resync_hotkey => Crosses::Yes,
+        hotkeys => Crosses::Yes,
+        setup_done => Crosses::Yes,
+        check_updates_on_startup => Crosses::Yes,
+        last_update_check => Crosses::Yes,
+        include_prereleases => Crosses::Yes,
+        include_alphas => Crosses::Yes,
+        media_keys => Crosses::Yes,
+        auto_reconnect => Crosses::Yes,
+        away_reconnect_mode => Crosses::Yes,
+        away_reconnect_minutes => Crosses::Yes,
+        away_reconnect_count => Crosses::Yes,
+        connect_at_startup => Crosses::Yes,
+        awaiting_vb_cable => Crosses::Yes,
+        awaiting_hifi_cable => Crosses::Yes,
+        vb_cable_note_hidden => Crosses::Yes,
+        hifi_cable_note_hidden => Crosses::Yes,
+        cables_dialog_shown => Crosses::Yes,
+        unlisted_options_warned => Crosses::Yes,
+        saved_volumes => Crosses::Yes,
+        device_options => Crosses::Yes,
+        volume_sync => Crosses::Yes,
+        volume_indicator => Crosses::Yes,
+        mute_output as "output_mute" => Crosses::Yes,
+        volume_mixer => Crosses::Yes,
+        all_audio_devices => Crosses::Yes,
+        legacy_crossfeed as "crossfeed" => Crosses::Yes,
+        // Types into the sign-in screen: only its own confirmation turns it on
+        hid_host => Crosses::No,
+        // Binds a kernel driver: only its own confirmation turns it on
+        own_driver => Crosses::No,
+        debug_mode => Crosses::Yes,
+        // Hands Windows an adapter, and other devices the PC
+        shared_radio_enabled => Crosses::No,
+        shared_radio_adapter => Crosses::No,
+        shared_radio_peers => Crosses::No,
+        shared_radio_all => Crosses::No,
+        shared_radio_voice => Crosses::No,
+        dev_overrides => Crosses::Each(OVERRIDES),
+        // A maker's own commands sent to headphones that did not ask for them
+        dev_vendors => Crosses::No,
+        // Verbose logs, and captures with addresses, keys and typed input
+        dev_log => Crosses::No,
+        // Raw adapter commands and register writes, the LE keys handed to
+        // the elevated helper
+        dev_debug => Crosses::No,
+        dev_features => Crosses::Each(FEATURES),
+        // Listens on the network or sends audio there, and its keys are not
+        // moved: the PCs are paired again
+        pc_link => Crosses::No,
+        // Names pc_link's output only
+        stable_device_ids => Crosses::No,
+        gaia => Crosses::Yes,
+        bt_chip_pid => Crosses::Yes,
+        // Names the firmware file the service reads
+        bt_chip_fw_stem => Crosses::If(plain_file_name),
+        realtek_custom_firmware => Crosses::Yes,
+        adapter_id => Crosses::Yes,
+        adapter_way => Crosses::Yes,
+        auracast_adapter_id => Crosses::Yes,
+        auracast_assist_adapter_id => Crosses::Yes,
+        adapter_filter => Crosses::Yes,
+        afh => Crosses::Yes,
+        // Audio sent to a host on the network
+        remote_sink => Crosses::No,
+        last_profile => Crosses::Yes,
+        resume_session => Crosses::Yes,
+        le_audio_experimental => Crosses::Yes,
+        le_mode => Crosses::Yes,
+        device_modes => Crosses::Yes,
+        adapter_labels => Crosses::Yes,
+        hearing_aids => Crosses::Yes,
+        le_audio_low_latency => Crosses::Yes,
+        le_fast_realign => Crosses::Yes,
+        le_relink_via_classic => Crosses::Yes,
+        codec_test_stability_secs => Crosses::Yes,
+        auto_codec => Crosses::Yes,
+        max_media_payload => Crosses::Yes,
+        // Not a key of its own: the keys this version does not know, which
+        // have no row. A later version could give one a meaning.
+        other as "" => Crosses::No,
+    }
+}
+
+crossing! {
+    /// Developer mode's overrides of the codec and the stream: they change
+    /// only what BlueCaster plays, and the service takes them from anyone
+    OVERRIDES for DevOverrides {
+        rtp_marker => Crosses::Yes,
+        // Audio in the log
+        packet_dump => Crosses::No,
+        aac_config_bitrate0 => Crosses::Yes,
+        aac_bitrate_kbps => Crosses::Yes,
+        aac_no_peak => Crosses::Yes,
+        aac_no_afterburner => Crosses::Yes,
+        aac_latm_v0 => Crosses::Yes,
+        auto_codec_settings => Crosses::Yes,
+        match_source => Crosses::Yes,
+        ignore_sink_max => Crosses::Yes,
+        queue_max_wait_ms => Crosses::Yes,
+        encode_at_send => Crosses::Yes,
+        keep_bitrate_on_slow_link => Crosses::Yes,
+        auto_mic_tick_poll => Crosses::Yes,
+        abr_extended => Crosses::Yes,
+        controller_media_max => Crosses::Yes,
+        silence_behind => Crosses::Yes,
+        idle_suspend_secs => Crosses::Yes,
+        lhdcv5_bitrate_kbps => Crosses::Yes,
+        opus_bitrate_kbps => Crosses::Yes,
+        opus05_bitrate_kbps => Crosses::Yes,
+        media_flush_off => Crosses::Yes,
+        low_latency_capture => Crosses::Yes,
+    }
+}
+
+crossing! {
+    /// Developer mode's features: the ones that only show a screen or shape
+    /// the sound cross
+    FEATURES for DevFeatures {
+        crossfeed => Crosses::Yes,
+        // The page the service was added on. What it turns on is reset.
+        peripherals => Crosses::Yes,
+        afh_blend => Crosses::No,
+        developer_codecs => Crosses::Yes,
+        pairing_keys => Crosses::No,
+        chip_tools => Crosses::No,
+        receiver_test => Crosses::No,
+        auracast => Crosses::No,
+        tws => Crosses::Yes,
+        measure => Crosses::Yes,
+        services => Crosses::Yes,
+        // The PC as a speaker that other devices connect to
+        a2dp_sink => Crosses::No,
+        le_audio_sink => Crosses::No,
+        multi_output => Crosses::No,
+        tray_battery => Crosses::Yes,
+        realtek_package_patch => Crosses::No,
+        pc_link => Crosses::No,
+        gaia => Crosses::No,
+        rate_test => Crosses::No,
+        virtual_keyboard => Crosses::No,
+        own_cable => Crosses::No,
+        media_keys => Crosses::No,
+        codec_test => Crosses::No,
+    }
+}
+
+/// A firmware name that stays in the firmware folder
+fn plain_file_name(v: &Value) -> bool {
+    v.as_str().is_some_and(bt_chips::chips::stem_stays_in_its_folder)
+}
+
+/// `from` with only what `table` lets cross; the rest as in `defaults`
+/// (left out where a default is not written)
+fn crossed(from: &Map<String, Value>, defaults: &Map<String, Value>, table: &[(&str, Crosses)]) -> Map<String, Value> {
+    let empty = Map::new();
+    let mut out = Map::new();
+    for (key, crosses) in table {
+        let mine = from.get(*key);
+        let default = defaults.get(*key);
+        let value = match crosses {
+            Crosses::Yes => mine.cloned(),
+            Crosses::If(passes) => mine.filter(|v| passes(v)).or(default).cloned(),
+            Crosses::No => default.cloned(),
+            Crosses::Each(fields) => match mine.and_then(Value::as_object) {
+                Some(m) => {
+                    let defaults = default.and_then(Value::as_object).unwrap_or(&empty);
+                    Some(Value::Object(crossed(m, defaults, fields)))
+                }
+                // serde also reads a struct from a list
+                None => default.cloned(),
+            },
+        };
+        if let Some(v) = value {
+            out.insert((*key).to_owned(), v);
+        }
+    }
+    out
+}
+
+/// settings.json with only what may cross into the service ([`SETTINGS`]).
+/// Must read as the settings.
 fn settings(data: &[u8]) -> Option<Vec<u8>> {
-    let mut v: serde_json::Value = serde_json::from_slice(data).ok()?;
-    serde_json::from_value::<crate::settings::Settings>(v.clone()).ok()?;
-    let o = v.as_object_mut()?;
-    o.insert("hid_host".into(), serde_json::Value::Bool(false));
-    // Raw adapter commands and register writes, the LE keys handed to the
-    // elevated helper
-    o.remove("dev_debug");
-    // Audio sent to a host on the network
-    o.insert("remote_sink".into(), serde_json::Value::String(String::new()));
+    let v: Value = serde_json::from_slice(data).ok()?;
+    serde_json::from_value::<Settings>(v.clone()).ok()?;
+    let Ok(Value::Object(defaults)) = serde_json::to_value(Settings::default()) else { return None };
+    serde_json::to_vec_pretty(&crossed(v.as_object()?, &defaults, SETTINGS)).ok()
+}
+
+/// profiles.json: {"profiles": [objects]}. A microphone output that is a
+/// file is cleared: the service would write that file as SYSTEM, and
+/// refuses such a profile from its clients (the core program's rules).
+fn profiles(data: &[u8]) -> Option<Vec<u8>> {
+    const MAX_PROFILES: usize = 1000;
+    let mut v: Value = serde_json::from_slice(data).ok()?;
+    let list = v.get_mut("profiles")?.as_array_mut()?;
+    if list.len() > MAX_PROFILES {
+        return None;
+    }
+    for p in list {
+        let mic = p.as_object_mut()?.get_mut("mic_device_id");
+        if let Some(mic) = mic.filter(|m| m.as_str().is_some_and(names_a_wav_file)) {
+            *mic = Value::String(String::new());
+        }
+    }
     serde_json::to_vec_pretty(&v).ok()
 }
 
-/// profiles.json: {"profiles": [objects]}
-fn profiles(data: &[u8]) -> Option<Vec<u8>> {
-    const MAX_PROFILES: usize = 1000;
-    let v: serde_json::Value = serde_json::from_slice(data).ok()?;
-    let list = v.get("profiles")?.as_array()?;
-    (list.len() <= MAX_PROFILES && list.iter().all(serde_json::Value::is_object)).then(|| data.to_vec())
+/// As voice::resolve_mic_output tells a file from a device
+fn names_a_wav_file(output: &str) -> bool {
+    output.trim().to_ascii_lowercase().ends_with(".wav")
 }
 
 /// link_keys.txt rebuilt from its valid lines only ("XX-XX-XX-XX-XX-XX
@@ -546,6 +819,11 @@ mod tests {
             paths::profiles_file(r),
             paths::eq_presets_file(r),
             paths::capture_file(r, "20261122_101010"),
+            paths::auracast_code_file(r),
+            paths::driver_packages_file(r),
+            paths::pairing_dir(r).join(crate::asha::KNOWN_FILE),
+            paths::pairing_dir(r).join(crate::asha::VOLUMES_FILE),
+            paths::pairing_dir(r).join(bt_store::asha_pairs::FILE_NAME),
             paths::devices_file(r),
             paths::le_devices_file(r),
             paths::le_sets_file(r),
@@ -589,6 +867,33 @@ mod tests {
             assert_eq!(classify(&rel(r, &p)).unwrap().moved, Moved::NeedsConsent);
         }
         assert!(classify("other.txt").is_none());
+    }
+
+    /// A file added to crate::paths needs a row in CLASSIFICATION: every
+    /// name joined to the root or to one of its folders is looked up
+    #[test]
+    fn every_file_name_in_paths_has_a_place() {
+        let source = include_str!("paths.rs");
+        let source = source.split("#[cfg(test)]").next().unwrap();
+        let folders = [
+            ("config", ""),
+            ("devices_dir(config)", "devices/"),
+            ("pairing_dir(config)", "pairing/"),
+            ("adapters_dir(config)", "adapters/"),
+        ];
+        let mut found = 0;
+        for (folder, below) in folders {
+            for rest in source.split(&format!("{folder}.join(\"")).skip(1) {
+                let name = rest.split('"').next().unwrap();
+                // A folder: its files are looked up on their own
+                if !name.contains('.') {
+                    continue;
+                }
+                found += 1;
+                assert!(classify(&format!("{below}{name}")).is_some(), "{below}{name} has no place");
+            }
+        }
+        assert!(found > 20, "{found}");
     }
 
     #[test]
@@ -673,6 +978,207 @@ mod tests {
         // Never twice: the agent is not even asked
         let again = migrate(root, || -> Result<Vec<Entry>, String> { panic!("asked again") }).unwrap();
         assert!(again.already_done);
+    }
+
+    /// The names in the tables are those of settings.json: every key it is
+    /// written with has a row
+    #[test]
+    fn every_key_of_the_settings_file_has_a_row() {
+        crate::os_hooks::os();
+        let rows = |table: &[(&'static str, Crosses)]| table.iter().map(|(key, _)| *key).collect::<Vec<_>>();
+        let check = |v: Value, table: &[(&'static str, Crosses)], unwritten: &[&str]| {
+            let v = v.as_object().unwrap().clone();
+            let rows = rows(table);
+            for key in v.keys() {
+                assert!(rows.contains(&key.as_str()), "{key} has no row");
+            }
+            let missing: Vec<&str> = rows.into_iter().filter(|key| !v.contains_key(*key)).collect();
+            assert_eq!(missing, unwritten);
+        };
+        // Read from old files only, or not written while they are empty
+        let unwritten = [
+            "device_options",
+            "crossfeed",
+            "dev_vendors",
+            "dev_debug",
+            "stable_device_ids",
+            "device_modes",
+            "adapter_labels",
+            "max_media_payload",
+            "",
+        ];
+        check(serde_json::to_value(Settings::default()).unwrap(), SETTINGS, &unwritten);
+        check(serde_json::to_value(DevOverrides::default()).unwrap(), OVERRIDES, &[]);
+        check(serde_json::to_value(DevFeatures::default()).unwrap(), FEATURES, &[]);
+    }
+
+    /// The user's settings after the move
+    fn moved(settings: Value) -> Settings {
+        serde_json::from_slice(&check(Item::Settings, settings.to_string().as_bytes()).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn what_reaches_past_the_stream_does_not_cross() {
+        crate::os_hooks::os();
+        let s = moved(serde_json::json!({
+            "debug_mode": true,
+            "hid_host": true,
+            "own_driver": true,
+            "remote_sink": "10.0.0.1",
+            "shared_radio_enabled": true,
+            "shared_radio_adapter": "0A12:0001",
+            "shared_radio_all": true,
+            "shared_radio_voice": true,
+            "shared_radio_peers": [{"address": "00:A2:D0:00:00:02"}],
+            "dev_vendors": {"oppo": {"mode": "always", "options": []}},
+            "dev_log": {"keep_days": 300, "always_verbose": "trace", "capture_private": true, "capture_audio": true},
+            "dev_debug": {"mtk_register": "40 02 1 2", "le_keys_to_windows": true},
+            "dev_overrides": {"packet_dump": true, "aac_bitrate_kbps": 256},
+            "dev_features": {
+                "crossfeed": true, "peripherals": true, "pairing_keys": true, "receiver_test": true,
+                "a2dp_sink": true, "le_audio_sink": true, "pc_link": true, "multi_output": true,
+                "virtual_keyboard": true, "own_cable": true, "tws": true
+            },
+            "pc_link": {
+                "role": "receive", "port": 5000, "mic_output": "C:\\x.wav",
+                "paired": [{"id": "0123456789abcdef0123456789abcdef", "name": "PC"}]
+            },
+            "stable_device_ids": {"a": "b"},
+            "a_later_key": true
+        }));
+        let kept = Settings {
+            debug_mode: true,
+            dev_overrides: DevOverrides { aac_bitrate_kbps: 256, ..DevOverrides::default() },
+            dev_features: DevFeatures { crossfeed: true, peripherals: true, tws: true, ..DevFeatures::default() },
+            ..Settings::default()
+        };
+        // Not in the file: read with what an old file means by it
+        let absent = moved(serde_json::json!({}));
+        let kept = Settings {
+            schema_version: absent.schema_version,
+            setup_done: absent.setup_done,
+            cables_dialog_shown: absent.cables_dialog_shown,
+            le_audio_experimental: absent.le_audio_experimental,
+            le_mode: absent.le_mode,
+            ..kept
+        };
+        assert_eq!(s, kept);
+        // A struct written as a list does not get past the rows
+        assert_eq!(
+            moved(serde_json::json!({"dev_features": [true, true, true, true, true]})).dev_features,
+            DevFeatures::default()
+        );
+    }
+
+    #[test]
+    fn ordinary_settings_cross_as_they_are() {
+        crate::os_hooks::os();
+        let s = Settings {
+            language: "ja".into(),
+            theme: "light".into(),
+            start_with_windows: true,
+            hotkeys: [("resync".to_owned(), "ctrl+alt+r".to_owned())].into(),
+            saved_volumes: [("00:A2:D0:00:00:02".to_owned(), 40)].into(),
+            mute_output: true,
+            volume_mixer: true,
+            adapter_id: r"USB\VID_0BDA&PID_8771\1".into(),
+            adapter_labels: [("00:A2:D0:00:00:01".to_owned(), "Desk".to_owned())].into(),
+            bt_chip_pid: 0x8771,
+            bt_chip_fw_stem: "rtl8761bu".into(),
+            afh: "6,11".into(),
+            last_profile: "Headphones | LDAC".into(),
+            hearing_aids: true,
+            auto_codec: false,
+            ..Settings::default()
+        };
+        assert_eq!(moved(serde_json::to_value(&s).unwrap()), s);
+    }
+
+    /// Firmware is code the adapter runs: the service reads it from its own
+    /// folder only
+    #[test]
+    fn a_firmware_name_that_leaves_the_folder_does_not_cross() {
+        crate::os_hooks::os();
+        for name in [r"..\..\x", "../x", r"C:\Users\x", "C:x", ".."] {
+            assert_eq!(moved(serde_json::json!({ "bt_chip_fw_stem": name })).bt_chip_fw_stem, "", "{name}");
+        }
+    }
+
+    /// A forged file with every option that is reset turned on, one by one
+    /// from the tables, and paths where names belong: the service starts with
+    /// its defaults for all of them
+    #[test]
+    fn nothing_of_a_forged_file_crosses() {
+        crate::os_hooks::os();
+        /// Something else than the default, of the same kind
+        fn other(v: &Value) -> Value {
+            match v {
+                Value::Bool(b) => Value::Bool(!b),
+                Value::Number(_) => Value::from(1),
+                Value::String(_) => Value::from("forged"),
+                Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), other(v))).collect(),
+                other => other.clone(),
+            }
+        }
+        /// Keys that a default file does not have, and lists: a value of
+        /// each that reads
+        fn sample(key: &str) -> Option<Value> {
+            Some(match key {
+                "dev_vendors" => serde_json::json!({"oppo": {"mode": "always", "options": []}}),
+                "dev_debug" => serde_json::json!({"mtk_command": "01 02", "le_keys_to_windows": true}),
+                "stable_device_ids" => serde_json::json!({"a": "b"}),
+                "shared_radio_peers" => serde_json::json!([{"address": "00:A2:D0:00:00:02"}]),
+                _ => return None,
+            })
+        }
+        fn forge(table: &[(&str, Crosses)], defaults: &Map<String, Value>, reset: &mut usize) -> Map<String, Value> {
+            let mut out = Map::new();
+            for (key, crosses) in table {
+                let value = match crosses {
+                    Crosses::Each(fields) => Value::Object(forge(fields, defaults[*key].as_object().unwrap(), reset)),
+                    Crosses::No if key.is_empty() => continue,
+                    Crosses::No => {
+                        *reset += 1;
+                        let v = sample(key).unwrap_or_else(|| other(&defaults[*key]));
+                        assert_ne!(Some(&v), defaults.get(*key), "{key} is not forged");
+                        v
+                    }
+                    Crosses::Yes | Crosses::If(_) => continue,
+                };
+                out.insert((*key).to_owned(), value);
+            }
+            out
+        }
+        let defaults = serde_json::to_value(Settings::default()).unwrap();
+        let mut reset = 0;
+        let forged = forge(SETTINGS, defaults.as_object().unwrap(), &mut reset);
+        assert!(reset > 25, "{reset}");
+        // The service's settings without any file of the user
+        let fresh = moved(serde_json::json!({}));
+        for stem in [r"..\..\Users\x", r"C:\Users\Public\x"] {
+            let mut file = forged.clone();
+            file.insert("bt_chip_fw_stem".into(), stem.into());
+            file.insert("a_later_key".into(), true.into());
+            // It is what it claims to be: every option reads as forged
+            let read: Settings = serde_json::from_value(file.clone().into()).unwrap();
+            assert!(read.hid_host && read.own_driver && read.shared_radio_enabled && !read.dev_vendors.is_empty());
+            assert!(read.dev_overrides.packet_dump && read.dev_features.a2dp_sink && read.bt_chip_fw_stem == stem);
+            assert_eq!(moved(file.into()), fresh, "{stem}");
+        }
+    }
+
+    #[test]
+    fn a_microphone_file_does_not_cross() {
+        let data = serde_json::json!({"profiles": [
+            {"name": "a", "mic_device_id": "C:\\Windows\\x.WAV "},
+            {"name": "b", "mic_device_id": "{0.0.0.00000000}.{1234}", "a_later_key": 1},
+            {"name": "c"}
+        ]});
+        let v: Value = serde_json::from_slice(&check(Item::Profiles, data.to_string().as_bytes()).unwrap()).unwrap();
+        assert_eq!(v["profiles"][0]["mic_device_id"], "");
+        for i in [1, 2] {
+            assert_eq!(v["profiles"][i], data["profiles"][i]);
+        }
     }
 
     #[test]

@@ -153,6 +153,10 @@ fn firmware_file_names() {
     );
     assert_eq!(firmware_files(CUSTOM_CHIP_PID, ""), Some(("custom_fw.bin".into(), "custom_config.bin".into())));
     assert_eq!(firmware_files(0, ""), None);
+    // Never a file outside the firmware folder
+    for stem in [r"..\..\x", "../x", r"C:\Users\x", r"\\pc\share\x", "C:x", "x:y", ".."] {
+        assert_eq!(firmware_files(0, stem), None, "{stem}");
+    }
 }
 
 /// Firmware as BTstack's Realtek loader takes it: a signature at the start,

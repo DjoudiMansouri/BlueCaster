@@ -101,6 +101,12 @@ fn not_in_service() -> ErrorInfo {
     err(NOT_IN_SERVICE, "error.not_in_service")
 }
 
+/// A microphone output ending in .wav makes the core write that file
+/// (bluecaster_core::voice::resolve_mic_output)
+fn names_a_wav_file(output: &str) -> bool {
+    output.trim().to_ascii_lowercase().ends_with(".wav")
+}
+
 /// Whether `call` needs an elevated client in service mode, given the
 /// state now (Err: never allowed in service mode)
 pub(crate) fn wants_admin(call: &Method, state: &dyn RuleState) -> Result<bool, ErrorInfo> {
@@ -113,9 +119,7 @@ pub(crate) fn wants_admin(call: &Method, state: &dyn RuleState) -> Result<bool, 
                 Ok(crate::state::admin_settings_change(&state.current_settings(), settings))
             }
             Method::ProfileSave { profile, .. } => {
-                // A microphone output ending in .wav makes the core write
-                // that file (bluecaster_core::voice::resolve_mic_output)
-                if profile.mic_device_id.trim().to_ascii_lowercase().ends_with(".wav") {
+                if names_a_wav_file(&profile.mic_device_id) {
                     return Err(not_in_service());
                 }
                 // The device's name goes into the device list, one
@@ -133,6 +137,11 @@ pub(crate) fn wants_admin(call: &Method, state: &dyn RuleState) -> Result<bool, 
                 }
                 Ok(false)
             }
+            // The codec tester's microphone output, which any client may set
+            Method::CodecTestMicOutput { device } if device.as_deref().is_some_and(names_a_wav_file) => {
+                Err(not_in_service())
+            }
+            Method::CodecTestMicOutput { .. } => Ok(false),
             Method::HidConnect { address } => Ok(!state.hid_listed(address)),
             Method::DiagInfo(params) => Ok(params.as_ref().and_then(|p| p.mask) == Some(false)),
             // Classed Depends without a rule here: needs an administrator
@@ -476,7 +485,24 @@ mod tests {
         assert_eq!(check(&PLAIN, &profile("{0.0.0.00000000}.{1234}", "Buds"), &s), Ok(()));
         for mic in [r"C:\Windows\x.wav", "out.WAV ", "mic.wav"] {
             assert_eq!(code(check(&ADMIN, &profile(mic, "Buds"), &s)).as_deref(), Some(NOT_IN_SERVICE), "{mic}");
+            let tester = Method::CodecTestMicOutput { device: Some(mic.into()) };
+            for caller in [&PLAIN, &ADMIN] {
+                assert_eq!(code(check(caller, &tester, &s)).as_deref(), Some(NOT_IN_SERVICE), "{mic}");
+            }
         }
+        for device in [None, Some(String::new()), Some("{0.0.0.00000000}.{1234}".into())] {
+            assert_eq!(check(&PLAIN, &Method::CodecTestMicOutput { device }, &s), Ok(()));
+        }
+        // The other two settings that a file could be named in: a firmware
+        // name (one with a folder is no firmware either way, see
+        // chips::firmware_files) and the PC link's microphone output, which
+        // pc_link never takes for a file
+        for stem in [r"..\..\x", r"C:\Users\x"] {
+            let call = settings_call(|x| x.bt_chip_fw_stem = stem.into());
+            assert_eq!(code(check(&PLAIN, &call, &s)).as_deref(), Some(NEEDS_ADMIN), "{stem}");
+        }
+        let call = settings_call(|x| x.pc_link.mic_output = r"C:\Windows\x.wav".into());
+        assert_eq!(code(check(&PLAIN, &call, &s)).as_deref(), Some(NEEDS_ADMIN));
         for name in ["a\nAA:BB:CC:DD:EE:04|x", "a\r", "Buds|le"] {
             assert_eq!(code(check(&PLAIN, &profile("", name), &s)).as_deref(), Some("profile.invalid"), "{name:?}");
         }

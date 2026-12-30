@@ -272,8 +272,9 @@ pub fn access(m: &Method) -> Access {
         | Method::CodecTestReset { .. }
         | Method::CodecTestHeard { .. }
         | Method::CodecTestSignal { .. }
-        | Method::CodecTestMicLevel
-        | Method::CodecTestMicOutput { .. } => Open,
+        | Method::CodecTestMicLevel => Open,
+        // A .wav microphone output makes the core write that file
+        Method::CodecTestMicOutput { .. } => Depends,
     }
 }
 
@@ -315,6 +316,7 @@ mod tests {
         assert_eq!(access(&Method::SharedRadioScan { seconds: 8 }), Access::Open);
         assert_eq!(access(&Method::AppQuit), Access::NotInService);
         assert_eq!(access(&Method::HidConnect { address: String::new() }), Access::Depends);
+        assert_eq!(access(&Method::CodecTestMicOutput { device: None }), Access::Depends);
     }
 
     #[test]
