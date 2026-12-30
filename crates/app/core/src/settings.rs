@@ -495,8 +495,9 @@ pub struct Settings {
     /// An LE Audio headphone that stops answering over LE after a failed
     /// stream (its ASE/CIS left half-open, every LE connect then returns
     /// NoAnswer for minutes, e.g. LE520pro) is reset by a brief classic
-    /// (BR/EDR) connection, then LE is retried. On by default; needs a
-    /// classic link key (from the LE pairing, see `classic_instead`).
+    /// (BR/EDR) connection, then LE is retried. On by default, in developer
+    /// mode only ([`Settings::relinks_via_classic`]); needs a classic link
+    /// key (from the LE pairing, see `classic_instead`).
     pub le_relink_via_classic: bool,
     /// Codec tester: how many seconds a forced stream must stay up before the
     /// sweep calls it stable. A stream that negotiates then drops within this
@@ -1082,6 +1083,13 @@ impl Settings {
         !self.device_modes.get(&address.trim().to_uppercase()).is_some_and(|m| m.no_auto_connect)
     }
 
+    /// [`Settings::le_relink_via_classic`] in force: developer mode only.
+    /// Headphones out of range or in use by a phone fail the same way, and
+    /// the classic page takes them from the phone.
+    pub fn relinks_via_classic(&self) -> bool {
+        self.debug_mode && self.le_relink_via_classic
+    }
+
     /// The pages for headphones out of range in force: as set in developer
     /// mode, [`AwayReconnect::Standard`] for everyone else (a page takes
     /// headphones from a phone they went to meanwhile)
@@ -1597,6 +1605,12 @@ mod tests {
         let saved = serde_json::to_string(&off).unwrap();
         let loaded: Settings = serde_json::from_str(&saved).unwrap();
         assert!(!loaded.le_relink_via_classic);
+
+        // Developer mode only
+        let on = |debug_mode, le_relink_via_classic| {
+            Settings { debug_mode, le_relink_via_classic, ..Settings::default() }.relinks_via_classic()
+        };
+        assert!(on(true, true) && !on(true, false) && !on(false, true));
     }
 
     #[test]

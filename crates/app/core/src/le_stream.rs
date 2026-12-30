@@ -888,6 +888,23 @@ fn classic_instead(config_dir: &std::path::Path, req: &StreamRequest) -> Option<
     Some(StreamRequest { le: None, codec: None, codec_forced: false, ..req.clone() })
 }
 
+/// Refuses the duplex a stream start failed with ([`run_session`]): the
+/// vendor Game Mode one or the LC3 one. False when neither failed, or that
+/// one was refused before.
+fn refuse_duplex(
+    vendor_failed: bool,
+    lc3_failed: bool,
+    vendor_refused: &std::cell::Cell<bool>,
+    lc3_refused: &std::cell::Cell<bool>,
+) -> bool {
+    let refused = match (vendor_failed, lc3_failed) {
+        (true, _) => vendor_refused,
+        (_, true) => lc3_refused,
+        _ => return false,
+    };
+    !refused.replace(true)
+}
+
 /// A reconnect failure `m` is an LE Audio device that did not answer at its
 /// address: on some headphones a dropped stream leaves the ASE/CIS half-open,
 /// and every LE connect then fails this way for minutes (issue: LE520pro).
@@ -904,11 +921,10 @@ fn no_answer_failure(m: &Msg) -> bool {
 /// key (`classic_instead`). The connect's own outcome does not matter — the
 /// page alone is the reset — so it is logged and dropped.
 fn classic_kick(inner: &Inner, host: &dyn Host, device: [u8; 6], stopped: &dyn Fn() -> bool) {
-    let addr = bt_api::addr_str(&device);
-    tracing::info!("LE Audio: {addr} not answering — resetting it over classic, then retrying LE");
+    tracing::info!("LE Audio: the device does not answer: resetting it over classic, then retrying LE");
     match host.connect(device) {
-        Ok(_) => tracing::debug!("le stream: classic kick of {addr} connected"),
-        Err(e) => tracing::debug!("le stream: classic kick of {addr} did not connect ({e:?})"),
+        Ok(_) => tracing::debug!("le stream: classic kick connected"),
+        Err(e) => tracing::debug!("le stream: classic kick did not connect ({e:?})"),
     }
     host.disconnect();
     let until = Instant::now() + RELINK_CLASSIC_COOLDOWN;
@@ -1128,6 +1144,13 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
         r.short_frames_refused = short_frames_refused.get();
         r
     };
+    // The duplex the stream start just failed with is refused from now on:
+    // the vendor one steps aside for the LC3 game duplex, the LC3 one for the
+    // usual configuration. False when neither failed, or it was refused
+    // already (another try would be the same).
+    let refuse_failed_duplex = || {
+        refuse_duplex(host.le_vendor_duplex_failed(), host.le_duplex_failed(), &vendor_duplex_refused, &duplex_refused)
+    };
     host.le_set_low_latency(low_latency);
     let mut devices = vec![req.device];
     devices.extend(le.extra_devices.iter().copied());
@@ -1185,21 +1208,14 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
         };
         // The Game context next to the microphone failed: the microphone
         // stays, with the usual configuration (issue #743)
-        if let Err(e) = &r
-            && host.le_duplex_failed()
+        // (twice at most: the vendor duplex, then the LC3 one, #799)
+        while let Err(e) = &r
             && how != SetUp::Rejoin
             && !stopped()
+            && refuse_failed_duplex()
         {
             tracing::warn!("LE Audio: {}", duplex_failed_line(e));
             host.le_stop_stream();
-            // The vendor Game Mode duplex carries no duplex sinks: step aside
-            // from it and let the LC3 game duplex be tried, rather than turning
-            // the LC3 duplex sinks off too (#799)
-            if asked.duplex_sinks.is_none() {
-                vendor_duplex_refused.set(true);
-            } else {
-                duplex_refused.set(true);
-            }
             asked = ask(true);
             ids = new_link(ids)?;
             r = host.le_start_stream(ids.clone(), asked.clone(), &le_silence_set);
@@ -1285,19 +1301,12 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
         let mut asked = ask(mic_live.get() && !mic_refused.get());
         let mut r = host.le_start_stream(ids.clone(), asked.clone(), &le_silence_set);
         // (on the same links, as everything here)
-        if let Err(e) = &r
-            && host.le_duplex_failed()
+        while let Err(e) = &r
             && !stopped()
+            && refuse_failed_duplex()
         {
             tracing::warn!("LE Audio: {}", duplex_failed_line(e));
             host.le_stop_stream();
-            // See the duplex_sinks note above: the vendor duplex steps aside
-            // for the LC3 game duplex, the LC3 duplex sinks are turned off
-            if asked.duplex_sinks.is_none() {
-                vendor_duplex_refused.set(true);
-            } else {
-                duplex_refused.set(true);
-            }
             asked = ask(true);
             r = host.le_start_stream(ids.clone(), asked.clone(), &le_silence_set);
         }
@@ -3135,6 +3144,21 @@ mod tests {
     fn only_every_try_cut_while_securing_means_a_forgotten_pairing() {
         assert!(!forgot_pairing(LINK_TRIES - 1));
         assert!(forgot_pairing(LINK_TRIES));
+    }
+
+    #[test]
+    fn a_failed_duplex_is_refused_once_each() {
+        let (vendor, lc3) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+        // Neither failed: another cause
+        assert!(!refuse_duplex(false, false, &vendor, &lc3));
+        // The vendor duplex steps aside alone, the LC3 one is still tried
+        assert!(refuse_duplex(true, false, &vendor, &lc3));
+        assert_eq!((vendor.get(), lc3.get()), (true, false));
+        // The LC3 one failed too (or alone: a module added it, issue #743)
+        assert!(refuse_duplex(false, true, &vendor, &lc3));
+        assert_eq!((vendor.get(), lc3.get()), (true, true));
+        // Refused both: no more tries of the same
+        assert!(!refuse_duplex(true, false, &vendor, &lc3) && !refuse_duplex(false, true, &vendor, &lc3));
     }
 
     #[test]

@@ -2326,6 +2326,18 @@ fn codec_preset_catalogue() -> Vec<ipc::CodecPresetQos> {
         .collect()
 }
 
+/// The LC3 encoder and the ISO commands take these values (LC3: 20-400
+/// octets; HCI: RTN up to 30, max transport latency 5-4000 ms, 24-bit
+/// presentation delay)
+fn custom_qos_fits(q: &ipc::CustomLc3Qos) -> bool {
+    matches!(q.rate_hz, 8000 | 16000 | 24000 | 32000 | 48000)
+        && matches!(q.frame_us, 7500 | 10000)
+        && (20..=400).contains(&q.octets)
+        && q.rtn <= 30
+        && (5..=4000).contains(&q.max_transport_latency_ms)
+        && q.presentation_delay_us < 1 << 24
+}
+
 /// The stream info with what an ABR encoder runs at now (the encode
 /// thread's [`LinkStats::live_codec`]): the bit rate, and SBC's bitpool,
 /// frame length and frames per packet. None when nothing changed, or the
@@ -10114,7 +10126,7 @@ impl CoreState {
             le.exact = true;
             le.audio_context = codec_test_context(target);
         }
-        tracing::info!("codec tester: force {target:?} onto {device}");
+        tracing::info!("codec tester: force {target:?}");
         self.begin_stream(req, profile_name);
         Ok(())
     }
@@ -10133,6 +10145,9 @@ impl CoreState {
         const MIC_NAME: &str = "lc3_custom_mic";
         if test.sink.is_none() && test.mic.is_none() {
             return Ok(());
+        }
+        if !test.sink.iter().chain(&test.mic).all(custom_qos_fits) {
+            return Err(bad_request("codec_test.bad_qos", "codec_test.force_custom", "QoS out of range".into()));
         }
         let spec = |name: &str, q: &ipc::CustomLc3Qos| bt_api::tuning::CustomPreset {
             name: name.to_string(),
@@ -10222,7 +10237,7 @@ impl CoreState {
         {
             h.release_classic_link(addr);
         }
-        tracing::info!("codec tester: force custom {test:?} onto {device}");
+        tracing::info!("codec tester: force custom {test:?}");
         self.begin_stream(req, profile_name);
         Ok(())
     }
@@ -10459,6 +10474,29 @@ fn local_stamp() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_custom_qos_stays_in_what_lc3_and_the_iso_commands_take() {
+        let ok = ipc::CustomLc3Qos {
+            rate_hz: 48000,
+            frame_us: 10000,
+            octets: 120,
+            rtn: 5,
+            max_transport_latency_ms: 20,
+            presentation_delay_us: 40000,
+        };
+        assert!(custom_qos_fits(&ok));
+        for bad in [
+            ipc::CustomLc3Qos { rate_hz: 44100, ..ok },
+            ipc::CustomLc3Qos { frame_us: 0, ..ok },
+            ipc::CustomLc3Qos { octets: 0, ..ok },
+            ipc::CustomLc3Qos { rtn: 31, ..ok },
+            ipc::CustomLc3Qos { max_transport_latency_ms: 4, ..ok },
+            ipc::CustomLc3Qos { presentation_delay_us: 1 << 24, ..ok },
+        ] {
+            assert!(!custom_qos_fits(&bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn process_priority_defaults_to_normal_and_round_trips() {

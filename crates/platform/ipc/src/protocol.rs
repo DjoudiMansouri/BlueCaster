@@ -2890,7 +2890,7 @@ pub enum CodecTestTarget {
 /// tester can reproduce a reference device's negotiated settings exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct CustomLc3Qos {
-    /// Sampling frequency in Hz (8000, 16000, 24000, 32000, 44100, 48000).
+    /// Sampling frequency in Hz (8000, 16000, 24000, 32000, 48000).
     pub rate_hz: u32,
     /// Frame duration in microseconds (7500 or 10000).
     pub frame_us: u16,

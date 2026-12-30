@@ -275,3 +275,18 @@ fn cells_are_found_or_inserted() {
     assert_eq!(scan.classic.len(), 1);
     assert_eq!(scan.classic[0].verdict, CodecVerdict::Heard);
 }
+
+#[test]
+fn a_re_scan_keeps_what_played_in_a_failed_preset_s_place() {
+    let adapter = ScanAdapter { vid: 1, pid: 2, chip: String::new(), instance_id: String::new() };
+    let scan = || declared_scan(adapter.clone(), "f".into(), vec!["48_4_1".into()], Vec::new(), &[]);
+    let mut device = DeviceScans::default();
+    let mut first = scan();
+    let cell = lc3_cell(&mut first, "48_4_1", false, false, None);
+    cell.verdict = CodecVerdict::Failed;
+    cell.played = Some("32_2_2".into());
+    merge_scan(&mut device, first);
+    merge_scan(&mut device, scan());
+    let cell = lc3_cell(&mut device.scans[0], "48_4_1", false, false, None);
+    assert_eq!((cell.verdict, cell.played.as_deref()), (CodecVerdict::Failed, Some("32_2_2")));
+}

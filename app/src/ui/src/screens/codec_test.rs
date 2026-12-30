@@ -3,7 +3,7 @@
 //! (device identity × adapter × device state). The data model, storage and
 //! rollup live in `bluecaster_core::codec_test` and
 //! `ui_model::view::codec_test`; the design is in
-//! `app/src/crates/core/src/codec-tester-design.md`.
+//! `crates/app/core/src/codec-tester-design.md`.
 //!
 //! The screen: a device picker, the adapter in use, the Declared / Quick /
 //! Full scan buttons, a short test-signal control (L3), and the colour-coded
@@ -1230,7 +1230,7 @@ fn context_key(ctx: CodecAudioContext) -> &'static str {
     }
 }
 
-/// A sampling rate as "48 kHz" / "44.1 kHz" (the manual panel's rate dropdown).
+/// A sampling rate as "48 kHz" (the manual panel's rate dropdown).
 fn khz_label(hz: u32) -> String {
     if hz.is_multiple_of(1000) { format!("{} kHz", hz / 1000) } else { format!("{:.1} kHz", hz as f32 / 1000.0) }
 }
@@ -1245,9 +1245,7 @@ fn frame_ms_label(frame_us: u16) -> String {
 /// reference device's readouts).
 fn rate_choices() -> Vec<Choice<Option<u32>>> {
     std::iter::once(Choice::new(None, t("ui.codec_test.m_any")))
-        .chain(
-            [8_000u32, 16_000, 24_000, 32_000, 44_100, 48_000].into_iter().map(|r| Choice::new(Some(r), khz_label(r))),
-        )
+        .chain([8_000u32, 16_000, 24_000, 32_000, 48_000].into_iter().map(|r| Choice::new(Some(r), khz_label(r))))
         .collect()
 }
 fn frame_choices() -> Vec<Choice<Option<u16>>> {
@@ -1264,7 +1262,7 @@ fn lc3_kbps(octets: u16, frame_us: u32) -> u32 {
 }
 fn octets_choices(frame_us: Option<u16>) -> Vec<Choice<Option<u16>>> {
     std::iter::once(Choice::new(None, t("ui.codec_test.m_any")))
-        .chain([26u16, 30, 40, 45, 60, 75, 80, 90, 98, 100, 117, 120, 130, 155].into_iter().map(|o| {
+        .chain([26u16, 30, 40, 45, 60, 75, 80, 90, 100, 117, 120, 130, 155].into_iter().map(|o| {
             let label = match frame_us {
                 Some(fr) => format!("{o}/{} kbps", lc3_kbps(o, fr.into())),
                 None => o.to_string(),

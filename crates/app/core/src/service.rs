@@ -2316,9 +2316,9 @@ impl Inner {
     }
 
     /// Reset a stuck LE Audio device over classic Bluetooth, then retry LE
-    /// ([`Settings::le_relink_via_classic`], on by default)
+    /// ([`Settings::relinks_via_classic`], developer mode)
     pub fn relink_via_classic(&self) -> bool {
-        self.settings.lock().unwrap_or_else(|e| e.into_inner()).le_relink_via_classic
+        self.settings.lock().unwrap_or_else(|e| e.into_inner()).relinks_via_classic()
     }
 
     /// The pages for headphones out of range ([`Settings::away_reconnect`])

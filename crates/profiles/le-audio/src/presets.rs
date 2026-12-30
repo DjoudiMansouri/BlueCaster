@@ -142,14 +142,9 @@ impl PresetTable {
             make_gs("48_1_gs", 48000, 7500, 75, 15),
             make_gs("48_2_gs", 48000, 10000, 100, 20),
             // The rest of the standard BAP catalogue, added for the codec
-            // tester (BAP 1.0 Table 5.2).
-            // 44.1 kHz: the 7.5 / 10 ms frame classes carry 8.163 / 10.884 ms of
-            // audio (handled in `sdu_interval_us`); 98 / 130 octets. Low latency
-            // RTN 5 (MTL 24 / 31 ms), high reliability RTN 13 (MTL 54 / 60 ms).
-            make("441_1_1", 44100, 7500, 98, 5, 24, LL),
-            make("441_2_1", 44100, 10000, 130, 5, 31, LL),
-            make("441_1_2", 44100, 7500, 98, 13, 54, HR),
-            make("441_2_2", 44100, 10000, 130, 13, 60, HR),
+            // tester (BAP 1.0 Table 5.2). 44.1 kHz ("441_*") is not here: the
+            // LC3 encoder takes no 44.1 kHz yet, and those presets need framed
+            // ISO PDUs with an SDU interval of 8.163 / 10.884 ms.
             // BAP low latency, 8 kHz (telephony).
             make("8_1_1", 8000, 7500, 26, 2, 8, LL),
             make("8_2_1", 8000, 10000, 30, 2, 10, LL),
@@ -255,11 +250,6 @@ pub fn short_frames_first(order: &[String]) -> Vec<String> {
 /// duration first)
 pub const DEFAULT_SOURCE_PRESET_ORDER: [&str; 6] = ["32_2_1", "32_1_1", "24_2_1", "24_1_1", "16_2_1", "16_1_1"];
 
-/// The GMAP game microphone (`_gs`) to pair with a game sink (`_gr`) in a
-/// duplex: one CIG shares the SDU interval, so the microphone takes the
-/// sink's frame duration (odd frame number = 7.5 ms -> `_gs` form 1, even =
-/// 10 ms -> form 2), at the sink's rate where the `_gs` table has it (32 or
-/// 48 kHz), else 48 kHz. `None` when `sink` is not a `_gr` preset.
 /// The GMAP game microphone (`_gs`) preset name for a live source link's rate
 /// (Hz) and frame duration (µs): `16_2_gs` for 16 kHz / 10 ms, `48_1_gs` for
 /// 48 kHz / 7.5 ms. `None` when they do not match a `_gs` setting. The inverse
@@ -280,6 +270,11 @@ pub fn gs_name(rate_hz: u32, frame_us: u32) -> Option<String> {
     Some(format!("{khz}_{form}_gs"))
 }
 
+/// The GMAP game microphone (`_gs`) to pair with a game sink (`_gr`) in a
+/// duplex: one CIG shares the SDU interval, so the microphone takes the
+/// sink's frame duration (odd frame number = 7.5 ms -> `_gs` form 1, even =
+/// 10 ms -> form 2), at the sink's rate where the `_gs` table has it (32 or
+/// 48 kHz), else 48 kHz. `None` when `sink` is not a `_gr` preset.
 pub fn game_mic_for(sink: &str) -> Option<&'static str> {
     let sink = sink.strip_suffix("_gr")?;
     let mut it = sink.split('_');
@@ -420,14 +415,6 @@ mod tests {
         ("48_3_2", 48000, 7500, 90, 3, 0, 13, 75, 40000),
         ("48_5_2", 48000, 7500, 117, 3, 0, 13, 75, 40000),
     ];
-    /// BAP 44.1 kHz, added for the tester (not in v1): 98 / 130 octets, low
-    /// latency RTN 5 (MTL 24 / 31 ms), high reliability RTN 13 (MTL 54 / 60 ms).
-    const FORTYONE: [Row; 4] = [
-        ("441_1_1", 44100, 7500, 98, 1, 0, 5, 24, 40000),
-        ("441_2_1", 44100, 10000, 130, 1, 0, 5, 31, 40000),
-        ("441_1_2", 44100, 7500, 98, 3, 0, 13, 54, 40000),
-        ("441_2_2", 44100, 10000, 130, 3, 0, 13, 60, 40000),
-    ];
     /// BAP Balanced ("_3"), added for the tester.
     const BALANCED: [Row; 6] = [
         ("16_1_3", 16000, 7500, 30, 2, 0, 3, 15, 40000),
@@ -443,17 +430,12 @@ mod tests {
         let t = PresetTable::new();
         assert_eq!(
             t.presets().len(),
-            V1.len() + GR_EXTRA.len() + GS.len() + FORTYONE.len() + LL_EXTRA.len() + HR_EXTRA.len() + BALANCED.len()
+            V1.len() + GR_EXTRA.len() + GS.len() + LL_EXTRA.len() + HR_EXTRA.len() + BALANCED.len()
         );
-        for (p, &(name, hz, frame_us, octets, tl, framing, rtn, latency, pd)) in t.presets()[V1.len()..].iter().zip(
-            GR_EXTRA
-                .iter()
-                .chain(GS.iter())
-                .chain(FORTYONE.iter())
-                .chain(LL_EXTRA.iter())
-                .chain(HR_EXTRA.iter())
-                .chain(BALANCED.iter()),
-        ) {
+        for (p, &(name, hz, frame_us, octets, tl, framing, rtn, latency, pd)) in t.presets()[V1.len()..]
+            .iter()
+            .zip(GR_EXTRA.iter().chain(GS.iter()).chain(LL_EXTRA.iter()).chain(HR_EXTRA.iter()).chain(BALANCED.iter()))
+        {
             assert_eq!(
                 (p.name.as_str(), p.sampling_hz, p.frame_us, p.octets, p.target_latency, p.framing, p.rtn),
                 (name, hz, frame_us, octets, tl, framing, rtn)

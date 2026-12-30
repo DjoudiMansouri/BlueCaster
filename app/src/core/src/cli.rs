@@ -169,8 +169,8 @@ LE Audio (experimental, LC3 over LE isochronous channels):
                         Game context for one stereo headset of any controller,
                         not only Qualcomm's
   --no-le-relink-classic  do not reset a stuck LE Audio device over classic
-                        Bluetooth when it stops answering over LE (the setting
-                        is on by default; this turns it off for the session)
+                        Bluetooth when it stops answering over LE (developer
+                        mode does, unless the setting is off)
   --le-scan [seconds]   list the LE Audio devices nearby and exit
   --le-probe [address]  list every LE advertiser nearby with its advertising
                         data; with an address, connect to it, list its GATT
@@ -666,8 +666,7 @@ struct LeArgs {
     /// --assist-leave
     assist_leave: bool,
     /// --no-le-relink-classic: do not reset a stuck LE Audio device over
-    /// classic for this session (the setting `le_relink_via_classic` is on
-    /// by default)
+    /// classic for this session (developer mode does by default)
     relink_classic_off: bool,
 }
 
@@ -3150,14 +3149,19 @@ fn le_setup(
     if host.le_short_frames_failed() {
         return le_setup_ten_ms(host, devices, request, e);
     }
-    if !host.le_duplex_failed() {
+    let vendor = host.le_vendor_duplex_failed();
+    if !vendor && !host.le_duplex_failed() {
         return r;
     }
     tracing::warn!("LE Audio: {}", bluecaster_core::duplex_failed_line(e));
     host.le_stop_stream();
     host.le_disconnect_all();
     let ids = le_connect_group(&OnStack(host), devices, &mut std::io::stdout()).ok_or_else(String::new)?;
-    let usual = bt_api::LeStreamRequest { duplex_refused: true, ..request.clone() };
+    let usual = bt_api::LeStreamRequest {
+        duplex_refused: request.duplex_refused || !vendor,
+        vendor_duplex_refused: request.vendor_duplex_refused || vendor,
+        ..request.clone()
+    };
     host.le_start_stream(ids, usual, &bluecaster_core::le_silence_set)
 }
 

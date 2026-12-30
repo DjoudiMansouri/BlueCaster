@@ -7,7 +7,7 @@
  */
 export type CustomLc3Qos = { 
 /**
- * Sampling frequency in Hz (8000, 16000, 24000, 32000, 44100, 48000).
+ * Sampling frequency in Hz (8000, 16000, 24000, 32000, 48000).
  */
 rate_hz: number, 
 /**

@@ -119,6 +119,10 @@ pub fn merge_scan(device: &mut DeviceScans, scan: CodecScan) {
             let cell = lc3_cell(slot, &c.preset, c.mic, c.game, c.mic_preset.as_deref());
             raise(&mut cell.verdict, c.verdict);
             raise_opt(&mut cell.mic_verdict, c.mic_verdict);
+            // What ran in a failed preset's place goes with its verdict
+            if cell.verdict == CodecVerdict::Failed && cell.played.is_none() {
+                cell.played.clone_from(&c.played);
+            }
         }
         for c in &old.classic {
             raise(&mut classic_cell(slot, &c.codec).verdict, c.verdict);
