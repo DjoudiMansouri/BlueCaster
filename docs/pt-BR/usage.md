@@ -406,7 +406,7 @@ No Linux, há estas diferenças em relação ao Windows:
 - **Pasta de configurações:** O BlueCaster guarda suas configurações em `~/.config/bluecaster`.
 - **Drivers:** O Linux não precisa de driver. Por isso, o BlueCaster não mostra os botões de driver nem consegue importar pareamentos do Windows.
 - **Microfone:** Escolha **BlueCaster Microphone** como microfone no seu aplicativo. O microfone dos fones de ouvido só fica ativado enquanto um aplicativo está gravando. O BlueCaster precisa de [acesso direto ao adaptador](setup#linux-microphone).
-- **Ainda não disponível:** Atalhos de teclado.
+- **Atalhos de teclado:** O ambiente de trabalho precisa permitir que os aplicativos registrem atalhos, como fazem o GNOME a partir da versão 48 e o KDE Plasma 6. Em outros ambientes, as **Configurações** não têm a guia **Atalhos**. Use Super em vez de Win. O ambiente de trabalho pode pedir que você confirme os atalhos. Você também pode alterá-los nas configurações do ambiente de trabalho.
 
 ## macOS (experimental) {#macos}
 

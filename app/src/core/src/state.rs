@@ -3638,6 +3638,7 @@ impl CoreState {
             log_dir: if service_mode { String::new() } else { paths::log_dir(&dir).display().to_string() },
             service_mode,
             hotkeys_failed: Vec::new(),
+            desktop_keys: None,
             tray: false,
             tray_menu: None,
             codec_catalogue: bluecaster_core::codec_catalogue::catalogue(),
@@ -3921,6 +3922,7 @@ impl CoreState {
                 Event::Gaia(v) => s.gaia = v.clone(),
                 Event::RateTest(v) => s.rate_test = v.clone(),
                 Event::HotkeysFailed(v) => s.hotkeys_failed = v.clone(),
+                Event::DesktopKeys(v) => s.desktop_keys.clone_from(v),
                 Event::Tray(b) => s.tray = *b,
                 Event::TrayMenu(m) => s.tray_menu = Some(m.clone()),
                 // Not state: no revision
@@ -6946,15 +6948,34 @@ impl CoreState {
             return;
         }
         let keys = self.service.settings().hotkeys.clone();
-        let me = Arc::downgrade(self);
-        let on_press: crate::hotkeys::OnPress = Arc::new(move |action| {
-            if let Some(me) = me.upgrade() {
-                me.hotkey_pressed(action);
-            }
-        });
-        let failed = crate::hotkeys::apply(&keys, &on_press);
+        // The desktop answers later: the thread that asks it publishes
+        #[cfg(target_os = "linux")]
+        crate::desktop_keys::set(keys);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let me = Arc::downgrade(self);
+            let on_press: crate::hotkeys::OnPress = Arc::new(move |action| {
+                if let Some(me) = me.upgrade() {
+                    me.hotkey_pressed(action);
+                }
+            });
+            let failed = crate::hotkeys::apply(&keys, &on_press);
+            self.hotkeys_failed(failed);
+        }
+    }
+
+    /// Publishes the shortcut keys not in force, if they changed
+    pub(crate) fn hotkeys_failed(&self, failed: Vec<String>) {
         if self.with_snapshot(|s| s.hotkeys_failed != failed) {
             self.publish(Event::HotkeysFailed(failed));
+        }
+    }
+
+    /// Publishes the shortcut keys that the desktop holds, if they changed
+    #[cfg(target_os = "linux")]
+    pub(crate) fn desktop_keys(&self, keys: Option<BTreeMap<String, String>>) {
+        if self.with_snapshot(|s| s.desktop_keys != keys) {
+            self.publish(Event::DesktopKeys(keys));
         }
     }
 
@@ -7425,7 +7446,7 @@ impl CoreState {
     }
 
     /// A shortcut key was pressed (on the key's thread, or hotkey.press)
-    fn hotkey_pressed(self: &Arc<Self>, action: HotkeyAction) {
+    pub(crate) fn hotkey_pressed(self: &Arc<Self>, action: HotkeyAction) {
         let name = action.as_str();
         let who = format!("shortcut key {name}");
         match action {
@@ -7538,7 +7559,7 @@ impl CoreState {
 
     // ---- Tray balloons ------------------------------------------------------
 
-    fn tr(&self, key: &str, default: &str) -> String {
+    pub(crate) fn tr(&self, key: &str, default: &str) -> String {
         bluecaster_core::messages::translate(&self.service.settings().language, key, default)
     }
 

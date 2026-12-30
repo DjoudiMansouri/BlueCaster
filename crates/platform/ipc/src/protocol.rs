@@ -2893,6 +2893,33 @@ impl HotkeyAction {
         }
     }
 
+    /// What it is called: the key of the text in app/lang
+    pub fn label_key(self) -> &'static str {
+        match self {
+            HotkeyAction::ConnectToggle => "ui.settings.key_connect_toggle",
+            HotkeyAction::Disconnect => "tray.disconnect",
+            HotkeyAction::NextDevice => "ui.settings.key_next_device",
+            HotkeyAction::VolumeUp => "ui.settings.key_volume_up",
+            HotkeyAction::VolumeDown => "ui.settings.key_volume_down",
+            HotkeyAction::MicMute => "ui.settings.key_mic_mute",
+            HotkeyAction::HeadsetMode => "ui.settings.key_headset_mode",
+            HotkeyAction::Resync => "ui.settings.resync_key",
+            HotkeyAction::EqToggle => "ui.settings.key_eq_toggle",
+            // As the volume mixer names its switch
+            HotkeyAction::MuteOutput => "capture.mute_output",
+            HotkeyAction::OpenWindow => "tray.open",
+            HotkeyAction::OpenFlyout => "ui.settings.key_open_flyout",
+            // As the tray menu names them
+            HotkeyAction::AdapterConnect => "tray.adapter_connect",
+            HotkeyAction::AdapterToWindows => "ui.adapter.restore_title",
+            HotkeyAction::NoiseCancellation => "ui.home.noise_cancellation",
+            HotkeyAction::NoiseTransparency => "ui.home.noise_transparency",
+            HotkeyAction::NoiseAdaptive => "ui.home.noise_adaptive",
+            HotkeyAction::NoiseCycle => "ui.settings.key_noise_cycle",
+            HotkeyAction::NoiseOff => "ui.home.noise_off",
+        }
+    }
+
     /// None for a key this version does not know (a newer one wrote it)
     pub fn from_name(name: &str) -> Option<HotkeyAction> {
         HotkeyAction::ALL.into_iter().find(|a| a.as_str() == name)
@@ -3309,6 +3336,14 @@ pub struct Snapshot {
     /// has it. Names as in Settings.hotkeys.
     #[serde(default)]
     pub hotkeys_failed: Vec<String>,
+    /// Linux: the shortcut keys that the desktop holds, by the action's name
+    /// in Settings.hotkeys, each as the desktop writes the key it is on: the
+    /// user may have chosen another one there. None: the desktop has no
+    /// shortcut keys for applications. It can come and go while the core
+    /// runs. None on the other systems, too.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub desktop_keys: Option<std::collections::BTreeMap<String, String>>,
     /// Linux: the desktop shows the core's tray icon now. It can come and go
     /// while the core runs. False on the other systems, where the window
     /// knows without being told.
@@ -4229,6 +4264,9 @@ pub enum Event {
     RateTest(Option<RateTestState>),
     /// The shortcut keys were registered again (state, hotkeys_failed)
     HotkeysFailed(Vec<String>),
+    /// Linux: the shortcut keys that the desktop holds changed (state,
+    /// desktop_keys)
+    DesktopKeys(Option<std::collections::BTreeMap<String, String>>),
     /// Linux: the desktop shows the core's tray icon, or no longer does
     /// (state, tray)
     Tray(bool),
@@ -7370,6 +7408,7 @@ mod tests {
             rate_test: None,
             service_mode: false,
             hotkeys_failed: Vec::new(),
+            desktop_keys: None,
             tray_menu: None,
             tray: false,
             codec_catalogue: vec![CodecCard { id: "sbc".into(), ..Default::default() }],

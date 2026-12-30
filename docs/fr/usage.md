@@ -406,7 +406,7 @@ Sous Linux, voici ce qui change par rapport à Windows :
 - **Dossier des paramètres :** BlueCaster conserve ses paramètres dans `~/.config/bluecaster`.
 - **Pilotes :** Linux n'a besoin d'aucun pilote. BlueCaster n'affiche donc pas les boutons de pilote et ne peut pas importer les associations de Windows.
 - **Micro :** Choisissez **BlueCaster Microphone** comme micro dans votre application. Le micro du casque n'est activé que lorsqu'une application enregistre. BlueCaster a besoin d'un [accès direct à l'adaptateur](setup#linux-microphone).
-- **Pas encore disponible :** Les raccourcis clavier.
+- **Raccourcis clavier :** Votre bureau doit permettre aux applications d'enregistrer des raccourcis, comme le font GNOME à partir de la version 48 et KDE Plasma 6. Sur les autres bureaux, l'onglet **Raccourcis** n'apparaît pas dans les **Paramètres**. Utilisez Super au lieu de Win. Votre bureau peut vous demander de confirmer les raccourcis. Vous pouvez aussi les modifier dans les paramètres du bureau.
 
 ## macOS (expérimental) {#macos}
 

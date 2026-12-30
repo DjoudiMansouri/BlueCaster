@@ -27,6 +27,10 @@ pub struct Offers {
     pub update_install: bool,
     /// Shortcut keys that work in every application
     pub shortcut_keys: bool,
+    /// The desktop holds those keys (Linux), so there are some only while the
+    /// core says that the desktop has them for applications: `host::offers`
+    /// asks
+    pub desktop_keys: bool,
     /// The headphones' buttons reach the player that plays
     pub media_keys: bool,
     /// The system's volume follows the audio device's and the other way
@@ -67,6 +71,7 @@ impl Offers {
         update_check: true,
         update_install: true,
         shortcut_keys: true,
+        desktop_keys: false,
         media_keys: true,
         volume_sync: true,
         volume_indicator: true,
@@ -91,6 +96,7 @@ impl Offers {
         update_check: true,
         update_install: false,
         shortcut_keys: cfg!(target_os = "macos"),
+        desktop_keys: cfg!(target_os = "linux"),
         media_keys: cfg!(target_os = "linux"),
         volume_sync: cfg!(any(target_os = "macos", target_os = "linux")),
         volume_indicator: false,

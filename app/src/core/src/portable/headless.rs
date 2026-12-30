@@ -112,7 +112,9 @@ pub fn run(args: &[String], usb: UsbSelector) -> i32 {
     // Classic surround's rear core plays unseen: the icon is the main core's
     #[cfg(target_os = "linux")]
     let tray = (!crate::classic::is_rear_core()).then(|| tray.start(&state, has(crate::start::TRAY)));
-    // Tells the clients which shortcut keys do not work
+    // Classic surround's rear core has no shortcut keys of its own
+    #[cfg(target_os = "linux")]
+    let keys = (!crate::classic::is_rear_core()).then(|| crate::desktop_keys::start(&state));
     state.apply_hotkeys();
     running::watch(&state, events);
     state.resume_last_session();
@@ -138,7 +140,7 @@ pub fn run(args: &[String], usb: UsbSelector) -> i32 {
 
     let why = ended.recv().unwrap_or(End::Signal);
     #[cfg(target_os = "linux")]
-    drop(tray);
+    drop((tray, keys));
     if matches!(why, End::Signal) {
         state.end_with_system();
     }
