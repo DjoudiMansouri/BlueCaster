@@ -93,8 +93,8 @@ No other process or runtime takes part, apart from usbip-win2.
   is known and the adapter has passed the sharing check, BlueCaster runs
   `usbip.exe attach` to attach the controller in low-latency receive mode.
 - **After a detach** (`shared/presenter/keep.rs`). Windows can detach the controller, for
-  example when its driver restarts. BlueCaster then attaches the controller again after
-  1 second. If Windows keeps detaching it, the pause doubles each time, up to 1 minute.
+  example when its driver restarts or when you run `usbip detach`. BlueCaster then attaches
+  the controller again after 1 second. If Windows keeps detaching it, the pause doubles each time, up to 1 minute.
   Audio keeps playing in the meantime. To keep the controller detached, turn off sharing in
   BlueCaster.
 - **Windows' commands.** The virtual controller answers Windows' initialization and
