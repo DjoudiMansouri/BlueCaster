@@ -964,6 +964,10 @@ fn replace_once(source: &mut String, file: &str, from: &str, to: &str) {
 /// takes the plain and dummy ones. Realtek's Windows driver treats key ID 0
 /// the same way (bt-host realtek_btnic: section 3 only for another key ID).
 /// A file with no section for the chip still fails, as "firmware_size == 0".
+///
+/// That size is of this file only: BTstack kept it from the start before, and
+/// for a "Realtech" (v1) file without an entry for the chip's ROM version it
+/// then sent that many bytes of the file's start.
 fn patched_realtek(btstack: &Path) -> PathBuf {
     const FILE: &str = "btstack_chipset_realtek.c";
     let mut source = std::fs::read_to_string(btstack.join("chipset/realtek").join(FILE)).unwrap();
@@ -974,6 +978,8 @@ fn patched_realtek(btstack: &Path) -> PathBuf {
         "if ((realtek_interface == REALTEK_INTERFACE_USB) && (key_id == 0)) {",
         "if (0) { /* BlueCaster: key ID 0, a chip without a security key */",
     );
+    let load = "    btstack_assert(patch_buffer == NULL);\n";
+    replace_once(&mut source, FILE, load, &format!("{load}    firmware_size = 0; /* BlueCaster */\n"));
     let path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("btstack_chipset_realtek_patched.c");
     std::fs::write(&path, source).unwrap();
     println!("cargo:rerun-if-changed={}", btstack.join("chipset/realtek").join(FILE).display());

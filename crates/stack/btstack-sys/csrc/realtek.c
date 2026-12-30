@@ -109,8 +109,6 @@ uint32_t bluecaster_realtek_patch_length(uint16_t pid, const char *firmware, con
     rtb_cfg.lmp_subversion = entry->lmp_sub;
     rtb_cfg.chip_type = entry->chip_type;
     rom_version = rom;
-    firmware_size = 0;
-    config_size = 0;
     if (!load_firmware_and_config(firmware, config)) return 0;
     uint32_t length = firmware_size + config_size;
     free(patch_buffer);

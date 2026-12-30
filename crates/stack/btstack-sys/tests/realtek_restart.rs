@@ -190,6 +190,13 @@ fn a_download_cut_off_does_not_end_the_next_start() {
     assert_eq!(starts("cut-off", [CUT_OFF, USUAL, CUT_OFF, USUAL]), [1, 3, 1, 3]);
 }
 
+/// The file has nothing for the second chip's ROM. The driver took the size
+/// it had found for the first one, and sent that much of the file's start.
+#[test]
+fn firmware_for_another_rom_is_not_sent_after_a_start_that_had_its_own() {
+    assert_eq!(starts("rom", [USUAL, Behaviour { rom_version: 1, ..USUAL }, USUAL]), [3, 0, 3]);
+}
+
 /// BTstack waited for the answer to this HCI Reset for good
 #[test]
 fn the_first_reset_is_sent_again() {
