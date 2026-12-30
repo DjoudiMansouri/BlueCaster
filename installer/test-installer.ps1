@@ -127,7 +127,7 @@ function Test-Files {
     Test-That 'the uninstaller is there' (Test-Path -LiteralPath (Join-Path $app 'unins000.exe'))
     # A feature of developer mode: no release brings its driver
     $audio = @(Get-ChildItem -LiteralPath $app -Recurse -File -Filter 'bluecasteraudio.*')
-    Test-That 'the audio cable''s driver is not part of it' ($audio.Count -eq 0) ($audio.Name -join ', ')
+    Test-That 'the audio cable''s driver is not part of it' ($audio.Count -eq 0) (@($audio | ForEach-Object Name) -join ', ')
 }
 
 function Test-Registration {
@@ -234,11 +234,11 @@ function Test-RecordedAdapters {
     Test-That 'it reports an adapter that did not go back' ($code -eq 26) "exit code $code"
     Test-That 'the driver helper read the service''s records' (-not (Test-Path -LiteralPath $before))
     Test-That 'the absent adapter keeps its record, though the data goes' (Test-Path -LiteralPath $absent)
-    $left = @(Get-ChildItem -LiteralPath (Join-Path $env:ProgramData 'BlueCaster') -Recurse -File)
-    Test-That 'nothing else of the data is left' ($left.Count -eq 1) ($left.Name -join ', ')
+    $left = @(Get-ChildItem -LiteralPath (Join-Path $env:ProgramData 'BlueCaster') -Recurse -File -ErrorAction Ignore)
+    Test-That 'nothing else of the data is left' ($left.Count -eq 1) (@($left | ForEach-Object Name) -join ', ')
     Test-That 'the service is gone all the same' (-not (Get-Service BlueCaster -ErrorAction Ignore))
     Test-That 'so is its folder' (-not (Test-Path -LiteralPath $serviceFolder))
-    Remove-Item -LiteralPath $absent
+    Remove-Item -LiteralPath $absent -ErrorAction Ignore
 }
 
 function Test-Service {
@@ -259,7 +259,7 @@ function Test-Service {
     Test-That 'it was moved aside' (Test-Path -LiteralPath (Join-Path $aside 'planted.txt'))
     # Told in Windows' log, and in the window through this note
     $events = @(Get-WinEvent -LogName Application -FilterXPath "*[System/Provider[@Name='BlueCaster']]" -ErrorAction Ignore)
-    Test-That 'Windows'' log names the place' (@($events | Where-Object { ($_.Properties.Value -join ' ') -like "*$aside*" }).Count -gt 0)
+    Test-That 'Windows'' log names the place' (@($events | Where-Object { (@($_.Properties | ForEach-Object Value) -join ' ') -like "*$aside*" }).Count -gt 0)
     Test-That 'the window can name it too' (Test-Path -LiteralPath (Join-Path $serviceData 'data_set_aside.json'))
     Test-That 'users cannot open the new one' (-not ((icacls $serviceData) -match 'S-1-5-32-545|\\Users:'))
     $service = Get-Service BlueCaster -ErrorAction Ignore
