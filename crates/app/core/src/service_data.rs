@@ -323,9 +323,11 @@ pub fn migrate<C: Into<Collected>>(
     }
     let before = existing_before(root);
     let replaceable = |name: &str| before.as_ref().is_some_and(|b| !b.iter().any(|n| n == name));
+    // Before anything is taken: whose keys the move must leave alone
+    let listed = crate::hid::listed_addresses(root)
+        .map_err(|e| format!("cannot read the keyboard and mouse list: {}", e.kind()))?;
     let Collected { entries, adapter_le_bonds } = collect()?.into();
     let mut out = Outcome::default();
-    let listed = crate::hid::listed_addresses(root);
     let mut seen = Vec::new();
     for e in entries {
         // One answer per item: a second one is not trusted either
@@ -1579,6 +1581,19 @@ mod tests {
             bonds.sort_unstable();
             assert_eq!(bonds, [(KEYBOARD, 0x11), (BUDS, 0x33)]);
         }
+        // A list that cannot be read stops the move: it would otherwise look
+        // empty, and every keyboard's keys be replaced
+        assert!(move_again(root).unwrap());
+        let list = crate::hid::devices_file(root);
+        let kept = std::fs::read(&list).unwrap();
+        std::fs::remove_file(&list).unwrap();
+        std::fs::create_dir(&list).unwrap();
+        let e = migrate(root, || -> Result<Collected, String> { panic!("nothing is asked for") }).unwrap_err();
+        assert!(e.contains("keyboard and mouse list"), "{e}");
+        assert!(!root.join(MARKER).exists());
+        std::fs::remove_dir(&list).unwrap();
+        std::fs::write(&list, kept).unwrap();
+
         let mut waiting: Vec<_> = bt_store::le_import::load(&paths::windows_le_keys_file(root))
             .iter()
             .map(|p| (p.classic, p.bond.ltk[0]))

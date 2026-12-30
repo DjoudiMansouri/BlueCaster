@@ -294,10 +294,14 @@ fn parse_line(line: &str) -> Option<Entry> {
 }
 
 /// The address of every line of the list, also of one this version does not
-/// read
-pub(crate) fn listed_addresses(config: &Path) -> Vec<[u8; 6]> {
-    let text = std::fs::read(devices_file(config)).unwrap_or_default();
-    String::from_utf8_lossy(&text).lines().filter_map(|l| bt_api::parse_addr(l.split('|').next()?.trim())).collect()
+/// read. No list: none; one that cannot be read is an error.
+pub(crate) fn listed_addresses(config: &Path) -> std::io::Result<Vec<[u8; 6]>> {
+    let text = match std::fs::read(devices_file(config)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        text => text?,
+    };
+    let address = |l: &str| bt_api::parse_addr(l.split('|').next()?.trim());
+    Ok(String::from_utf8_lossy(&text).lines().filter_map(address).collect())
 }
 
 fn load(config: &Path) -> Vec<Entry> {
