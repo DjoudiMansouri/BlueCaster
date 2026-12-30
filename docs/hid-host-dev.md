@@ -559,22 +559,50 @@ core keeps all its data in that folder instead of the user's folder.
 - Any user can create a folder in `%ProgramData%`, even before the service is
   added. The core therefore checks the folder at every start. If another
   account owns the folder or can change it, the core moves it to
-  `BlueCaster.untrusted-1` (or the next free number) and starts with a new,
+  `BlueCaster.untrusted-1` (or another free number) and starts with a new,
   empty folder.
 - The core checks every file and folder inside the same way and moves only
   the ones that another account could change. The log says how many it moved.
+- After every move, Windows' Application log and a notice in the window both
+  show where the data is now. The notice stays until the user closes it
+  (`data_set_aside.json`).
+- Do not open the data folder in Explorer. When an administrator chooses
+  **Continue** there, Windows permanently gives that administrator's own account
+  full access. Programs that run without administrator rights then have this
+  access too. The core therefore moves the whole folder at its next start. Use an
+  elevated prompt instead.
 - If the folder is a link or cannot be secured, the service does not start.
   Windows' Application log then says what an administrator can do.
-- Users can add files to most driver packages in the driver store, and create
-  folders such as `%ProgramData%\Realtek\Patch` on a PC without that driver. In
-  service mode, the core therefore uses a driver's firmware file only if the
-  signed catalog of an installed driver package lists the content of the file,
+- Users can add files to most driver packages in the driver store. They can also
+  create folders such as `%ProgramData%\Realtek\Patch` on a PC without that
+  driver. In service mode, the core therefore uses a driver's firmware file only
+  if the signed catalog of an installed driver package lists the file's content,
   or if BlueCaster downloads the same file itself. The log says how many files
-  it did not use.
+  the core did not use.
 - In service mode, the core encrypts the pairing keys for its own account
   (`dpapi::Scope::Service`).
 - The window keeps its log in the user's folder.
 - `crates/app/core/src/service_data.rs` lists where each file lives.
+
+#### Restoring moved data
+
+Other accounts could change this data. Only use it if you know why they had
+access, for example because you opened the folder in Explorer. Run these commands
+from an elevated Command Prompt. Replace `<account>` with your own account name
+and `BlueCaster.untrusted-1` with the folder shown in the notice. After the first
+command, wait until `sc query BlueCaster` shows `STOPPED`.
+
+```bat
+sc stop BlueCaster
+cd /d "%ProgramData%"
+ren BlueCaster BlueCaster.new
+ren BlueCaster.untrusted-1 BlueCaster
+icacls BlueCaster /remove:g "<account>" /T
+sc start BlueCaster
+```
+
+If the service moves the folder again, another account still has access or owns
+part of it.
 
 #### Moving the user's data
 
@@ -605,8 +633,9 @@ through the agent (group `migration`):
   once developer mode is on.
 - The adapter's chip, firmware and channel (AFH) choices go back to automatic.
   The firmware files stay with the user, so an adapter with a chosen file would
-  start without firmware. An administrator can copy the file into the service's
-  firmware folder and choose the chip again.
+  start without firmware. To use the file again, an administrator copies
+  it from an elevated Command Prompt with
+  `copy <file> "%ProgramData%\BlueCaster\firmware"`, then chooses the chip again.
 - A profile whose microphone output is a `.wav` file loses that output. The
   service does not write files that a user names.
 - The tables in `service_data.rs` (`SETTINGS`, `PROFILE` and the tables they
@@ -920,8 +949,8 @@ own prompt.
 
 - **Install and update**: the tool copies the files from its own folder into
   the service folder, then registers or updates the service and starts it.
-  - Install first creates the data folder, or secures the one that is there, so
-    that no other account can create it in the meantime.
+  - Install first creates the data folder or secures the existing one, so that no
+    other account can create the folder in the meantime.
   - Each copy is read back and compared before it replaces the old file.
   - A failed step undoes what the run did.
 - **Remove**: the tool stops the service, deletes it and deletes the service folder.

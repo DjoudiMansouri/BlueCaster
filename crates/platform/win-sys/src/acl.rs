@@ -212,12 +212,14 @@ fn set_dacl(path: &Path, sd: &Descriptor, how: OBJECT_SECURITY_INFORMATION) -> i
 }
 
 /// What was in the service's data folder and could not be trusted
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MovedAside {
     /// The folder itself, with all it held
     pub folder: bool,
     /// Files and folders in it
     pub items: usize,
+    /// Where they are now
+    pub to: Vec<PathBuf>,
 }
 
 impl MovedAside {
@@ -266,11 +268,12 @@ fn prepare(dir: &Path, own: &str, trusted: &[&str]) -> io::Result<MovedAside> {
             return Err(io::Error::new(io::ErrorKind::NotADirectory, "a file is in the folder's place"));
         }
         if !is_trusted(dir, trusted)? {
-            let aside = (1..1000)
-                .map(|n| aside(dir, n))
-                .find(|p| std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == io::ErrorKind::NotFound));
-            std::fs::rename(dir, aside.ok_or_else(|| io::Error::other("too many folders were moved aside"))?)?;
+            let to = aside_names(dir)
+                .find(|p| std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == io::ErrorKind::NotFound))
+                .ok_or_else(|| io::Error::other("too many folders were moved aside"))?;
+            std::fs::rename(dir, &to)?;
             moved.folder = true;
+            moved.to.push(to);
             continue;
         }
         // Nobody else can change anything in it from here on
@@ -278,7 +281,7 @@ fn prepare(dir: &Path, own: &str, trusted: &[&str]) -> io::Result<MovedAside> {
         look_through(dir, trusted, &mut found)?;
         if !found.untrusted.is_empty() {
             moved.items = found.untrusted.len();
-            move_items(dir, &sd, &found.untrusted)?;
+            moved.to.push(move_items(dir, &sd, &found.untrusted)?);
         }
         set_dacl(dir, &sd, PROTECTED_DACL_SECURITY_INFORMATION)?;
         let inherit = Descriptor::from_sddl("D:")?;
@@ -300,15 +303,41 @@ fn is_trusted(path: &Path, trusted: &[&str]) -> io::Result<bool> {
     }
 }
 
-fn aside(dir: &Path, n: u32) -> PathBuf {
-    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    dir.with_file_name(format!("{name}.untrusted-{n}"))
+/// The start of the names beside `dir` for what is moved aside, before a
+/// number
+fn aside_prefix(dir: &Path) -> String {
+    format!("{}.untrusted-", dir.file_name().map(|n| n.to_string_lossy()).unwrap_or_default())
 }
 
-/// Moves `items` of `dir` into a new folder beside it, with the DACL of `sd`
-fn move_items(dir: &Path, sd: &Descriptor, items: &[PathBuf]) -> io::Result<()> {
-    for n in 1..1000 {
-        let to = aside(dir, n);
+/// Names to move something of `dir` aside to: the first numbers, then ones
+/// that nobody can have used up beforehand
+fn aside_names(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    let random = || u64::from_str_radix(&crate::pipe_peer::random_hex(8).ok()?, 16).ok();
+    let numbers = (1..100u64).chain((0..20).filter_map(move |_| random()));
+    numbers.map(|n| dir.with_file_name(format!("{}{n}", aside_prefix(dir))))
+}
+
+/// What was ever moved aside from `dir` and is still beside it. Any user can
+/// make something with such a name: it may not even be a folder.
+pub fn aside_of(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let prefix = aside_prefix(dir).to_lowercase();
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir.parent().unwrap_or(Path::new(".")))? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        let number = name.strip_prefix(&prefix).unwrap_or_default();
+        if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
+            found.push(entry.path());
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Moves `items` of `dir` into a new folder beside it, with the DACL of
+/// `sd`: which one
+fn move_items(dir: &Path, sd: &Descriptor, items: &[PathBuf]) -> io::Result<PathBuf> {
+    for to in aside_names(dir) {
         if !create_dir_with(&to, sd)? {
             continue;
         }
@@ -316,7 +345,7 @@ fn move_items(dir: &Path, sd: &Descriptor, items: &[PathBuf]) -> io::Result<()> 
             let name = item.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             std::fs::rename(item, to.join(format!("{i}-{name}")))?;
         }
-        return Ok(());
+        return Ok(to);
     }
     Err(io::Error::other("too many folders were moved aside"))
 }
@@ -521,7 +550,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("adapters")).unwrap();
         std::fs::write(dir.join("migration.json"), "planted").unwrap();
         open_to_users(&dir);
-        assert_eq!(create_service_dir(&dir).unwrap(), MovedAside { folder: true, items: 0 });
+        let aside = |n: u32| vec![base.join(format!("data.untrusted-{n}"))];
+        assert_eq!(create_service_dir(&dir).unwrap(), MovedAside { folder: true, items: 0, to: aside(1) });
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         assert!(base.join("data.untrusted-1").join("migration.json").is_file());
         let sddl = dacl_sddl(&dir).unwrap();
@@ -534,6 +564,18 @@ mod tests {
         open_to_users(&dir);
         assert!(create_service_dir(&dir).unwrap().folder);
         assert!(base.join("data.untrusted-2").join("settings.json").is_file());
+        // Names that others used up do not stop it
+        for n in 3..100 {
+            std::fs::create_dir(base.join(format!("data.untrusted-{n}"))).unwrap();
+        }
+        std::fs::write(base.join("data.untrusted-x"), "").unwrap();
+        std::fs::write(base.join("data.untrusted-"), "").unwrap();
+        std::fs::write(dir.join("settings.json"), "third").unwrap();
+        open_to_users(&dir);
+        let moved = create_service_dir(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(moved.to[0].join("settings.json")).unwrap(), "third");
+        let all = aside_of(&dir).unwrap();
+        assert!(all.len() == 100 && all.contains(&moved.to[0]), "{all:?}");
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -546,7 +588,10 @@ mod tests {
         let own = crate::pipe::current_user_sid().unwrap();
         assert_eq!(access(&dir).unwrap().owner, own);
         let other = [SYSTEM_SID, ADMINISTRATORS_SID];
-        assert_eq!(prepare(&dir, &own, &other).unwrap(), MovedAside { folder: true, items: 0 });
+        assert_eq!(
+            prepare(&dir, &own, &other).unwrap(),
+            MovedAside { folder: true, items: 0, to: vec![base.join("data.untrusted-1")] }
+        );
         assert!(base.join("data.untrusted-1").is_dir());
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -570,7 +615,10 @@ mod tests {
         std::fs::create_dir(&elsewhere).unwrap();
         std::fs::write(elsewhere.join("theirs"), "x").unwrap();
         junction(&dir.join("logs"), &elsewhere);
-        assert_eq!(create_service_dir(&dir).unwrap(), MovedAside { folder: false, items: 3 });
+        assert_eq!(
+            create_service_dir(&dir).unwrap(),
+            MovedAside { folder: false, items: 3, to: vec![base.join("data.untrusted-1")] }
+        );
         let mut left: Vec<_> =
             std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort_unstable();

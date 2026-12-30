@@ -191,6 +191,7 @@ pub fn access(m: &Method) -> Access {
         | Method::DiagFlow
         | Method::DiagRecentLogs { .. }
         | Method::DiagCrashesSeen
+        | Method::AppSetAsideSeen
         | Method::ReportWorksAnswered
         | Method::DiagMark { .. } => Open,
         Method::ReceiverDiscover => Open,

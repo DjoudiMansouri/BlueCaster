@@ -3746,6 +3746,7 @@ impl CoreState {
             v1_running: false,
             verbose: crate::logging::verbose(),
             crashes: crate::crashes::unseen(&dir, &settings),
+            data_set_aside: bluecaster_core::service_data::set_aside(&dir),
             works_report: None,
             audio_endpoints: 0,
             hid_devices: to_ipc_hid_devices(service.hid_devices()),
@@ -4010,6 +4011,7 @@ impl CoreState {
                 Event::V1Running(b) => s.v1_running = *b,
                 Event::Verbose(v) => s.verbose = *v,
                 Event::Crashes(c) => s.crashes = c.clone(),
+                Event::DataSetAside(d) => s.data_set_aside = d.clone(),
                 Event::WorksReport(w) => s.works_report = w.clone(),
                 Event::AudioEndpoints(n) => s.audio_endpoints = *n,
                 Event::HidDevices(d) => s.hid_devices = d.clone(),
@@ -9435,6 +9437,13 @@ impl CoreState {
             }
             Method::DiagCrashesSeen => {
                 self.crashes_seen();
+                Ok(Value::Null)
+            }
+            Method::AppSetAsideSeen => {
+                if let Err(e) = bluecaster_core::service_data::set_aside_seen(&self.config_dir()) {
+                    tracing::warn!("service data: the notice comes back at the next start ({})", e.kind());
+                }
+                self.publish(Event::DataSetAside(Vec::new()));
                 Ok(Value::Null)
             }
             Method::ReportWorksAnswered => {

@@ -631,7 +631,9 @@ impl Folder for ProtectedFolder {
     }
 
     fn secure_data(&self, dir: &Path) -> io::Result<win_sys::acl::MovedAside> {
-        win_sys::acl::secure_service_dir(dir)
+        let moved = win_sys::acl::secure_service_dir(dir)?;
+        crate::headless::tell_moved_aside(dir, &moved);
+        Ok(moved)
     }
 }
 
@@ -763,7 +765,11 @@ impl Setup<'_> {
             fail(EXIT_TARGET_UNSAFE, what)
         })?;
         if moved.any() {
-            (self.say)("other accounts could change some of the service's data, so that data was moved aside");
+            let to: Vec<String> = moved.to.iter().map(|p| p.display().to_string()).collect();
+            (self.say)(&format!(
+                "other accounts could change some of the service's data, so that data was moved to {}",
+                to.join(" and ")
+            ));
         }
         Ok(moved.any())
     }
@@ -938,6 +944,13 @@ impl Setup<'_> {
         // The helper does what the records say, as an administrator. They
         // may be among what was moved aside.
         let restored = !adapters || (matches!(secured, Ok(false)) && self.restore_adapters());
+        if adapters && !matches!(secured, Ok(false)) {
+            (self.say)(
+                "the records of the adapters' drivers could not be trusted, so no driver was changed. To return an \
+                 adapter to Windows, uninstall it in Device Manager. If Windows offers to remove the driver, select \
+                 that too. Then choose Scan for hardware changes.",
+            );
+        }
         if stopped {
             self.scm.delete().map_err(|e| fail(EXIT_SERVICE_FAILED, io_kind(&e)))?;
             (self.say)("the service was deleted");
@@ -1236,7 +1249,7 @@ mod tests {
             std::fs::create_dir_all(dir)
         }
         fn secure_data(&self, _: &Path) -> io::Result<win_sys::acl::MovedAside> {
-            self.0.ok_or_else(|| io::ErrorKind::InvalidInput.into())
+            self.0.clone().ok_or_else(|| io::ErrorKind::InvalidInput.into())
         }
     }
 
@@ -1244,7 +1257,8 @@ mod tests {
     /// helper, and the data stays for a look at it
     #[test]
     fn untrusted_data_is_not_used() {
-        let moved = win_sys::acl::MovedAside { folder: false, items: 1 };
+        let to = vec![PathBuf::from("set-aside-here")];
+        let moved = win_sys::acl::MovedAside { folder: false, items: 1, to };
         for untrusted in [UntrustedData(Some(moved)), UntrustedData(None)] {
             let d = Dirs::new("untrusted-data");
             let records = bluecaster_core::paths::driver_records_dir(&d.data());
@@ -1254,9 +1268,15 @@ mod tests {
             let (scm, v) = (FakeScm::default(), FakeVerifier(Signature::Unsigned));
             let mut s = setup(&d, &scm, &v, Policy::Unchecked);
             s.folder = &untrusted;
+            let said = RefCell::new(String::new());
+            let say = |t: &str| said.borrow_mut().push_str(t);
+            s.say = &say;
             // NoAdapters panics when the helper runs
             assert_eq!(s.remove(true, true).unwrap_err().code, EXIT_ADAPTERS_LEFT);
             assert!(records.join("a.json").is_file());
+            // Where the data is, and what to do about the adapters
+            assert_eq!(said.borrow().contains("set-aside-here"), untrusted.0.is_some());
+            assert!(said.borrow().contains("Device Manager"));
             // Nothing is deleted in a folder that others may still change
             if untrusted.0.is_none() {
                 assert_eq!(read(d.data().join("settings.json")), "{}");

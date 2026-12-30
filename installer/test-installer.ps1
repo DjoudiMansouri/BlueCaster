@@ -257,6 +257,10 @@ function Test-Service {
     Add-Service
     Test-That 'a data folder that users can change is not used' (-not (Test-Path -LiteralPath (Join-Path $serviceData 'planted.txt')))
     Test-That 'it was moved aside' (Test-Path -LiteralPath (Join-Path $aside 'planted.txt'))
+    # Told in Windows' log, and in the window through this note
+    $events = @(Get-WinEvent -LogName Application -FilterXPath "*[System/Provider[@Name='BlueCaster']]" -ErrorAction Ignore)
+    Test-That 'Windows'' log names the place' (@($events | Where-Object { ($_.Properties.Value -join ' ') -like "*$aside*" }).Count -gt 0)
+    Test-That 'the window can name it too' (Test-Path -LiteralPath (Join-Path $serviceData 'data_set_aside.json'))
     Test-That 'users cannot open the new one' (-not ((icacls $serviceData) -match 'S-1-5-32-545|\\Users:'))
     Remove-Item -Recurse -Force -LiteralPath $aside
     $service = Get-Service BlueCaster -ErrorAction Ignore

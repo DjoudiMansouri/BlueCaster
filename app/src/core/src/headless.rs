@@ -58,14 +58,23 @@ pub(crate) fn enter_service_mode(args: &[String]) -> Option<i32> {
             return Some(2);
         }
     };
+    let as_system = win_sys::pipe::current_user_sid().is_ok_and(|s| s == win_sys::acl::SYSTEM_SID);
     match win_sys::acl::create_service_dir(&dir) {
-        Ok(moved) => *MOVED_ASIDE.lock().unwrap_or_else(|e| e.into_inner()) = moved,
+        Ok(moved) => {
+            // Only what the service itself does goes into Windows' log
+            if as_system {
+                tell_moved_aside(&dir, &moved);
+            } else if moved.any() {
+                let _ = bluecaster_core::service_data::note_set_aside(&dir, &moved.to);
+            }
+            *MOVED_ASIDE.lock().unwrap_or_else(|e| e.into_inner()) = Some(moved);
+        }
         Err(e) => {
             let what = data_folder_error(&dir, &e);
             win_sys::console::attach_parent();
             eprintln!("{what}");
             // The service has no console, and no log without its folder
-            if win_sys::pipe::current_user_sid().is_ok_and(|s| s == win_sys::acl::SYSTEM_SID) {
+            if as_system {
                 win_sys::environment::write_error_event("BlueCaster", &what);
             }
             return Some(1);
@@ -80,8 +89,30 @@ pub(crate) fn enter_service_mode(args: &[String]) -> Option<i32> {
 }
 
 /// What the service's folder held and [`enter_service_mode`] did not trust
-static MOVED_ASIDE: std::sync::Mutex<win_sys::acl::MovedAside> =
-    std::sync::Mutex::new(win_sys::acl::MovedAside { folder: false, items: 0 });
+static MOVED_ASIDE: std::sync::Mutex<Option<win_sys::acl::MovedAside>> = std::sync::Mutex::new(None);
+
+/// The service's data in `root` was moved aside: said in Windows'
+/// Application log, for administrators, and in the window (a note in `root`)
+pub(crate) fn tell_moved_aside(root: &std::path::Path, moved: &win_sys::acl::MovedAside) {
+    if !moved.any() {
+        return;
+    }
+    win_sys::environment::write_error_event("BlueCaster", &moved_aside_text(moved));
+    if let Err(e) = bluecaster_core::service_data::note_set_aside(root, &moved.to) {
+        tracing::warn!("service data: the window cannot say that data was moved aside ({})", e.kind());
+    }
+}
+
+fn moved_aside_text(moved: &win_sys::acl::MovedAside) -> String {
+    let to: Vec<String> = moved.to.iter().map(|p| p.display().to_string()).collect();
+    format!(
+        "Another account could change some of the BlueCaster service's data, so BlueCaster moved that data to {} and \
+         no longer uses it. If devices, keyboards or settings are missing, set them up again. Adapters keep their \
+         current driver. To return an adapter to Windows, open BlueCaster and choose Restore original driver on the \
+         Adapters page.",
+        to.join(" and ")
+    )
+}
 
 /// Why the service cannot use its data folder, and what an administrator
 /// can do about it
@@ -96,7 +127,7 @@ fn data_folder_error(dir: &std::path::Path, e: &std::io::Error) -> String {
 }
 
 fn log_moved_aside() {
-    let moved = std::mem::take(&mut *MOVED_ASIDE.lock().unwrap_or_else(|e| e.into_inner()));
+    let moved = MOVED_ASIDE.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
     if moved.folder {
         tracing::warn!(
             "service data: other accounts could change the folder, so it was moved aside and the service starts with a new one"
@@ -540,5 +571,20 @@ mod tests {
         assert!(t.set_closed(true) && t.closed());
         assert!(!t.set_closed(true), "already closed");
         assert!(t.set_closed(false) && !t.closed());
+    }
+
+    /// Windows' log and the window both name the folder
+    #[test]
+    fn data_moved_aside_is_told_with_its_place() {
+        let base = std::env::temp_dir().join(format!("bc-aside-{}", std::process::id()));
+        let (root, to) = (base.join("data"), base.join("data.untrusted-1"));
+        for d in [&root, &to] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let moved = win_sys::acl::MovedAside { folder: true, items: 0, to: vec![to.clone()] };
+        assert!(moved_aside_text(&moved).contains(&*to.to_string_lossy()));
+        bluecaster_core::service_data::note_set_aside(&root, &moved.to).unwrap();
+        assert_eq!(bluecaster_core::service_data::set_aside(&root), [to.display().to_string()]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

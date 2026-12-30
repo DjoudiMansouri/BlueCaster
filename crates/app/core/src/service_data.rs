@@ -183,6 +183,7 @@ pub const CLASSIFICATION: &[DataFile] = &[
     f("hci_", Place::Machine, Moved::No),
     f("backup/", Place::Machine, Moved::No),
     f(MARKER, Place::Machine, Moved::No),
+    f(SET_ASIDE, Place::Machine, Moved::No),
     f(PENDING, Place::Machine, Moved::No),
 ];
 
@@ -202,6 +203,32 @@ pub fn classify(path: &str) -> Option<&'static DataFile> {
 /// "logs/2026-10-27/ui.log" -> "logs/<day>/ui.log"
 fn normalize_day(path: &str) -> String {
     path.split('/').map(|p| if crate::paths::is_day_name(p) { "<day>" } else { p }).collect::<Vec<_>>().join("/")
+}
+
+/// The folders that data others could change was moved to
+/// ([`note_set_aside`])
+pub const SET_ASIDE: &str = "data_set_aside.json";
+
+/// Data of `root` was moved to the folders `to`: kept until the user has
+/// seen it ([`set_aside_seen`]), also across restarts
+pub fn note_set_aside(root: &Path, to: &[PathBuf]) -> std::io::Result<()> {
+    let mut all = set_aside(root);
+    all.extend(to.iter().map(|p| p.display().to_string()));
+    write(&root.join(SET_ASIDE), false, serde_json::json!(all).to_string().as_bytes())
+}
+
+/// Where data of `root` was moved to and still is, not seen yet
+pub fn set_aside(root: &Path) -> Vec<String> {
+    let text = std::fs::read(root.join(SET_ASIDE)).unwrap_or_default();
+    let all: Vec<String> = serde_json::from_slice(&text).unwrap_or_default();
+    all.into_iter().filter(|p| Path::new(p).is_dir()).collect()
+}
+
+pub fn set_aside_seen(root: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(root.join(SET_ASIDE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    }
 }
 
 /// What one run of [`migrate`] did (counts only: for the log)
@@ -1699,6 +1726,26 @@ mod tests {
         // The key of its classic side, too
         let keys = bt_store::link_keys::FileLinkKeyStore::open(&paths::link_keys_file(root));
         assert_eq!(keys.entries().iter().find(|e| e.addr == IDENTITY).unwrap().key[0], 0x11);
+    }
+
+    #[test]
+    fn data_set_aside_is_told_until_it_was_seen() {
+        let t = TempDir::new("aside");
+        let root = t.0.join("data");
+        let (first, second) = (t.0.join("data.untrusted-1"), t.0.join("data.untrusted-2"));
+        for d in [&root, &first, &second] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        assert!(set_aside(&root).is_empty());
+        note_set_aside(&root, std::slice::from_ref(&first)).unwrap();
+        note_set_aside(&root, std::slice::from_ref(&second)).unwrap();
+        assert_eq!(set_aside(&root), [first.display().to_string(), second.display().to_string()]);
+        // One that is gone needs no word any more
+        std::fs::remove_dir(&first).unwrap();
+        assert_eq!(set_aside(&root), [second.display().to_string()]);
+        set_aside_seen(&root).unwrap();
+        set_aside_seen(&root).unwrap();
+        assert!(set_aside(&root).is_empty());
     }
 
     #[test]
