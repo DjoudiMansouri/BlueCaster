@@ -557,8 +557,13 @@ fn the_link_is_told_of_step_by_step() {
     s.e.probe();
     s.e.set_afh_channels([0xFF; 10]);
     s.run();
-    assert_eq!(s.take(), [Event::Probed]);
+    assert_eq!(s.take(), [Event::Probed, Event::ChannelsAnswered { status: 0 }]);
     assert_eq!(s.commands.last(), Some(&0x0C3F));
+    s.e.set_afh_channels([0; 10]);
+    assert!(s.e.next_command(s.now).is_some());
+    s.status(0x0C3F, status::UNSUPPORTED_PARAMETER);
+    s.run();
+    assert_eq!(s.take(), [Event::ChannelsAnswered { status: 0x11 }]);
 }
 
 #[test]

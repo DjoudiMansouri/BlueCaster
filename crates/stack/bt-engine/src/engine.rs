@@ -185,6 +185,10 @@ pub enum Event {
         opcode: u16,
         status: Option<u8>,
     },
+    /// The controller answered [`Engine::set_afh_channels`] (HCI status)
+    ChannelsAnswered {
+        status: u8,
+    },
     /// The end of [`Engine::send_command`]: the HCI status, or None without
     /// an answer
     CommandAnswered {
@@ -432,6 +436,9 @@ impl Engine {
     }
 
     fn command_ended(&mut self, command: &Command, status: Option<u8>) {
+        if let (Command::SetAfhHostChannelClassification { .. }, Some(status)) = (command, status) {
+            self.events.push_back(Event::ChannelsAnswered { status });
+        }
         let Command::Raw { opcode, .. } = *command else { return };
         if let Some(i) = self.asked.iter().position(|&o| o == opcode) {
             self.asked.remove(i);
@@ -440,7 +447,8 @@ impl Engine {
     }
 
     /// Tells the controller which of the 79 channels may be used (bit n:
-    /// channel n); the others are avoided on every link this side leads
+    /// channel n); the others are avoided on every link this side leads.
+    /// [`Event::ChannelsAnswered`] follows.
     pub fn set_afh_channels(&mut self, map: [u8; 10]) {
         self.hci.send(Command::SetAfhHostChannelClassification { map });
     }

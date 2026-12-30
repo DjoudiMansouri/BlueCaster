@@ -440,6 +440,10 @@ impl bt_stack::Observer for Watcher {
                 }
             }
             Event::CommandMissing { opcode, status } => self.shared.on_command_missing(*opcode, *status),
+            Event::ChannelsAnswered { status: status::SUCCESS } => {}
+            Event::ChannelsAnswered { status } => {
+                tracing::warn!("AFH host classification refused (0x{status:02x})");
+            }
             Event::CommandAnswered { opcode, status: Some(status) } => {
                 tracing::info!("command 0x{opcode:04X}: status 0x{status:02X}");
             }
