@@ -650,7 +650,7 @@ impl Sink for SharedInput {
 /// What an application capture asks the session: the processes as the
 /// session host sees them, the names the log may show, and the capture
 /// options with the developer overrides in force at each attach
-struct SessionApps;
+pub(crate) struct SessionApps;
 
 impl AppHost for SessionApps {
     fn find_process(&self, exe: &str) -> Option<u32> {
@@ -728,13 +728,13 @@ impl ActiveSource {
 
 /// Application capture on a Windows too old for it
 #[cfg(windows)]
-fn app_capture_unsupported() -> Msg {
+pub(crate) fn app_capture_unsupported() -> Msg {
     Msg::with("error.app_capture_unsupported", &[&audio_capture::windows_build()])
 }
 
 /// Elsewhere the general message: the one above asks for a newer Windows
 #[cfg(not(windows))]
-fn app_capture_unsupported() -> Msg {
+pub(crate) fn app_capture_unsupported() -> Msg {
     Msg::new("error.wasapi_init")
 }
 
@@ -3526,9 +3526,10 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
     headset.offer_codecs(&*host);
     // A hearing aid for the other ear (bimodal, a proof of concept): it
     // joins on its own thread and hears this stream's capture
+    crate::asha::set_beside_level(host.remote_volume());
     let beside = match req.asha {
         Some(AshaRequest::Beside { aid, delay_ms, volume }) => {
-            Some(crate::asha::Beside::start(host.clone(), aid, delay_ms, volume, inner.asha_wanted()))
+            Some(crate::asha::Beside::start(host.clone(), req.device, aid, delay_ms, volume, inner.asha_wanted()))
         }
         _ => None,
     };
@@ -3567,7 +3568,9 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
             inner.set_assumed(&addr, k, true);
         }
         output_mute.tick(req.mutes_output(&current_source));
-        inner.remember_volume(&addr, host.remote_volume());
+        let level = host.remote_volume();
+        inner.remember_volume(&addr, level);
+        crate::asha::set_beside_level(level);
 
         // Another source chosen: only the capture changes, the encoder (at
         // the same rate) and the link go on. A source that cannot start ends

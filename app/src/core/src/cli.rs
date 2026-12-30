@@ -263,6 +263,12 @@ Keyboards and mice (experimental):
                         to sync them with the A2DP device
   --asha-volume <n>     with --asha: the hearing aids' volume, -128 (muted)
                         to 0 (default -20)
+  --volume-at <seconds>:<level>
+                        set the device's volume (0 to 127) this long after
+                        the stream started, as the volume slider does
+  --source-at <seconds>:<tone|loopback|app|bluetooth>
+                        play another source from this time of the stream on
+                        (app: the one of --app)
   --hid-test <seconds>  start Bluetooth with keyboards and mice on and nothing
                         streamed, print their counts once a second for this
                         time and exit
@@ -517,6 +523,8 @@ struct Args {
     wait_off: bool,
     le: LeArgs,
     hid: HidArgs,
+    /// --volume-at and --source-at: seconds into the stream, and what then
+    later: Vec<(u64, Later)>,
     asha: AshaArgs,
     /// --a2dp-sink: the A2DP sink tool, and --sink-output's WAV file
     sink: bool,
@@ -568,6 +576,36 @@ struct AlsoArgs {
     codecs: Vec<Option<CodecKind>>,
     /// --also-codec-at: seconds after they joined the codecs are set
     codec_at: Option<u64>,
+}
+
+/// What the user of the window would do while the stream plays
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Later {
+    /// --volume-at
+    Volume(u8),
+    /// --source-at
+    Source(String),
+}
+
+impl Later {
+    fn take_place(&self, a: &Args, service: &Service) {
+        match self {
+            Later::Volume(level) => {
+                service.request_volume(*level);
+                outln!("Volume {level} asked for");
+            }
+            Later::Source(name) => {
+                let source = match name.as_str() {
+                    "tone" => SourceRequest::TestTone,
+                    "app" => SourceRequest::Application { exe: a.app.clone() },
+                    "bluetooth" => SourceRequest::Received,
+                    _ => SourceRequest::SystemLoopback,
+                };
+                let taken = service.change_source(source);
+                outln!("Source {name} chosen{}", if taken { "" } else { " (not taken)" });
+            }
+        }
+    }
 }
 
 /// Hearing aids (ASHA, a proof of concept) options
@@ -757,6 +795,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         wait_off: false,
         le: LeArgs::default(),
         hid: HidArgs::default(),
+        later: Vec::new(),
         asha: AshaArgs::default(),
         sink: false,
         le_sink: false,
@@ -1038,6 +1077,22 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--asha" => {
                 let v = value(&mut it, "--asha")?;
                 a.asha.aids.extend(v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+            }
+            "--volume-at" => {
+                let bad = "--volume-at takes <seconds>:<level, 0 to 127>";
+                let v = value(&mut it, "--volume-at")?;
+                let (at, level) = v.split_once(':').ok_or(bad)?;
+                let level = level.parse().ok().filter(|&l: &u8| l <= 127).ok_or(bad)?;
+                a.later.push((at.parse().map_err(|_| bad)?, Later::Volume(level)));
+            }
+            "--source-at" => {
+                let bad = "--source-at takes <seconds>:<tone, loopback, app or bluetooth>";
+                let v = value(&mut it, "--source-at")?;
+                let (at, source) = v.split_once(':').ok_or(bad)?;
+                if !["tone", "loopback", "app", "bluetooth"].contains(&source) {
+                    return Err(bad.into());
+                }
+                a.later.push((at.parse().map_err(|_| bad)?, Later::Source(source.into())));
             }
             "--asha-delay" => {
                 let v = value(&mut it, "--asha-delay")?;
@@ -2022,6 +2077,7 @@ fn stream_session(
     let mut last_summary = Instant::now();
     let mut noise_asked = false;
     let mut rate_test = RateTestRun::default();
+    let mut later = a.later.clone();
     // --headset-mic-toggle: the steps still to take
     let mut toggles: Vec<(u64, HeadsetMic)> = a
         .headset_mic_toggle
@@ -2049,6 +2105,13 @@ fn stream_session(
             outln!("Headset mode {} at {at} s{}", mode.as_str(), if taken { "" } else { " (not taken)" });
         }
         if let Some(since) = streaming_since {
+            later.retain(|(at, what)| {
+                let due = since.elapsed() >= Duration::from_secs(*at);
+                if due {
+                    what.take_place(a, service);
+                }
+                !due
+            });
             also.tick(a, service, since);
             if let Some(r) = &a.rate_test
                 && !rate_test.started
@@ -3774,6 +3837,15 @@ mod tests {
         assert!(parse(&args(&format!("--cli --pc-link-key {key} --test-tone"))).is_err(), "a key alone");
         assert!(parse(&args("--cli --pc-link-send 127.0.0.1 --pc-link-key 0011")).is_err(), "too short");
         assert_eq!(parse_key(&"g".repeat(64)), None);
+    }
+
+    #[test]
+    fn a_volume_and_a_source_for_later() {
+        let a = parse(&args("--cli --test-tone --volume-at 2:127 --source-at 3:app")).unwrap();
+        assert_eq!(a.later, [(2, Later::Volume(127)), (3, Later::Source("app".into()))]);
+        for bad in ["--volume-at 2:128", "--volume-at 127", "--source-at x:tone", "--source-at 3:tv"] {
+            assert!(parse(&args(&format!("--cli {bad}"))).is_err(), "{bad}");
+        }
     }
 
     #[test]

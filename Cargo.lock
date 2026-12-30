@@ -974,6 +974,7 @@ dependencies = [
  "os-api",
  "os-host",
  "pipeline",
+ "proptest",
  "rtrb",
  "semver",
  "serde",
@@ -1248,6 +1249,7 @@ dependencies = [
  "bt-hci",
  "driver-info",
  "lzma-rust2",
+ "proptest",
  "ruzstd",
  "serde_json",
  "tracing",
@@ -1263,6 +1265,7 @@ dependencies = [
  "hid-types",
  "le-audio",
  "media-queue",
+ "proptest",
  "tracing",
 ]
 
@@ -1274,12 +1277,14 @@ dependencies = [
  "bt-proto",
  "cmac",
  "p256",
+ "proptest",
 ]
 
 [[package]]
 name = "bt-hci"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
+ "proptest",
  "tracing",
 ]
 
@@ -1304,6 +1309,9 @@ dependencies = [
 [[package]]
 name = "bt-proto"
 version = "3.2.0-beta.1.alpha.2"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "bt-stack"
@@ -1337,6 +1345,7 @@ dependencies = [
  "hid-types",
  "le-audio",
  "media-queue",
+ "proptest",
  "rtrb",
  "test-signal",
  "tracing",
@@ -1349,6 +1358,7 @@ version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "bt-api",
  "os-api",
+ "proptest",
  "tracing",
  "win-sys",
 ]
@@ -1771,6 +1781,7 @@ dependencies = [
  "codec-opus",
  "codec-sbc",
  "codec-ssc",
+ "proptest",
  "tracing",
 ]
 
@@ -2620,6 +2631,7 @@ name = "driver-info"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "driver-proto",
+ "proptest",
 ]
 
 [[package]]
@@ -2627,11 +2639,15 @@ name = "driver-logic"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "driver-proto",
+ "proptest",
 ]
 
 [[package]]
 name = "driver-proto"
 version = "3.2.0-beta.1.alpha.2"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "dsp"
@@ -4729,6 +4745,9 @@ dependencies = [
 [[package]]
 name = "hci-open-proto"
 version = "3.2.0-beta.1.alpha.2"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "hci-socket-sys"
@@ -4747,6 +4766,7 @@ dependencies = [
  "driver-proto",
  "hci-open-proto",
  "nusb",
+ "proptest",
  "rustix",
  "tracing",
  "win-sys",
@@ -4791,6 +4811,7 @@ name = "hid-input"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "hid-types",
+ "proptest",
  "thiserror 2.0.21",
 ]
 
@@ -5271,6 +5292,7 @@ version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "hid-input",
  "hid-types",
+ "proptest",
  "tokio",
  "tracing",
  "win-sys",
@@ -5322,6 +5344,7 @@ dependencies = [
 name = "ipc"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
+ "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -5616,6 +5639,7 @@ dependencies = [
  "hkdf 0.12.4",
  "hmac 0.12.1",
  "if-addrs",
+ "proptest",
  "rtrb",
  "sha2 0.10.9",
  "socket2",
@@ -5661,6 +5685,7 @@ name = "le-audio"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "le-stream",
+ "proptest",
  "tracing",
 ]
 
@@ -9047,6 +9072,7 @@ name = "service-trust"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "ipc",
+ "proptest",
  "win-sys",
 ]
 
@@ -10594,6 +10620,7 @@ dependencies = [
  "a2dp-caps",
  "bt-chips",
  "link-api",
+ "proptest",
  "serde",
  "time",
  "tracing",

@@ -3644,6 +3644,24 @@ impl Service {
         self.inner.le_stream.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Hearing aids are the device of the running session, not one beside an
+    /// A2DP stream
+    fn plays_to_hearing_aids(&self) -> bool {
+        let asha = self.last_request.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|r| r.asha);
+        self.is_running() && asha == Some(crate::stream::AshaRequest::Device)
+    }
+
+    /// Asks the device that plays for this volume (0 to 127): with AVRCP, or
+    /// over Bluetooth LE for LE Audio headphones (issue #86) and hearing aids
+    pub fn request_volume(&self, level: u8) {
+        let Some(host) = self.host() else { return };
+        let level = level.min(127);
+        let over_le = self.le_stream().is_some() || self.plays_to_hearing_aids();
+        if !(over_le && host.le_request_volume(level)) {
+            host.request_volume(level);
+        }
+    }
+
     /// A device scan runs
     pub fn is_scanning(&self) -> bool {
         self.inner.scanning.load(Ordering::Acquire)
@@ -4285,6 +4303,7 @@ impl Service {
                 }
                 bt_store::le_sets::forget(&pairing, addr);
             }
+            bt_store::asha_pairs::forget(&crate::paths::pairing_dir(dir), addr);
             return;
         }
         // A running stack holds the keys in memory and writes them in full
@@ -5745,6 +5764,21 @@ mod tests {
         assert!(!s.set_headset_mic(HeadsetMic::On, Some("{cable}".into()), None));
         assert!(!s.set_headset_mic(HeadsetMic::Auto, Some("{cable}".into()), None));
         assert!(!s.inner.voice_wanted.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn the_volume_goes_to_hearing_aids_only_while_they_are_the_device() {
+        use crate::stream::AshaRequest;
+        let s = service();
+        let with = |asha| Some(StreamRequest { asha, ..request() });
+        *s.last_request.lock().unwrap() = with(Some(AshaRequest::Device));
+        assert!(!s.plays_to_hearing_aids(), "no session");
+        s.inner.running.store(true, Ordering::Release);
+        assert!(s.plays_to_hearing_aids());
+        *s.last_request.lock().unwrap() = with(Some(AshaRequest::Beside { aid: [1; 6], delay_ms: 0, volume: -20 }));
+        assert!(!s.plays_to_hearing_aids());
+        *s.last_request.lock().unwrap() = with(None);
+        assert!(!s.plays_to_hearing_aids());
     }
 
     #[test]

@@ -49,6 +49,9 @@ pub struct VoiceCase {
     pub chosen: Option<VoiceCodec>,
     pub mode: Mode,
     pub gain_db: u32,
+    /// The headphones have speech and a steady noise, and BlueCaster
+    /// suppresses the noise
+    pub speech: bool,
     pub agent: Option<Agent>,
     /// The sound comes from a second core over the PC audio link, which asks
     /// for the microphone
@@ -86,6 +89,9 @@ impl VoiceCase {
         if self.gain_db > 0 {
             args.extend(words(&["--mic-gain", &self.gain_db.to_string()]));
         }
+        if self.speech {
+            args.extend(words(&["--mic-noise-suppression"]));
+        }
         if self.agent.is_some() {
             args.extend(words(&["--session-agent"]));
         }
@@ -94,7 +100,7 @@ impl VoiceCase {
 
     fn headphones(&self) -> Headset {
         let what = Description {
-            hands_free: Some(HandsFree { codec: self.offered, ..HandsFree::default() }),
+            hands_free: Some(HandsFree { codec: self.offered, speech: self.speech, ..HandsFree::default() }),
             pc: Pc { link_policy_late: self.link_policy_late, ..Pc::default() },
             ..Description::default()
         };
@@ -103,6 +109,9 @@ impl VoiceCase {
 
     /// A stream long enough for what happens in it
     fn seconds(&self) -> u32 {
+        if self.speech {
+            return 10;
+        }
         match (self.mode, self.agent) {
             (Mode::Toggled(seconds), _) if seconds.len() > 2 => 15,
             (Mode::Toggled(_), _) | (_, Some(Agent::KilledAfter(_))) => 10,

@@ -239,7 +239,7 @@ fn hearing_aids_start_within_the_budget() {
         vec![(AshaChannel::Left, Box::new(Aid)), (AshaChannel::Right, Box::new(Aid))]
     };
     within_budget(|| {
-        let config = AshaPipelineConfig { input, delay_ms: 40 };
+        let config = AshaPipelineConfig { input, delay_ms: 40, sequence: Arc::default() };
         let (pipeline, _capture) = AshaPipeline::start(config, aids(), Arc::new(LinkStats::default())).unwrap();
         pipeline.stop();
         AshaEncoder::new(input, aids(), 40).unwrap().push(&vec![0x3E; 4800 * 8]);
