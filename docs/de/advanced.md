@@ -454,7 +454,7 @@ Dies zeigt, was BlueCaster gesendet hat und dass es für den ausgehandelten Code
 
 - Rote Kanäle hat das eigene AFH des Adapters ausgelassen. Bei LHDC V5 mit fest eingestellten 900 oder 1000 kbps auf einem RTL8761BU-Adapter lässt BlueCaster zusätzlich Kanäle aus, auf denen immer wieder Pakete fehlschlagen.
 - Ist der Großteil eines WLAN-Kanals rot, nennt die Registerkarte diesen Kanal.
-- Kanäle, die der Adapter auf Anweisung von BlueCaster meidet (Automatisch oder Manuell, siehe [WLAN-Kanäle meiden](usage#avoid-wifi)), sind umrandet.
+- Graue, umrandete Kanäle meidet der Adapter auf Anweisung von BlueCaster (Automatisch oder Manuell, siehe [WLAN-Kanäle meiden](usage#avoid-wifi)). Die zugehörigen WLAN-Kanäle sind hervorgehoben. Ein WLAN-Kanal ist etwa 22 MHz breit, die Nummern liegen aber nur 5 MHz auseinander. Wer 4 bis 9 meidet, sieht deshalb etwa 2 bis 11 in Grau.
 
 Im Entwicklermodus fordert **Suchen** bei Windows eine neue WLAN-Suche an und zeichnet jedes 2,4-GHz-Netz über das Band, je stärker, desto höher.
 

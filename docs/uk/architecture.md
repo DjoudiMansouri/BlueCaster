@@ -758,7 +758,7 @@ AAC і SBC використовують стандартні ідентифік�
 | `pairing\link_keys.txt` | Ключі зв'язку: навушники, сполучені з v1 або 2.0.x, підключаються знову без повторного сполучення |
 | `pairing\le_audio_bonds.tlv`, `pairing\le_audio_csip.txt` | LE Audio: LE-бонди (з постійними значеннями CCC сервера GATT) і координовані набори |
 | `pairing\windows_le_keys.txt`, `pairing\replaced_windows_keys.json` | Ключі LE, перейняті з Windows, доки стек їх не додасть; ключі Windows, які замінила дія **Відновити початковий драйвер** |
-| `adapters\adapter_caps.json` | Що стек дізнався про кожен адаптер (підтримка LE Audio, адреса, версія HCI, назва адаптера у Windows) |
+| `adapters\adapter_caps.json` | Що стек дізнався про кожен адаптер (підтримка LE Audio, адреса, версія HCI, назва адаптера у Windows, а в Linux і macOS також серійний номер USB) |
 | `adapters\driver\<instance id>.json` | Попередній драйвер кожного адаптера, драйвер якого змінив BlueCaster |
 | `firmware\` | Файли мікропрограм (`*.bin`, `*.hcd`, `ibt-*`; файли Intel також у `firmware\intel\`, як у linux-firmware); файли, які попередні версії зберігали прямо в папці параметрів, переносяться сюди |
 | `logs\<YYYY-MM-DD>\core.log`, `ui.log`, `driver.log` | Журнали ядра, вікна й допоміжної програми драйвера, одна папка на день (UTC); без маскування |

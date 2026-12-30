@@ -454,7 +454,7 @@ Rapor, BlueCaster'ın ne gönderdiğini ve gönderilen verinin anlaşılan codec
 
 - Kırmızı kanallar, bağdaştırıcının kendi AFH'sinin dışarıda bıraktığı kanallardır. RTL8761BU bağdaştırıcısında LHDC V5 sabit 900 veya 1000 kbps ile kullanılırken BlueCaster, paketlerin sürekli başarısız olduğu kanalları da dışarıda bırakır.
 - Bir Wi-Fi kanalının genişliğinin büyük kısmı kırmızıysa sekme o kanalın adını verir.
-- BlueCaster'ın bağdaştırıcıdan kaçınmasını istediği kanalların (Otomatik veya El ile, bkz. [Wi-Fi kanallarından kaçınma](usage#avoid-wifi)) çevresi çizilir.
+- Çevresi çizili gri kanallar, BlueCaster'ın bağdaştırıcıya kaçınmasını söylediği kanallardır (Otomatik veya El ile, bkz. [Wi-Fi kanallarından kaçınma](usage#avoid-wifi)). İlgili Wi-Fi kanallarının numaraları da vurgulanır. Bir Wi-Fi kanalı yaklaşık 22 MHz genişliğindedir, ancak numaralar arasında yalnızca 5 MHz vardır. Bu nedenle 4-9 arasındaki kanallardan kaçınırsanız yaklaşık 2-11 arası gri görünür.
 
 Geliştirici modunda **Tara**, Windows'tan yeni bir Wi-Fi taraması ister ve her 2,4 GHz ağı bandın üzerine çizer; sinyal ne kadar güçlüyse ağ o kadar yukarıda görünür.
 

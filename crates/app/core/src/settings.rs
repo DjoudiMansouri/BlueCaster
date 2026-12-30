@@ -788,6 +788,24 @@ impl Default for Settings {
 pub const RESYNC_HOTKEY: &str = "resync";
 
 impl Settings {
+    /// Every choice of the adapter `from` (an instance ID) is `to`'s now:
+    /// it was plugged in elsewhere. False: none was.
+    pub fn move_adapter(&mut self, from: &str, to: &str) -> bool {
+        let mut moved = false;
+        for id in [&mut self.adapter_id, &mut self.auracast_adapter_id, &mut self.auracast_assist_adapter_id] {
+            if id.trim().eq_ignore_ascii_case(from) {
+                *id = to.to_owned();
+                moved = true;
+            }
+        }
+        let named = self.adapter_labels.keys().find(|k| k.eq_ignore_ascii_case(from)).cloned();
+        if let Some(label) = named.and_then(|k| self.adapter_labels.remove(&k)) {
+            self.adapter_labels.entry(to.to_owned()).or_insert(label);
+            moved = true;
+        }
+        moved
+    }
+
     /// The stream restart key of `resync_hotkey` into `hotkeys`. Both are
     /// written alike, so a difference is an older version's change: it wins.
     fn take_old_resync_hotkey(&mut self) {

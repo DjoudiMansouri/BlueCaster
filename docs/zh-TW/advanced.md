@@ -454,7 +454,7 @@ bluecaster_decode "%APPDATA%\BlueCaster\hci_20260925_120000.pklg" -o C:\temp\che
 
 - 紅色通道是介面卡本身的 AFH 排除的通道。在 RTL8761BU 介面卡上以固定的 900 或 1000 kbps 使用 LHDC V5 時，BlueCaster 也會排除封包持續傳輸失敗的通道。
 - 若某個 Wi-Fi 通道寬度的大部分都是紅色，分頁會指出該通道。
-- BlueCaster 要求介面卡避開的通道（自動或手動，請參閱 [避開 Wi-Fi 通道](usage#avoid-wifi)）會加上外框。
+- 帶外框的灰色通道是 BlueCaster 要求介面卡避開的通道（自動或手動，請參閱 [避開 Wi-Fi 通道](usage#avoid-wifi)），對應的 Wi-Fi 通道編號也會醒目顯示。一個 Wi-Fi 通道寬約 22 MHz，而相鄰編號只相差 5 MHz，因此避開 4 到 9 時，大約 2 到 11 都會顯示為灰色。
 
 在開發人員模式下，**掃描** 會請 Windows 重新掃描 Wi-Fi，並將每個 2.4 GHz 網路畫在頻段上方，訊號越強位置越高。
 

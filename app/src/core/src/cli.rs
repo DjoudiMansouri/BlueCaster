@@ -2196,7 +2196,7 @@ fn stream_session(
             Ok(ServiceEvent::Buds(None)) => outln!("Buds: control channel closed"),
             Ok(ServiceEvent::VoiceCodecs(c)) => outln!("Headphone voice codecs: {}", c.join(", ")),
             // LE Audio runs in le_run, not here
-            Ok(ServiceEvent::MicRates(_)) => {}
+            Ok(ServiceEvent::MicRates(_) | ServiceEvent::AdapterMoved { .. }) => {}
             Ok(ServiceEvent::OtherDeviceBack(a)) => outln!("Another device connected: {}", bt_api::addr_str(&a)),
             Ok(ServiceEvent::DeviceBack(a)) => outln!("Saved device connected: {}", bt_api::addr_str(&a)),
             // The loader's own log lines say it

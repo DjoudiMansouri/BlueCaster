@@ -1533,6 +1533,8 @@
   "ui.radio.in_use": "79개 중 %d개 사용 중",
   "ui.radio.legend_on": "사용 중",
   "ui.radio.legend_off": "어댑터가 건너뜀",
+  "ui.radio.legend_avoided": "Wi-Fi 때문에 피함",
+  "ui.radio.avoid_width": "Wi-Fi 채널 하나의 폭은 약 22 MHz이므로 피하는 범위에 인접 채널의 일부도 포함됩니다.",
   "ui.radio.axis": "숫자는 Wi-Fi 채널입니다",
   "ui.radio.busy_near": "Wi-Fi 채널 %d 부근에서 간섭이 가장 많습니다.",
   "ui.radio.tips": "개선 팁",

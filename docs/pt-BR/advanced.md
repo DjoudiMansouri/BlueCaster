@@ -454,7 +454,7 @@ Isso mostra o que o BlueCaster enviou e que os dados são válidos para o codec 
 
 - Os canais em vermelho são os que o próprio AFH do adaptador deixou de fora. Com LHDC V5 a 900 ou 1000 kbps fixos em um adaptador RTL8761BU, o BlueCaster também deixa de fora os canais em que os pacotes falham repetidamente.
 - Quando a maior parte da largura de um canal Wi-Fi está em vermelho, a guia indica esse canal.
-- Os canais que o BlueCaster pediu ao adaptador para evitar (Automático ou Manual; consulte [Evitar canais Wi-Fi](usage#avoid-wifi)) aparecem com contorno.
+- Os canais em cinza com contorno são os que o BlueCaster pediu ao adaptador para evitar (Automático ou Manual; consulte [Evitar canais Wi-Fi](usage#avoid-wifi)). Os canais Wi-Fi correspondentes aparecem destacados. Um canal Wi-Fi ocupa cerca de 22 MHz, mas os números ficam a apenas 5 MHz um do outro: ao evitar do 4 ao 9, a área em cinza vai aproximadamente do 2 ao 11.
 
 No modo de desenvolvedor, **Buscar** pede ao Windows uma nova busca de redes Wi-Fi e desenha cada rede de 2,4 GHz sobre a banda, mais alta quanto mais forte for o sinal.
 

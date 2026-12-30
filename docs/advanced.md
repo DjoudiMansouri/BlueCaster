@@ -453,7 +453,7 @@ This shows what BlueCaster sent, and that it is valid for the negotiated codec. 
 
 - Red channels are those the adapter's own AFH left out. With LHDC V5 at a fixed 900 or 1000 kbps on an RTL8761BU adapter, BlueCaster also leaves out channels where packets keep failing.
 - When most of a Wi-Fi channel's width is red, the tab names that channel.
-- Channels BlueCaster asked the adapter to avoid (Auto or Manual, see [Avoiding Wi-Fi channels](usage#avoid-wifi)) are outlined.
+- Gray, outlined channels are those BlueCaster asked the adapter to avoid (Auto or Manual, see [Avoiding Wi-Fi channels](usage#avoid-wifi)). The matching Wi-Fi channel numbers are highlighted. A Wi-Fi channel is about 22 MHz wide, but the numbers are only 5 MHz apart. Avoiding 4 to 9 therefore grays out about 2 to 11.
 
 In developer mode, **Scan** asks Windows for a fresh Wi-Fi scan, and draws each 2.4 GHz network over the band, higher the stronger it is.
 

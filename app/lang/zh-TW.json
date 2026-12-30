@@ -1533,6 +1533,8 @@
   "ui.radio.in_use": "79 個中 %d 個使用中",
   "ui.radio.legend_on": "使用中",
   "ui.radio.legend_off": "介面卡避開",
+  "ui.radio.legend_avoided": "因 Wi-Fi 避開",
+  "ui.radio.avoid_width": "每個 Wi-Fi 通道寬約 22 MHz，因此避開的範圍也包含相鄰通道的一部分。",
   "ui.radio.axis": "數字為 Wi-Fi 通道",
   "ui.radio.busy_near": "干擾主要在 Wi-Fi 通道 %d 附近。",
   "ui.radio.tips": "改善提示",

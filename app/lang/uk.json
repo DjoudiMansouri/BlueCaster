@@ -1533,6 +1533,8 @@
   "ui.radio.in_use": "Використовується %d із 79",
   "ui.radio.legend_on": "Використовується",
   "ui.radio.legend_off": "Пропущено адаптером",
+  "ui.radio.legend_avoided": "Пропущено через Wi-Fi",
+  "ui.radio.avoid_width": "Ширина каналу Wi-Fi — близько 22 MHz, тому адаптер уникає й частини сусідніх каналів.",
   "ui.radio.axis": "Числа — канали Wi-Fi",
   "ui.radio.busy_near": "Найбільше перешкод біля каналу Wi-Fi %d.",
   "ui.radio.tips": "Поради",

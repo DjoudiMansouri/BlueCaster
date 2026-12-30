@@ -1533,6 +1533,8 @@
   "ui.radio.in_use": "79 个中 %d 个在用",
   "ui.radio.legend_on": "在用",
   "ui.radio.legend_off": "适配器避开",
+  "ui.radio.legend_avoided": "因 Wi-Fi 避开",
+  "ui.radio.avoid_width": "每个 Wi-Fi 信道宽约 22 MHz，因此避开的范围也包括相邻信道的一部分。",
   "ui.radio.axis": "数字为 Wi-Fi 信道",
   "ui.radio.busy_near": "干扰主要在 Wi-Fi 信道 %d 附近。",
   "ui.radio.tips": "改善提示",

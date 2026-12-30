@@ -5526,6 +5526,10 @@ pub enum Method {
     /// running in the tray" balloon the first time
     #[serde(rename = "app.hidden_to_tray")]
     AppHiddenToTray,
+    /// The user answered the window's question about a new version (Later,
+    /// or the update itself): no notification about `version` any more
+    #[serde(rename = "app.update_later")]
+    AppUpdateLater { version: String },
     /// Ends the core (streaming stops)
     #[serde(rename = "app.quit")]
     AppQuit,

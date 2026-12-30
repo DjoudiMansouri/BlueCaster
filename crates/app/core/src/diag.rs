@@ -1645,10 +1645,21 @@ pub fn adapter_block(
     radio: Option<&crate::environment::RadioIn>,
     driver: Option<&ipc::DriverFacts>,
 ) -> String {
-    let mut s = adapter_line(a, packages);
+    adapter_block_on(cfg!(windows), a, packages, info, radio, driver)
+}
+
+fn adapter_block_on(
+    windows: bool,
+    a: &crate::adapter::Adapter,
+    packages: Option<&bt_chips::driver_package::Index>,
+    info: Option<&ipc::AdapterInfo>,
+    radio: Option<&crate::environment::RadioIn>,
+    driver: Option<&ipc::DriverFacts>,
+) -> String {
+    let mut s = adapter_line_on(windows, a, packages);
     let mut state: Vec<String> = Vec::new();
     match radio {
-        Some(r) => state.push(crate::environment::radio_state(r)),
+        Some(r) => state.push(crate::environment::radio_state(r, windows)),
         None => state.extend(a.device.status.problem.map(|c| format!("problem code {c}"))),
     }
     if let Some(h) = info.and_then(|i| i.health.as_ref()) {
@@ -2327,6 +2338,181 @@ mod tests {
         assert_eq!(line("usbfs", refused()), "0x1234:0x0001 [1234:0001]");
         // macOS
         assert_eq!(line("", None), "0x1234:0x0001 [1234:0001]");
+    }
+
+    /// What Copy Diagnostics tells from its first line to the end of
+    /// [Adapter]: the system, the check for updates, each adapter
+    fn head_on(windows: bool, os: &str, settings: &Settings, adapters: &[(crate::adapter::Adapter, bool)]) -> String {
+        let blocks: Vec<String> = adapters
+            .iter()
+            .map(|(a, in_use)| {
+                let info: ipc::AdapterInfo = serde_json::from_value(serde_json::json!({
+                    "instance_id": a.device.instance_id, "vid": a.device.vid, "pid": a.device.pid,
+                    "display_name": a.display_name, "device_name": "", "vendor": "", "driver": "winusb",
+                    "driver_service": "", "realtek_chip": null, "firmware_present": null, "firmware_files": []
+                }))
+                .unwrap();
+                let radio = crate::environment::RadioIn {
+                    instance_id: a.device.instance_id.clone(),
+                    vid: a.device.vid,
+                    pid: a.device.pid,
+                    vendor: String::new(),
+                    service: a.device.driver.service.clone(),
+                    winusb: a.device.driver_kind.is_bluecaster(),
+                    problem: None,
+                    windows_runs: windows && !a.device.driver_kind.is_bluecaster(),
+                    company: None,
+                    in_use: *in_use,
+                };
+                // Environment::radios reads the USB adapters alone
+                let radio = (a.device.vid != 0).then_some(&radio);
+                adapter_block_on(windows, a, None, Some(&info), radio, None)
+            })
+            .collect();
+        let text = diag_text(&DiagInput {
+            clients: &[],
+            env: Environment {
+                generated: "2026-12-30 10:00:00".into(),
+                app_version: "3.2.0".into(),
+                windows_build: windows.then_some(26200),
+                os: os.into(),
+                arch: "x86_64",
+            },
+            settings,
+            state: StreamState::Idle,
+            adapters: &blocks,
+            firmware: None,
+            profile: None,
+            stream: None,
+            stats: None,
+            hci_capture: None,
+            flow: &ConnectionFlow::new(),
+            rates: None,
+            log: &[],
+            clock: None,
+            mask: true,
+            adapter_addresses: &[],
+            le_audio: None,
+            logging: None,
+            environment: None,
+            own_cables: None,
+        });
+        text.split_once("\n[Audio device]\n").expect("the next section").0.to_owned()
+    }
+
+    /// Settings with `updates`, and the text's lines that tell of them
+    fn updates_on_and_off() -> [(Settings, &'static str); 2] {
+        let s = |on, pre| Settings {
+            check_updates_on_startup: on,
+            include_prereleases: pre,
+            language: "en".into(),
+            ..Settings::default()
+        };
+        [(s(true, false), "updates on"), (s(false, true), "updates off (pre-releases too)")]
+    }
+
+    /// The text of [`head_on`] with these lines for the system and the
+    /// adapters
+    fn head(os: &str, updates: &str, adapters: &str) -> String {
+        format!(
+            "```text\n\
+             BlueCaster diagnostics - 2026-12-30 10:00:00\n\
+             Version      : 3.2.0\n\
+             OS           : {os} (x86_64)\n\
+             Language     : en, theme system\n\
+             Settings     : media keys on, reconnect on, connect at startup off, volume sync on, mute output off, \
+             auto-select on, AFH auto, {updates}\n\
+             State        : Idle\n\
+             \n\
+             [Adapter]\n\
+             \x20 Setting: chip PID 0x0000 (auto)\n\
+             {adapters}"
+        )
+    }
+
+    fn adapter_on(kind: driver_info::DriverKind, service: &str) -> crate::adapter::Adapter {
+        let mut a = no_table_adapter();
+        a.device.driver_kind = kind;
+        a.device.driver = driver_info::DriverInfo { service: service.into(), ..Default::default() };
+        a
+    }
+
+    #[test]
+    fn the_adapter_driver_and_update_lines_on_windows() {
+        use driver_info::DriverKind::{Bluetooth, WinUsb};
+        let adapters = [
+            (adapter_on(WinUsb, "WinUSB"), true),
+            (adapter_on(WinUsb, "WinUSB"), false),
+            (adapter_on(Bluetooth, "BTHUSB"), false),
+        ];
+        for (settings, updates) in updates_on_and_off() {
+            let want = head(
+                "Windows build 26200",
+                updates,
+                "  0x1234:0x0001 [1234:0001], WinUSB driver\n\
+                 \x20   State: used by BlueCaster\n\
+                 \x20   Firmware: none needed\n\
+                 \x20 0x1234:0x0001 [1234:0001], WinUSB driver\n\
+                 \x20   State: on WinUSB, not used by BlueCaster\n\
+                 \x20   Firmware: none needed\n\
+                 \x20 0x1234:0x0001 [1234:0001], original driver (BTHUSB)\n\
+                 \x20   State: enabled, Windows' Bluetooth runs it\n\
+                 \x20   Firmware: none needed\n",
+            );
+            assert_eq!(head_on(true, "", &settings, &adapters), want);
+        }
+    }
+
+    #[test]
+    fn the_adapter_driver_and_update_lines_on_linux() {
+        use crate::adapter_way::Way;
+        use driver_info::DriverKind::WinUsb;
+        let with = |service: &str, way: Way| {
+            let mut a = adapter_on(WinUsb, service);
+            a.way = Some(way);
+            a
+        };
+        let mut built_in = with("", Way::System("hci1".into()));
+        (built_in.device.vid, built_in.device.pid) = (0, 0);
+        built_in.display_name = "Bluetooth adapter (hci1)".into();
+        let adapters =
+            [(with("usbfs", Way::Direct), true), (with("btusb", Way::System("hci0".into())), false), (built_in, false)];
+        for (settings, updates) in updates_on_and_off() {
+            let want = head(
+                "Ubuntu 24.04, kernel 6.8",
+                updates,
+                "  0x1234:0x0001 [1234:0001], direct USB access\n\
+                 \x20   State: used by BlueCaster\n\
+                 \x20   Firmware: none needed\n\
+                 \x20 0x1234:0x0001 [1234:0001], system driver (btusb)\n\
+                 \x20   State: not used by BlueCaster\n\
+                 \x20   Firmware: none needed\n\
+                 \x20 Bluetooth adapter (hci1), system driver\n\
+                 \x20   Firmware: none needed\n",
+            );
+            let text = head_on(false, "Ubuntu 24.04, kernel 6.8", &settings, &adapters);
+            assert_eq!(text, want);
+        }
+    }
+
+    #[test]
+    fn the_adapter_driver_and_update_lines_on_macos() {
+        use driver_info::DriverKind::WinUsb;
+        // The list tells no driver there, and there is one way to an adapter
+        let adapters = [(adapter_on(WinUsb, ""), true), (adapter_on(WinUsb, ""), false)];
+        for (settings, updates) in updates_on_and_off() {
+            let want = head(
+                "macOS 15.1, build 24B83",
+                updates,
+                "  0x1234:0x0001 [1234:0001]\n\
+                 \x20   State: used by BlueCaster\n\
+                 \x20   Firmware: none needed\n\
+                 \x20 0x1234:0x0001 [1234:0001]\n\
+                 \x20   State: not used by BlueCaster\n\
+                 \x20   Firmware: none needed\n",
+            );
+            assert_eq!(head_on(false, "macOS 15.1, build 24B83", &settings, &adapters), want);
+        }
     }
 
     /// The adapter lines of this PC's adapters, with its driver packages.
