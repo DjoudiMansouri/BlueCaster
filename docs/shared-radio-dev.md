@@ -92,6 +92,11 @@ No other process or runtime takes part, apart from usbip-win2.
   loopback port (`shared/usbip.rs`). Once the adapter's public address
   is known and the adapter has passed the sharing check, BlueCaster runs
   `usbip.exe attach` to attach the controller in low-latency receive mode.
+- **After a detach** (`shared/presenter/keep.rs`). Windows can detach the controller, for
+  example when its driver restarts. BlueCaster then attaches the controller again after
+  1 second. If Windows keeps detaching it, the pause doubles each time, up to 1 minute.
+  Audio keeps playing in the meantime. To keep the controller detached, turn off sharing in
+  BlueCaster.
 - **Windows' commands.** The virtual controller answers Windows' initialization and
   settings itself (`shared/vhci.rs`). The broker sends everything that goes to the air to the adapter.
 - **ACL buffers.** The broker keeps some of the adapter's data buffers for Windows (see
@@ -412,7 +417,7 @@ Windows is told of four classic buffers of the adapter's own size, up to 1021 by
 - The headset microphone and calls work while sharing only if **Allow calls and headset microphones** is on. This option has not been tested with a real adapter yet (see [Voice links](#voice-links)).
 - Sharing starts only when an LE peripheral is listed or Windows may see all of them, even if only classic devices are used.
 - Any program on this PC can connect to the USB/IP port and see that a virtual controller is there. Only the usbip-win2 driver can attach the controller. BlueCaster refuses all other programs.
-- The virtual controller is attached to Windows once per stack start. After Windows detaches it (`usbip detach`), sharing resumes only at the next stack start.
+- On Windows, BlueCaster attaches the virtual controller again after Windows detaches it. This has been tested only in the emulator, not with usbip-win2. On Linux, the controller comes back only when BlueCaster restarts its Bluetooth stack.
 - Both Bluetooth stacks repeat the first HCI Reset if the adapter does not answer. While sharing, the repeat waits in the broker behind the first one and never reaches the adapter. An adapter that misses the first command still starts for ordinary audio, but not for sharing.
 - The virtual controller's list of LE features and commands is fixed. An older adapter may refuse a request that Windows makes because of that list. Windows then gets the adapter's error.
 - Outside the tested configuration: LE Audio sharing, and multiple physical adapters with identical USB IDs.

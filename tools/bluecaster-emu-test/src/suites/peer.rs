@@ -39,6 +39,7 @@ const CASES: &[(&str, PeerCase)] = &[
     ("share-voice-usb-audio", Share(ShareCase::new("share-voice-audio", Nothing).voice_over_usb().beside_audio())),
     ("share-voice-usb-conflict", Share(ShareCase::new("share-voice-conflict", Nothing).both_want_voice().voice_over_usb())),
     ("share-gaps", Share(ShareCase::new("share-gaps", Nothing))),
+    ("share-attached-again", Share(ShareCase::new("share-typing", Keyboard).then_attached_again("share-attached-again").beside_audio())),
 ];
 
 pub fn suite() -> Suite {
@@ -71,7 +72,7 @@ mod tests {
             let name = path.file_stem().expect("a name").to_string_lossy().into_owned();
             let has_it = |(_, what): &(&str, PeerCase)| match what {
                 Input { scenario, .. } => *scenario == name,
-                Share(case) => case.scenario == name,
+                Share(case) => case.plays(&name),
                 Push => name == "push",
                 Gamepad => name == "gamepad",
                 DryRun => false,
