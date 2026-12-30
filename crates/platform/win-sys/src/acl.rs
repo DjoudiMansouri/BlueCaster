@@ -86,14 +86,9 @@ impl Drop for Descriptor {
 pub const SYSTEM_SID: &str = "S-1-5-18";
 /// The Administrators group
 pub const ADMINISTRATORS_SID: &str = "S-1-5-32-544";
-/// Windows' own files
-const TRUSTED_INSTALLER_SID: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 
 /// FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, and the generic rights for them
 const READ_RIGHTS: u32 = 0x0012_00A9 | 0x8000_0000 | 0x2000_0000;
-/// Create files and folders in a folder (and its attributes), which leaves
-/// what is there as it is
-const CREATE_RIGHTS: u32 = 0x2 | 0x4 | 0x10 | 0x100;
 
 /// An entry of a DACL
 struct Ace {
@@ -106,7 +101,6 @@ struct Ace {
 impl Ace {
     const ALLOWED: u8 = 0;
     const DENIED: u8 = 1;
-    const INHERIT_ONLY: u8 = 0x8;
     const INHERITED: u8 = 0x10;
 }
 
@@ -118,13 +112,13 @@ struct Access {
 }
 
 impl Access {
-    /// Its owner is one of `trusted`, and nobody else has more than `rights`.
-    /// `whole`: entries for what will be made inside count too.
-    fn only(&self, trusted: &[&str], rights: u32, whole: bool) -> bool {
+    /// Its owner is one of `trusted`, and nobody else has more than `rights`,
+    /// not even in what will be made inside
+    fn only(&self, trusted: &[&str], rights: u32) -> bool {
         let known = |sid: &str| trusted.contains(&sid);
         let harmless = |a: &Ace| match a.kind {
             Ace::DENIED => true,
-            Ace::ALLOWED => known(&a.sid) || a.mask & !rights == 0 || (!whole && a.flags & Ace::INHERIT_ONLY != 0),
+            Ace::ALLOWED => known(&a.sid) || a.mask & !rights == 0,
             _ => false,
         };
         known(&self.owner) && self.aces.as_ref().is_some_and(|l| l.iter().all(harmless))
@@ -300,7 +294,7 @@ fn prepare(dir: &Path, own: &str, trusted: &[&str]) -> io::Result<MovedAside> {
 /// readable for this process: not trusted.
 fn is_trusted(path: &Path, trusted: &[&str]) -> io::Result<bool> {
     match access(path) {
-        Ok(a) => Ok(a.only(trusted, READ_RIGHTS, true)),
+        Ok(a) => Ok(a.only(trusted, READ_RIGHTS)),
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Ok(false),
         Err(e) => Err(e),
     }
@@ -353,21 +347,6 @@ fn look_through(dir: &Path, trusted: &[&str], found: &mut Contents) -> io::Resul
         }
     }
     Ok(())
-}
-
-/// Whether only administrators and Windows can change the file `path`, or
-/// put another one in its place: they own it, its folder and the folder
-/// above, and others may at most read there and add files of their own (as
-/// everywhere in %ProgramData%). A link does not count.
-pub fn only_admins_change(path: &Path) -> bool {
-    let trusted = [SYSTEM_SID, ADMINISTRATORS_SID, TRUSTED_INSTALLER_SID];
-    let ok = |p: &Path, rights: u32| {
-        crate::service_files::is_reparse_point(p).is_ok_and(|link| !link)
-            && access(p).is_ok_and(|a| a.only(&trusted, rights, false))
-    };
-    // Not the drive's root, whose rules are often the user's own
-    let mut folders = path.ancestors().skip(1).take(2).filter(|f| f.parent().is_some());
-    ok(path, READ_RIGHTS) && folders.all(|f| ok(f, READ_RIGHTS | CREATE_RIGHTS))
 }
 
 /// Creates `dir` with the DACL of `sddl`, or sets it on an existing one
@@ -605,36 +584,6 @@ mod tests {
         assert!(elsewhere.join("theirs").is_file());
         assert_eq!(create_service_dir(&dir).unwrap(), MovedAside::default());
         let _ = std::fs::remove_dir_all(&base);
-    }
-
-    /// Where the service takes a driver's firmware from
-    #[test]
-    fn only_files_of_administrators_count_as_theirs() {
-        let windows = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
-        assert!(only_admins_change(&windows.join("System32").join("kernel32.dll")));
-        assert!(only_admins_change(&windows.join("explorer.exe")));
-        let dir = temp("firmware");
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("fw.dat");
-        std::fs::write(&file, "x").unwrap();
-        open_to_users(&file);
-        assert!(!only_admins_change(&file));
-        assert!(!only_admins_change(&dir.join("missing")));
-        let _ = std::fs::remove_dir_all(&dir);
-
-        // A folder an installer made in %ProgramData%: users may add files
-        // of their own (which are not trusted), not change the installer's
-        let users = |mask, flags| Ace { kind: Ace::ALLOWED, flags, mask, sid: "S-1-5-32-545".into() };
-        let of = |owner: &str, ace| Access { owner: owner.into(), aces: Some(vec![ace]) };
-        let folder = |a: Access| a.only(&[SYSTEM_SID, ADMINISTRATORS_SID], READ_RIGHTS | CREATE_RIGHTS, false);
-        assert!(folder(of(ADMINISTRATORS_SID, users(0x116, 0x12))));
-        assert!(folder(of(SYSTEM_SID, users(0x1F_01FF, Ace::INHERIT_ONLY))));
-        // Their own folder; or theirs to delete from, move, or re-own
-        assert!(!folder(of("S-1-5-21-1-2-3-1001", users(0x12_00A9, 0))));
-        for right in [0x40, 0x1_0000, 0x4_0000, 0x8_0000, 0x1000_0000, 0x4000_0000] {
-            assert!(!folder(of(SYSTEM_SID, users(right, 0))), "{right:x}");
-        }
-        assert!(!folder(Access { owner: SYSTEM_SID.into(), aces: None }));
     }
 
     fn junction(link: &Path, to: &Path) {

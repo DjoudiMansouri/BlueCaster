@@ -73,7 +73,7 @@ pub(crate) fn enter_service_mode(args: &[String]) -> Option<i32> {
     }
     bluecaster_core::paths::set_service_data(dir);
     // Also when the service mode is started by hand (else os::install did)
-    bt_chips::driver_files::use_only(win_sys::acl::only_admins_change);
+    crate::os::use_signed_firmware();
     // The pairing keys are the service account's from here on
     win_sys::dpapi::use_service_scope();
     None

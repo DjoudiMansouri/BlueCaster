@@ -100,6 +100,12 @@ const SOURCES: &[ChipSource] = &[
     },
 ];
 
+/// Whether `data` is one of the files of the download, by its SHA-256
+pub fn is_download(data: &[u8]) -> bool {
+    let hash: String = Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect();
+    SOURCES.iter().flat_map(|s| [Some(s.firmware), s.config]).flatten().any(|s| s.sha256 == hash)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum DownloadError {
     #[error("no download for {0}")]
@@ -322,6 +328,16 @@ pub fn download(dir: &Path, firmware_file: &str) -> Result<Vec<String>, Download
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_downloads_content_counts_as_one() {
+        assert!(!is_download(b""));
+        assert!(!is_download(b"Realtech"));
+        // Compared as lower-case hex
+        for s in SOURCES.iter().flat_map(|s| [Some(s.firmware), s.config]).flatten() {
+            assert!(s.sha256.len() == 64 && !s.sha256.contains(|c: char| c.is_ascii_uppercase()), "{}", s.name);
+        }
+    }
 
     #[test]
     fn the_cache_gives_back_only_files_with_the_expected_hash() {
