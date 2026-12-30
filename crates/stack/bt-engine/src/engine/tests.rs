@@ -46,6 +46,8 @@ struct Traits {
     seps: u8,
     /// No keyboards and mice
     no_hid: bool,
+    /// The control channel is refused
+    no_avrcp: bool,
 }
 
 struct Channel {
@@ -337,6 +339,9 @@ impl Sim {
 
     fn on_signal(&mut self, id: u8, s: Signal) {
         match s {
+            Signal::ConnectionRequest { psm: psm::AVCTP, scid } if self.t.no_avrcp => {
+                self.signal(id, Signal::ConnectionResponse { dcid: 0, scid, result: 2, status: 0 });
+            }
             Signal::ConnectionRequest { psm, scid } => {
                 let own = 0x80 + self.channels.len() as u16;
                 self.channels.push(Channel { psm, own, engine: scid });
@@ -1148,6 +1153,21 @@ fn the_volume_goes_both_ways() {
     s.e.connect(s.now, A);
     s.run();
     assert_eq!(s.take_avrcp()[0].2, volume(70));
+}
+
+#[test]
+fn a_refused_control_channel_is_told() {
+    let mut s = Sim::new(Traits { no_avrcp: true, ..Default::default() });
+    s.e.connect(s.now, A);
+    s.run();
+    assert_eq!(s.take_avrcp_events(), [AvrcpEvent::Failed(l2cap::CloseReason::Refused(2))]);
+    // One that goes with its link failed nothing
+    let mut s = Sim::new(Traits { silent: true, ..Default::default() });
+    s.e.connect(s.now, A);
+    s.run();
+    s.link_down(status::CONNECTION_TIMEOUT);
+    s.run();
+    assert_eq!(s.take_avrcp_events(), []);
 }
 
 #[test]

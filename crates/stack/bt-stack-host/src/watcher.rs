@@ -337,6 +337,12 @@ impl Watcher {
             Note::CrossedLink => {
                 tracing::info!("the device was connecting at the same moment: connecting over its link");
             }
+            Note::StreamCommandRefused(r) => tracing::warn!(
+                "A2DP command rejected (signal 0x{:02x}, error 0x{:02x}{})",
+                r.signal,
+                r.code,
+                if r.by_us { ", remote's" } else { "" }
+            ),
             Note::PairingAnswer { io_capability, oob_present, auth_requirements } => tracing::info!(
                 "pairing: the device answers IO capability {io_capability}, OOB {oob_present}, authentication requirements 0x{auth_requirements:02X}"
             ),

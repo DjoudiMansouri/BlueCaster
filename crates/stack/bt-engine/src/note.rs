@@ -6,6 +6,8 @@ use std::time::Duration;
 use bt_proto::BdAddr;
 use bt_proto::hci::Event;
 
+use crate::avdtp::Refusal;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Note {
     /// The link is authenticated and encrypted before anything is asked
@@ -33,6 +35,8 @@ pub enum Note {
     /// The device confirmed nothing as the connection was released: the link
     /// is dropped
     Silent,
+    /// A command about the audio stream was refused
+    StreamCommandRefused(Refusal),
     /// The device's part in a pairing: what it can show and type, and what it
     /// asks for
     PairingAnswer { io_capability: u8, oob_present: u8, auth_requirements: u8 },
