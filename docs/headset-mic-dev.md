@@ -1207,8 +1207,27 @@ ear every time.
   concealed.
 - **Longest link**: 90 min 20 s. 333.3 packets/s received, 0 marked bad, 2,364
   frames concealed (0.3 %).
-- **Not covered**: link loss while the microphone is on, the renderer's drift
-  control and the sound at CABLE Output.
+
+The same user later ran the missing tests with a develop-v3.x build of
+2026-12-29. A phone played a repeating test signal near the microphone, and
+another program recorded CABLE Output.
+
+- **CVSD**: the audio connection opened 3 of 3 times, about 3 min 11 s in
+  total (8 kHz, eSCO, alt 2, 48-byte payloads). The signal is in all three
+  recordings. Each close went back to alt 0, and AAC resumed. One SCO write
+  failed with 0x57 at the first open, none at the other two.
+- **70 minutes of mSBC**: one link of 70 min 8 s with 420 render reports of
+  10 s. The renderer had 0 underruns and 0 overflows. It dropped 87 samples and
+  repeated 573, a correction of -7.3 ppm for an estimated clock difference of
+  -8.9 ppm. The signal is in every 10 s of the recording.
+- **Link loss**: with the headphones shielded, SCO and ACL ended with 0x08
+  (Connection Timeout). Auto opened the voice link again 2.2 s after the
+  headphones had reconnected, and the signal came back at CABLE Output.
+- **Still open**: nobody listened to the recordings, so "no clicks" is not
+  confirmed. They contain short peaks, often a multiple of 50 ms apart. Their
+  source is unknown. On a walk at the edge of the range, all 4,002 mSBC frames
+  of 30 s were concealed although none of the 10,005 SCO packets was marked
+  bad. The cause is unknown.
 
 ## Not verified / hardware checklist
 
@@ -1221,11 +1240,14 @@ Checked so far on the UB500 + WH-1000XM4 (mSBC, full speed, one link):
 - 13 (one on/off cycle, and Auto's two record / stop cycles)
 - 14 (12 s, not an hour)
 
-Also checked on an ASUS USB-BT600 with mSBC (3.1.9, #1212):
+Also checked on an ASUS USB-BT600 (#1212, see
+[above](#auto-in-everyday-use-user-report-319-issue-1212)):
 
-- 13 (291 on/off cycles in Auto, without a link loss)
-- 14 only in part: a 90-minute link, without the drift counters or a check of
-  the sound at CABLE Output
+- 2 and 3 with CVSD (alt 2, 48-byte payloads). For 4, only that one write
+  failed with 0x57 at the first open
+- 13 (291 on/off cycles in Auto, and one link loss)
+- 14 (70 minutes of mSBC, with the drift counters and a recording of CABLE
+  Output), except that nobody has listened for clicks
 
 Still open, in this order:
 
@@ -1320,8 +1342,9 @@ Still open, in this order:
 
 - **WinUSB isochronous** is measured on one full speed adapter (RTL8761BU, alt
   1, one mSBC link). A FastConnect 7800 also carries voice (2026-12-20, #979),
-  and so does an ASUS USB-BT600 (alt 1, mSBC, #1212). Not verified: CVSD (alt 2
-  / 48-byte packets), two links, and the Intel / MediaTek loaders with voice.
+  and so does an ASUS USB-BT600 (#1212), with mSBC (alt 1) and with CVSD (alt 2,
+  48-byte packets). Not verified: two links, and the Intel / MediaTek loaders
+  with voice.
 - **No call state**: the AG opens HFP audio with
   `hfp_ag_establish_audio_connection` and no call state. The WH-1000XM4
   accepts it silently. Other headphones may refuse or show a call UI, and
