@@ -71,6 +71,9 @@ const STATUS_OTHER_CONNECTED: u8 = 1;
 const STATUS_CONNECTION_UPDATE: u8 = 2;
 /// How long the 20 ms connection interval is waited for before the start
 const INTERVAL_TIMEOUT: Duration = Duration::from_secs(3);
+/// A status that the link has no room for is sent again so often
+const TELL_TRIES: u32 = 20;
+const TELL_RETRY: Duration = Duration::from_millis(10);
 /// ReadOnlyProperties: capabilities
 const CAP_RIGHT: u8 = 0x01;
 const CAP_BINAURAL: u8 = 0x02;
@@ -524,9 +527,17 @@ fn has_interval(host: &dyn HearingAidHost, aid: &HearingAid, until: Instant) -> 
     there
 }
 
-/// Status to one hearing aid (without an answer)
+/// Status to one hearing aid (without an answer), again a little later while
+/// its audio leaves the link no room
 fn tell(host: &dyn HearingAidHost, aid: &HearingAid, status: &[u8]) {
-    let _ = host.le_write_command(aid.device, aid.control, [&[OP_STATUS], status].concat());
+    let command = [&[OP_STATUS], status].concat();
+    for _ in 0..TELL_TRIES {
+        if host.le_write_command(aid.device, aid.control, command.clone()).is_ok() || !host.le_connected(aid.device) {
+            return;
+        }
+        std::thread::sleep(TELL_RETRY);
+    }
+    tracing::warn!("ASHA: {} hearing aid: status {status:?} was not sent", aid.side());
 }
 
 const NEW_INTERVAL: [u8; 2] = [STATUS_CONNECTION_UPDATE, bt_api::asha::INTERVAL_20_MS as u8];
