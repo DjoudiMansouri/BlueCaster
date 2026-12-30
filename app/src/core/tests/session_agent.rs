@@ -24,6 +24,10 @@ use win_sys::job::Tied;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const EXE: &str = env!("CARGO_BIN_EXE_bluecaster-core");
 const WAIT: Duration = Duration::from_secs(10);
+/// For a whole core to start or exit, as the tests of the service's core
+/// (service_session.rs): its start reads the PC's adapters and drivers, half a
+/// second on a quiet PC and more than [`WAIT`] on a busy one
+const CORE_WAIT: Duration = Duration::from_secs(40);
 
 static SEQ: AtomicU32 = AtomicU32::new(0);
 
@@ -528,7 +532,7 @@ fn a_headless_core_serves_the_ui_and_its_agent_shows_the_tray() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let (welcome, snapshot) = rt.block_on(async {
         use tokio::net::windows::named_pipe::ClientOptions;
-        let deadline = Instant::now() + WAIT;
+        let deadline = Instant::now() + CORE_WAIT;
         let mut client = loop {
             match ClientOptions::new().open(&pipe) {
                 Ok(c) => break c,
@@ -569,7 +573,7 @@ fn a_headless_core_serves_the_ui_and_its_agent_shows_the_tray() {
     quit.arg("--quit");
     with_instance(&mut quit);
     assert_eq!(start(&mut quit).wait().unwrap().code(), Some(0));
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + CORE_WAIT;
     let code = loop {
         if let Some(s) = core.try_wait().unwrap() {
             break s.code();
