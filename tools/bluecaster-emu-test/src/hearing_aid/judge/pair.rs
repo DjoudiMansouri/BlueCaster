@@ -131,7 +131,8 @@ ASHA: left 800 sent, 0 dropped; right 300 sent, 0 dropped
     fn judged(aids: &str, text: &str) -> Vec<String> {
         let capture = capture(16).repeat(3);
         let (aids, bluecaster) = (aids.to_string(), text.to_string());
-        judge(&CASE, &Left { aids, bluecaster, capture, audio: Vec::new(), address: String::new() }).failures
+        let (second, address) = (String::new(), String::new());
+        judge(&CASE, &Left { aids, bluecaster, second, capture, audio: Vec::new(), address }).failures
     }
 
     #[test]

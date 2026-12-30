@@ -26,8 +26,9 @@ const BESIDE_SECONDS: u32 = 12;
 const RETURN_SECONDS: u32 = 16;
 const LEAVES_AFTER: &str = "3";
 const STAYS_AWAY: &str = "3";
-/// How long the second run of a case streams
+/// How long the second run of a case streams, and with a pair
 const AGAIN_SECONDS: u32 = 2;
+const PAIR_AGAIN_SECONDS: u32 = 5;
 /// The volume of `--asha-volume`
 pub const VOLUME: i8 = -30;
 /// The volume without it
@@ -61,6 +62,9 @@ pub enum Behavior {
     Returns,
     /// The same with private addresses: it returns with a new one
     ReturnsPrivately,
+    /// The left one of a pair, the one BlueCaster is given, is off in the
+    /// second run
+    LeftOffThen,
 }
 
 impl Behavior {
@@ -206,6 +210,9 @@ impl HearingAidCase {
         if self.behavior.returns() && ear.side == RIGHT_EAR.side {
             args.extend(["--leave-after", LEAVES_AFTER, "--away", STAYS_AWAY]);
         }
+        if self.behavior == Behavior::LeftOffThen && ear.side == LEFT_EAR.side {
+            args.push("--off-after-stop");
+        }
         if self.behavior == Behavior::NewAddress {
             args.push("--new-address");
         }
@@ -222,6 +229,8 @@ struct Left {
     aids: String,
     /// BlueCaster's log: both runs of a case that has two
     bluecaster: String,
+    /// That of the second run alone
+    second: String,
     /// BlueCaster's capture of the first run
     capture: Vec<u8>,
     /// The G.722 each ear got
@@ -272,10 +281,14 @@ pub fn run(stage: &Stage, case: &HearingAidCase) -> Result<Outcome, String> {
     let captured = ["--hci-capture-keep", "audio", "--hci-capture", &capture.to_string_lossy()].map(String::from);
     let mut exit = start("bluecaster", case.seconds(), &[&captured[..], &args].concat())?;
     let mut bluecaster = read_text(&stage.out.join("bluecaster.log"));
+    let mut second = String::new();
     if case.again && exit.ok() {
         let without = HearingAidCase { volume: false, ..*case };
-        exit = start("bluecaster-again", AGAIN_SECONDS, &without.args())?;
-        bluecaster += &read_text(&stage.out.join("bluecaster-again.log"));
+        let args: Vec<String> = without.args().iter().map(|a| a.replace("{aid}", &address)).collect();
+        let seconds = if case.layout == Layout::Pair { PAIR_AGAIN_SECONDS } else { AGAIN_SECONDS };
+        exit = start("bluecaster-again", seconds, &args)?;
+        second = read_text(&stage.out.join("bluecaster-again.log"));
+        bluecaster += &second;
     }
     devices.iter_mut().for_each(Running::stop);
     controllers.stop();
@@ -286,6 +299,7 @@ pub fn run(stage: &Stage, case: &HearingAidCase) -> Result<Outcome, String> {
     let left = Left {
         aids: ears.iter().map(|ear| text_of(&file(ear, "log"))).collect(),
         bluecaster,
+        second,
         capture: std::fs::read(&capture).unwrap_or_default(),
         audio: ears.iter().map(|ear| file(ear, "g722")).collect(),
         address,

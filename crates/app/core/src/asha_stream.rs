@@ -246,10 +246,14 @@ fn connect_partner(host: &dyn HearingAidHost, aid: &HearingAid, stopped: &dyn Fn
 /// is one, and starts them
 fn set_up(host: &Arc<dyn Host>, req: &StreamRequest, stopped: &dyn Fn() -> bool) -> Result<Playing, Msg> {
     let connect_error = |e: String| Msg::with("error.hearing_aid_connect", &[&e]);
-    let first = crate::asha::connect(&**host, req.device, stopped).map_err(connect_error)?;
-    let mut missing = None;
+    let other = crate::asha::only_other_side(&**host, req.device, stopped);
+    if other.is_some() {
+        tracing::info!("ASHA: the saved hearing aid is not there, connecting the other one of its pair");
+    }
+    let first = crate::asha::connect(&**host, other.unwrap_or(req.device), stopped).map_err(connect_error)?;
+    let mut missing = other.map(|_| first.other_side());
     let mut aids = vec![first];
-    if aids[0].binaural && !stopped() {
+    if aids[0].binaural && other.is_none() && !stopped() {
         match connect_partner(&**host, &aids[0], stopped) {
             Some(other) => aids.push(other),
             None => missing = Some(aids[0].other_side()),

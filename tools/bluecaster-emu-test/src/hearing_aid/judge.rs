@@ -1,5 +1,6 @@
 //! What must be true after a case with hearing aids.
 
+mod again;
 mod pair;
 
 use super::{BESIDE_SECONDS, Behavior, Change, Ear, HearingAidCase, Left, USUAL_VOLUME, VOLUME};
@@ -91,6 +92,9 @@ pub fn judge(case: &HearingAidCase, left: &Left) -> Outcome {
     }
     judge_links(case, left, &mut outcome.failures);
     judge_counts(&left.bluecaster, &mut outcome.failures);
+    if case.again && case.ears().len() == 2 {
+        details.push(again::judge(case, left, &mut outcome.failures));
+    }
     if case.beside() {
         details.extend(judge_headphones(&left.bluecaster, &mut outcome.failures));
     }
@@ -139,7 +143,8 @@ fn judge_ear(
     if case.change == Change::Volume && !log.contains(&format!("asha: {side} volume 0\n")) {
         failures.push(format!("{side}: the volume slider did not reach it"));
     }
-    if case.again && !starts.get(1).is_some_and(|(_, [got])| got.contains(&format!(" volume={VOLUME} "))) {
+    if case.again && case.volume && !starts.get(1).is_some_and(|(_, [got])| got.contains(&format!(" volume={VOLUME} ")))
+    {
         failures.push(format!("{side}: the second run did not start at {VOLUME}"));
     }
     // Only the one that started first can learn that the other one came
@@ -274,7 +279,7 @@ mod tests {
 
     fn left(aids: &str, bluecaster: &str, capture: Vec<u8>) -> Left {
         let (aids, bluecaster) = (aids.to_string(), bluecaster.to_string());
-        Left { aids, bluecaster, capture, audio: vec![Vec::new()], address: String::new() }
+        Left { aids, bluecaster, second: String::new(), capture, audio: vec![Vec::new()], address: String::new() }
     }
 
     const SENT: &str = "ASHA: left 300 sent, 0 dropped\n";

@@ -28,6 +28,9 @@ use crate::capture_path::{CapturePath, Overrides, encode};
 use crate::stream::SourceRequest;
 
 const FIND_TIMEOUT: Duration = Duration::from_secs(8);
+/// The saved one of a pair is looked for this long before the other one is
+/// taken in its place
+const FIND_SAVED: Duration = Duration::from_secs(4);
 /// Hearing aids remembered by address ([`remember_seen`])
 const REMEMBERED: usize = 64;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -162,6 +165,52 @@ impl PairSide {
         host.le_scan_stop();
         found
     }
+}
+
+/// Looks for the saved hearing aid at `address`, one of a pair. The address
+/// of the other one of its pair when only that one shows up. None: it is
+/// there, or neither is, or it has no other one.
+pub fn only_other_side(host: &dyn HearingAidHost, address: [u8; 6], stopped: &dyn Fn() -> bool) -> Option<[u8; 6]> {
+    let (_, saved) = remembered(address).filter(|(_, advert)| advert.binaural)?;
+    if !host.le_scan_start() {
+        return None;
+    }
+    let until = Instant::now() + FIND_SAVED;
+    let mut other = None;
+    while Instant::now() < until && !stopped() {
+        std::thread::sleep(Duration::from_millis(100));
+        match which_side(&host.le_scan_results(), address, saved) {
+            Some(Side::Saved) => {
+                other = None;
+                break;
+            }
+            Some(Side::Other(there)) => other = Some(there),
+            None => {}
+        }
+    }
+    host.le_scan_stop();
+    other
+}
+
+/// Who of a pair is there
+#[derive(Debug, PartialEq, Eq)]
+enum Side {
+    Saved,
+    Other([u8; 6]),
+}
+
+/// Who of the pair of the hearing aid saved at `address`, which advertises
+/// `saved`, is among `results`: that one, if it is
+fn which_side(results: &[LeScanResult], address: [u8; 6], saved: HearingAidAdvert) -> Option<Side> {
+    let connectable = || results.iter().filter(|r| r.connectable);
+    let is_saved = |r: &LeScanResult| {
+        r.addr.addr == address || r.identity.is_some_and(|i| i.addr == address) || r.hearing_aid == Some(saved)
+    };
+    if connectable().any(is_saved) {
+        return Some(Side::Saved);
+    }
+    let other = HearingAidAdvert { right: !saved.right, ..saved };
+    connectable().find(|r| r.hearing_aid == Some(other)).map(|r| Side::Other(r.addr.addr))
 }
 
 /// ReadOnlyProperties: (right, binaural, HiSyncId, render delay, G.722)
@@ -1173,6 +1222,27 @@ mod tests {
         assert_eq!(channels(&[true], false), [AshaChannel::Mono]);
         assert_eq!(channels(&[true], true), [AshaChannel::Right]);
         assert_eq!(channels(&[false], true), [AshaChannel::Left]);
+    }
+
+    #[test]
+    fn the_saved_one_of_a_pair_goes_before_the_other_one() {
+        let saved = HearingAidAdvert { right: false, binaural: true, set: [1, 2, 3, 4] };
+        let at = |last: u8, hearing_aid| LeScanResult {
+            addr: LeAddr { addr: [0, 0, 0, 0, 0, last], addr_type: LeAddr::PUBLIC },
+            connectable: true,
+            hearing_aid,
+            ..Default::default()
+        };
+        let address = [0, 0, 0, 0, 0, 1];
+        let other = at(2, Some(HearingAidAdvert { right: true, ..saved }));
+        let stranger = at(3, Some(HearingAidAdvert { right: true, set: [9; 4], ..saved }));
+        let which = |results: &[LeScanResult]| which_side(results, address, saved);
+        assert_eq!(which(std::slice::from_ref(&stranger)), None);
+        assert_eq!(which(&[stranger, other.clone()]), Some(Side::Other(other.addr.addr)));
+        assert_eq!(which(&[LeScanResult { connectable: false, ..other.clone() }]), None);
+        // By its address, or by what it advertises at another one
+        assert_eq!(which(&[other.clone(), at(1, None)]), Some(Side::Saved));
+        assert_eq!(which(&[other, at(7, Some(saved))]), Some(Side::Saved));
     }
 
     #[test]

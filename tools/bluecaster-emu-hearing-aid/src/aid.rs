@@ -161,6 +161,9 @@ pub struct Leave {
 pub struct Aid {
     description: Description,
     leave: Option<Leave>,
+    /// It is turned off after it was stopped once
+    off_after_stop: bool,
+    off: bool,
     /// When it leaves
     leaves_at: Option<Instant>,
     /// When it can be found again
@@ -174,10 +177,22 @@ pub struct Aid {
 }
 
 impl Aid {
-    pub fn new(description: Description, audio: Option<File>, leave: Option<Leave>) -> Aid {
+    pub fn new(description: Description, audio: Option<File>, leave: Option<Leave>, off_after_stop: bool) -> Aid {
         let (handles, counts) = (Handles::default(), Counts::default());
-        let (leaves_at, back_at) = (None, None);
-        Aid { description, leave, leaves_at, back_at, handles, channel: None, counts, audio, interval: 0 }
+        let (leaves_at, back_at, off) = (None, None, false);
+        Aid {
+            description,
+            leave,
+            off_after_stop,
+            off,
+            leaves_at,
+            back_at,
+            handles,
+            channel: None,
+            counts,
+            audio,
+            interval: 0,
+        }
     }
 
     /// What is due by now, called again and again
@@ -268,7 +283,10 @@ impl Aid {
                 self.say(&format!("start codec={codec} type={kind} volume={volume} other={other}"));
                 self.leaves_at = self.leave.map(|leave| Instant::now() + leave.after);
             }
-            [opcode::STOP, ..] => self.report("stop"),
+            [opcode::STOP, ..] => {
+                self.report("stop");
+                self.off = self.off_after_stop;
+            }
             // The other side came (1) or went (0), or the connection has new
             // parameters (2, with the interval). It gets no answer
             [opcode::STATUS, ref status @ ..] => {
@@ -297,7 +315,7 @@ impl Application for Aid {
             Event::Disconnected { .. } => {
                 self.report("link down");
                 self.leaves_at = None;
-                if self.back_at.is_none() {
+                if self.back_at.is_none() && !self.off {
                     self.appear(host);
                 }
             }

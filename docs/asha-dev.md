@@ -55,6 +55,9 @@ If BlueCaster does not find the other side within 4 seconds:
 - the connected hearing aid plays both sides mixed
 - the status shows that only one is connected
 
+The saved hearing aid of a pair doesn't have to be nearby. If BlueCaster finds
+only the other one within 4 seconds, that one plays alone.
+
 The same happens when one hearing aid of a pair disconnects during playback.
 The other one keeps playing. With auto-reconnect on, BlueCaster searches for
 the missing hearing aid and adds it to the stream when it is back.
@@ -268,7 +271,7 @@ keep up, BlueCaster drops the oldest SDU, so the sound never falls behind.
 target/release/bluecaster-emu-test "asha/*"
 ```
 
-This runs 12 cases against emulated hearing aids
+This runs 13 cases against emulated hearing aids
 (`tools/bluecaster-emu-hearing-aid`). The [test runner note](emu-test-dev.md)
 explains how to build the programs. The cases are:
 
@@ -278,6 +281,7 @@ explains how to build the programs. The cases are:
 - a pair in which the right one disconnects during playback and returns after
   3 seconds
 - the same with private addresses: the hearing aid returns with a new one
+- a pair connected a second time with only the other hearing aid nearby
 - a single hearing aid
 - a hearing aid alongside an A2DP sink
 - a hearing aid that drops its first link (0x3E)

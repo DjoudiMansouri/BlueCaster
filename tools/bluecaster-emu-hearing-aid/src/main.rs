@@ -33,6 +33,7 @@ bluecaster-emu-hearing-aid --transport tcp:HOST:PORT [options]
   --drop-first N             the PC's first N links end while they are being encrypted (needs --control)
   --leave-after SECONDS      how long after its start it goes away, once
   --away SECONDS             how long it cannot be found then (default: 3)
+  --off-after-stop           it cannot be found any more after it played once
   --render-delay MS          how late it plays, as it says (default: 160)
   --out FILE                 writes the audio it gets, as G.722 without the sequence counters
   --capture FILE             writes its HCI traffic to a .pklg file, including addresses and keys
@@ -60,6 +61,7 @@ struct Args {
     appears_after: Option<u64>,
     leave_after: Option<u64>,
     away: u64,
+    off_after_stop: bool,
     out: Option<PathBuf>,
     capture: Option<PathBuf>,
 }
@@ -77,6 +79,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, String>
         appears_after: None,
         leave_after: None,
         away: 3,
+        off_after_stop: false,
         out: None,
         capture: None,
     };
@@ -105,6 +108,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Args>, String>
             "--appears-after" => parsed.appears_after = Some(number(&value()?)?),
             "--leave-after" => parsed.leave_after = Some(number(&value()?)?),
             "--away" => parsed.away = number(&value()?)?,
+            "--off-after-stop" => parsed.off_after_stop = true,
             "--render-delay" => parsed.description.render_delay_ms = number(&value()?)?,
             "--out" => parsed.out = Some(value()?.into()),
             "--capture" => parsed.capture = Some(value()?.into()),
@@ -139,7 +143,7 @@ fn run(args: Args) -> Result<(), String> {
     let host = Host::new(aid::config(&args.description), KeyStore::in_memory());
     let leave =
         args.leave_after.map(|after| Leave { after: Duration::from_secs(after), away: Duration::from_secs(args.away) });
-    let runtime = Runtime::start(link, host, Aid::new(args.description, audio, leave), capture)?;
+    let runtime = Runtime::start(link, host, Aid::new(args.description, audio, leave, args.off_after_stop), capture)?;
     // Kept: the control channel ends with it
     let mut _control = None;
     if let Some(address) = &args.control {
