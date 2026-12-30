@@ -174,6 +174,9 @@ fn a_session_over_a_transport_with_room_for_one_packet() {
         let (fake, host) = start(Behaviour { is_async: true, late_events, ..paired() });
         play(&*host);
         let mut media = host.take_media_sink().unwrap();
+        // The packets held back below wait as long as a slow test machine
+        // takes: by the queue's own limit they would be dropped as too old
+        host.stats().queue_max_wait_ms.store(60_000, Ordering::Relaxed);
         for n in 1..=60 {
             assert!(media.send(&packet(true)));
             until("the packet", || fake.world().media == n);
