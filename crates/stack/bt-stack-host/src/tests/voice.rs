@@ -205,7 +205,7 @@ fn a_voice_packet_waits_for_no_other() {
     let mut media = s.host.take_media_sink().unwrap();
     // This one takes the slot, or what goes to the headphones just then
     assert!(media.send(&packet(true)));
-    std::thread::sleep(Duration::from_millis(50));
+    until("the slot taken", || fake.world().lost == 1);
     let before = fake.world().media;
     for n in 1..=50 {
         fake.world().frame(&received(24, 0));
