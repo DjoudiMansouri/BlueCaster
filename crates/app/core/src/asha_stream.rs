@@ -24,8 +24,9 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use bt_api::{HearingAidHost, Host};
+use bt_store::asha_pairs;
 
-use crate::asha::{AshaAudioPath, AshaStream, HearingAid, PairSide, Started};
+use crate::asha::{AshaAudioPath, AshaStream, HearingAid, Known, PairSide, Started};
 use crate::messages::Msg;
 use crate::mute_output::OutputMute;
 use crate::report::SessionReport;
@@ -38,6 +39,9 @@ pub const CODEC_NAME: &str = "G.722 (ASHA)";
 const READY_WAIT: Duration = Duration::from_secs(5);
 /// How long the other side of a pair is looked for
 const PARTNER_SCAN: Duration = Duration::from_secs(4);
+/// The same after it did not answer where it is known to be: both together
+/// take no longer than the search of an unknown one
+const KNOWN_PARTNER_SCAN: Duration = Duration::from_secs(2);
 /// The volume hearing aids start with the first time (-128 muted to 0): the
 /// slider and VolumeSync change it from there, and the next stream starts
 /// at the volume they played at last ([`crate::asha::saved_volume`])
@@ -156,14 +160,15 @@ struct Search {
 }
 
 impl Search {
-    fn start(host: &Arc<dyn Host>, side: PairSide) -> Search {
+    /// `playing`: the one that plays, for the file of the pairs
+    fn start(host: &Arc<dyn Host>, side: PairSide, playing: Option<asha_pairs::Side>) -> Search {
         let stop = Arc::new(AtomicBool::new(false));
         let (tell, started) = mpsc::channel();
         let (host, stopped) = (host.clone(), stop.clone());
         let thread = std::thread::Builder::new()
             .name("asha-search".into())
             .spawn(move || {
-                if let Some(s) = Search::run(&*host, side, &|| stopped.load(Ordering::Acquire)) {
+                if let Some(s) = Search::run(&*host, side, playing, &|| stopped.load(Ordering::Acquire)) {
                     // The session takes it, or ends it with the search
                     let _ = tell.send(s);
                 }
@@ -173,7 +178,12 @@ impl Search {
         Search { stop, started, thread }
     }
 
-    fn run(host: &dyn HearingAidHost, side: PairSide, stopped: &dyn Fn() -> bool) -> Option<Started> {
+    fn run(
+        host: &dyn HearingAidHost,
+        side: PairSide,
+        playing: Option<asha_pairs::Side>,
+        stopped: &dyn Fn() -> bool,
+    ) -> Option<Started> {
         let mut pause = SEARCH_PAUSE;
         let mut failures = 0u32;
         while !stopped() {
@@ -183,6 +193,7 @@ impl Search {
                         host.le_disconnect(aid.device);
                         return Err("it is not the other side of the pair".into());
                     }
+                    crate::asha::keep_pair(&aid, playing);
                     Started::start(host, aid, current_volume(host))
                 });
                 match started {
@@ -224,7 +235,15 @@ impl Search {
 /// advertise; None when it does not show up in time (or `stopped`)
 fn connect_partner(host: &dyn HearingAidHost, aid: &HearingAid, stopped: &dyn Fn() -> bool) -> Option<HearingAid> {
     let side = aid.other_side();
-    let Some(address) = side.find(host, PARTNER_SCAN, stopped) else {
+    let scan = match crate::asha::connect_known_partner(host, aid) {
+        Known::Connected(other) => return Some(*other),
+        Known::NoAnswer => KNOWN_PARTNER_SCAN,
+        Known::No => PARTNER_SCAN,
+    };
+    if stopped() {
+        return None;
+    }
+    let Some(address) = side.find(host, scan, stopped) else {
         tracing::info!("ASHA: the other side of the pair was not found, playing to one");
         return None;
     };
@@ -255,7 +274,10 @@ fn set_up(host: &Arc<dyn Host>, req: &StreamRequest, stopped: &dyn Fn() -> bool)
     let mut aids = vec![first];
     if aids[0].binaural && other.is_none() && !stopped() {
         match connect_partner(&**host, &aids[0], stopped) {
-            Some(other) => aids.push(other),
+            Some(other) => {
+                crate::asha::keep_pair(&other, aids[0].identity);
+                aids.push(other);
+            }
             None => missing = Some(aids[0].other_side()),
         }
     }
@@ -418,7 +440,10 @@ pub(crate) fn run(inner: &Arc<Inner>, mut req: StreamRequest) {
             let wanted = p.missing.filter(|_| inner.reconnects(req.device));
             match (wanted, search.take()) {
                 (Some(_), Some(running)) => search = Some(running),
-                (Some(side), None) => search = Some(Search::start(&host, side)),
+                (Some(side), None) => {
+                    let playing = p.stream.aids().next().and_then(|a| a.identity);
+                    search = Some(Search::start(&host, side, playing));
+                }
                 (None, Some(done)) => done.end(&*host),
                 (None, None) => {}
             }

@@ -211,6 +211,22 @@ Fallbacks:
 - If the interval does not reach 20 ms within 3 seconds, BlueCaster
   logs a warning and starts anyway.
 
+### Remembering the pair
+
+Once both hearing aids of a pair are connected, BlueCaster saves the pair in
+`pairing\hearing_aid_pairs.txt`: the full HiSyncId and the address each
+hearing aid is bonded with. The file format is described in
+`crates/stack/bt-store/src/asha_pairs.rs`.
+
+The next time, BlueCaster connects the other side without a search:
+
+- A hearing aid with a fixed address is connected directly.
+- A hearing aid with private addresses is recognized in a scan by its bond.
+- If the hearing aid doesn't answer within 2 seconds, BlueCaster searches for
+  it by side and HiSyncId for another 2 seconds.
+
+Removing one of the hearing aids from BlueCaster also removes the pair.
+
 ### When one of a pair disconnects
 
 1. BlueCaster tells the remaining hearing aid that the other side is gone
@@ -271,7 +287,7 @@ keep up, BlueCaster drops the oldest SDU, so the sound never falls behind.
 target/release/bluecaster-emu-test "asha/*"
 ```
 
-This runs 13 cases against emulated hearing aids
+This runs 16 cases against emulated hearing aids
 (`tools/bluecaster-emu-hearing-aid`). The [test runner note](emu-test-dev.md)
 explains how to build the programs. The cases are:
 
@@ -281,7 +297,8 @@ explains how to build the programs. The cases are:
 - a pair in which the right one disconnects during playback and returns after
   3 seconds
 - the same with private addresses: the hearing aid returns with a new one
-- a pair connected a second time with only the other hearing aid nearby
+- a pair connected a second time: with fixed addresses, with private ones, and
+  with only one of the two nearby (two cases)
 - a single hearing aid
 - a hearing aid alongside an A2DP sink
 - a hearing aid that drops its first link (0x3E)
@@ -308,8 +325,6 @@ while it was alone.
 
 - **Testing with real hearing aids.** Expect differences in pairing, private
   addresses and connection parameters.
-- **Remembering the pair.** BlueCaster searches for the other side at every
-  connection.
 - **Bimodal volume.** The hearing aid's volume is a setting on the device's
   card. The volume slider and Windows Volume Sync still change only the A2DP
   device's volume.

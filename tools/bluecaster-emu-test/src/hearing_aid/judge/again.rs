@@ -16,20 +16,23 @@ fn played(aids: &str, side: &str, other: u8) -> Option<u32> {
 }
 
 pub fn judge(case: &HearingAidCase, left: &Left, failures: &mut Vec<String>) -> String {
-    let left_on = case.behavior != Behavior::LeftOffThen;
+    let (left_on, right_on) = (case.behavior != Behavior::LeftOffThen, case.behavior != Behavior::RightOffThen);
     let mut says = |line: &str| {
         if !left.second.contains(line) {
             failures.push(format!("second run: BlueCaster did not say \"{line}\""));
         }
     };
-    if left_on {
-        says("[Streaming] Connected");
+    if left_on && right_on {
+        says("the other side of the pair connected without a search");
+    } else if left_on {
+        says("the other side of the pair did not answer");
+        says("[Streaming] Connected: one hearing aid");
     } else {
         says("the saved hearing aid is not there, connecting the other one of its pair");
         says("[Streaming] Connected: one hearing aid");
     }
     let mut details = Vec::new();
-    for (side, on, other) in [(LEFT_EAR.side, left_on, 0), (RIGHT_EAR.side, true, u8::from(left_on))] {
+    for (side, on, other) in [(LEFT_EAR.side, left_on, 0), (RIGHT_EAR.side, right_on, u8::from(left_on))] {
         let least = PER_SECOND * (PAIR_AGAIN_SECONDS - 1);
         match played(&left.aids, side, other) {
             Some(frames) if on && frames >= least => details.push(format!("{side} {frames}")),

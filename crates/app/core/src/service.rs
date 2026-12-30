@@ -4289,6 +4289,7 @@ impl Service {
                 }
                 bt_store::le_sets::forget(&pairing, addr);
             }
+            bt_store::asha_pairs::forget(&crate::paths::pairing_dir(dir), addr);
             return;
         }
         // A running stack holds the keys in memory and writes them in full

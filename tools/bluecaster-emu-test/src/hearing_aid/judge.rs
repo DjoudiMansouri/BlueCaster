@@ -206,7 +206,9 @@ fn judge_links(case: &HearingAidCase, left: &Left, failures: &mut Vec<String>) {
     };
     let again = "the link failed to be established (try 1), looking for the hearing aid again";
     says(case.behavior.drops_first(), again, "look for the hearing aid again after the dropped link");
-    says(case.behavior.private(), "found by its HiSyncId", "find the hearing aid by its HiSyncId");
+    // One that keeps its address is found by that
+    let moves = case.behavior.private() && case.behavior != Behavior::Private;
+    says(moves, "found by its HiSyncId", "find the hearing aid by its HiSyncId");
     says(case.behavior.private(), "paired and bonded (identity key received", "say that it got the identity key");
     let gone = "no answer where it was seen (try 1), looking for the hearing aid again";
     says(case.behavior == Behavior::LateNewAddress, gone, "look for the hearing aid again after no answer");

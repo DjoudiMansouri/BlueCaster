@@ -13,6 +13,15 @@ pub const CASES: &[(&str, HearingAidCase)] = &[
         "asha-pair-returns-new-address",
         HearingAidCase { layout: Layout::Pair, behavior: Behavior::ReturnsPrivately, ..LEFT },
     ),
+    ("asha-pair-again", HearingAidCase { layout: Layout::Pair, again: true, ..LEFT }),
+    (
+        "asha-pair-again-private",
+        HearingAidCase { layout: Layout::Pair, behavior: Behavior::Private, again: true, ..LEFT },
+    ),
+    (
+        "asha-pair-again-right-off",
+        HearingAidCase { layout: Layout::Pair, behavior: Behavior::RightOffThen, again: true, ..LEFT },
+    ),
     (
         "asha-pair-again-left-off",
         HearingAidCase { layout: Layout::Pair, behavior: Behavior::LeftOffThen, again: true, ..LEFT },

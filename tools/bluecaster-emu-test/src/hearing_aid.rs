@@ -65,6 +65,10 @@ pub enum Behavior {
     /// The left one of a pair, the one BlueCaster is given, is off in the
     /// second run
     LeftOffThen,
+    /// The right one is
+    RightOffThen,
+    /// Private addresses, for a pair that connects twice
+    Private,
 }
 
 impl Behavior {
@@ -79,6 +83,7 @@ impl Behavior {
                 | Behavior::NewAddress
                 | Behavior::LateNewAddress
                 | Behavior::ReturnsPrivately
+                | Behavior::Private
         )
     }
 
@@ -210,7 +215,12 @@ impl HearingAidCase {
         if self.behavior.returns() && ear.side == RIGHT_EAR.side {
             args.extend(["--leave-after", LEAVES_AFTER, "--away", STAYS_AWAY]);
         }
-        if self.behavior == Behavior::LeftOffThen && ear.side == LEFT_EAR.side {
+        let off_then = match self.behavior {
+            Behavior::LeftOffThen => Some(LEFT_EAR.side),
+            Behavior::RightOffThen => Some(RIGHT_EAR.side),
+            _ => None,
+        };
+        if off_then == Some(ear.side) {
             args.push("--off-after-stop");
         }
         if self.behavior == Behavior::NewAddress {

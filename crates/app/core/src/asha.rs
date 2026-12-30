@@ -19,6 +19,7 @@ use audio_capture::{Format, Running};
 use bt_api::{
     AshaLink, GattClient, HearingAidAdvert, HearingAidHost, Host, LeAddr, LeDeviceId, LeLinkParams, LeScanResult,
 };
+use bt_store::asha_pairs;
 use media_queue::LinkStats;
 use pipeline::CaptureInput;
 pub use pipeline::asha::MAX_DELAY_MS;
@@ -28,6 +29,9 @@ use crate::capture_path::{CapturePath, Overrides, encode};
 use crate::stream::SourceRequest;
 
 const FIND_TIMEOUT: Duration = Duration::from_secs(8);
+/// The other one of a known pair is tried where it is known to be for this
+/// long, before it is searched for
+const PARTNER_TIMEOUT: Duration = Duration::from_secs(2);
 /// The saved one of a pair is looked for this long before the other one is
 /// taken in its place
 const FIND_SAVED: Duration = Duration::from_secs(4);
@@ -90,6 +94,9 @@ pub struct HearingAid {
     pub right: bool,
     /// One of a pair
     pub binaural: bool,
+    /// The address it is bonded with and whether it advertises with private
+    /// ones. None: there is only a private one, no address to keep.
+    pub identity: Option<asha_pairs::Side>,
     /// The same on both sides of a pair
     pub hi_sync_id: [u8; 8],
     /// How long the hearing aid takes to play what it got
@@ -213,6 +220,64 @@ fn which_side(results: &[LeScanResult], address: [u8; 6], saved: HearingAidAdver
     connectable().find(|r| r.hearing_aid == Some(other)).map(|r| Side::Other(r.addr.addr))
 }
 
+/// What [`connect_known_partner`] came to
+pub enum Known {
+    Connected(Box<HearingAid>),
+    NoAnswer,
+    /// The pair did not play yet
+    No,
+}
+
+/// Connects the other one of `aid`'s pair without a search, where it is known
+/// from an earlier stream
+pub fn connect_known_partner(host: &dyn HearingAidHost, aid: &HearingAid) -> Known {
+    let Some(pair) = pairing_dir().and_then(|dir| asha_pairs::load(&dir, aid.hi_sync_id)) else { return Known::No };
+    let side = aid.other_side();
+    let known = if side.right { pair.right } else { pair.left };
+    // The bond resolves its private address, in a scan only
+    let addr = if known.private {
+        host.le_find_hearing_aid(known.addr.addr, Some(side.advert()), PARTNER_TIMEOUT).map(|r| r.addr)
+    } else {
+        Some(known.addr)
+    };
+    let connected = addr.ok_or("not found".to_string()).and_then(|addr| {
+        let device = host
+            .le_connect_hearing_aid(addr, "", PARTNER_TIMEOUT, CONNECT_TIMEOUT, HEARING_AID_LINK)
+            .map_err(|(e, _)| e)?;
+        set_up_connected(host, device, known.addr, addr)
+    });
+    match connected {
+        Ok(other) if side.is(&other) => {
+            tracing::info!("ASHA: the other side of the pair connected without a search");
+            Known::Connected(Box::new(other))
+        }
+        Ok(other) => {
+            tracing::warn!("ASHA: the known hearing aid is not the other side of the pair any more");
+            host.le_disconnect(other.device);
+            Known::NoAnswer
+        }
+        Err(e) => {
+            tracing::info!("ASHA: the other side of the pair did not answer ({e}), looking for it");
+            Known::NoAnswer
+        }
+    }
+}
+
+/// Keeps the pair of a hearing aid that connected and the other one, bonded
+/// as `other`, for the next time. It waits for the disk.
+pub fn keep_pair(aid: &HearingAid, other: Option<asha_pairs::Side>) {
+    if let (Some(dir), Some(pair)) = (pairing_dir(), pair_of(aid, other)) {
+        asha_pairs::keep(&dir, pair);
+    }
+}
+
+/// None: one of them has no address that lasts
+fn pair_of(aid: &HearingAid, other: Option<asha_pairs::Side>) -> Option<asha_pairs::Pair> {
+    let (own, other) = (aid.identity?, other?);
+    let (left, right) = if aid.right { (other, own) } else { (own, other) };
+    Some(asha_pairs::Pair { hi_sync_id: aid.hi_sync_id, left, right })
+}
+
 /// ReadOnlyProperties: (right, binaural, HiSyncId, render delay, G.722)
 fn parse_properties(v: &[u8]) -> Option<(bool, bool, [u8; 8], u16, bool)> {
     if v.len() < 17 {
@@ -257,6 +322,12 @@ pub fn load_known(path: &std::path::Path) {
         .map(|t| t.lines().filter_map(parse_volume).collect())
         .unwrap_or_default();
     *VOLUMES.lock().unwrap_or_else(|e| e.into_inner()) = volumes;
+}
+
+/// The folder of [`KNOWN_FILE`]
+fn pairing_dir() -> Option<std::path::PathBuf> {
+    let path = KNOWN_PATH.lock().unwrap_or_else(|e| e.into_inner());
+    path.as_ref().and_then(|p| p.parent()).map(Into::into)
 }
 
 /// The volume each hearing aid played at last (by the address it is saved
@@ -523,8 +594,14 @@ fn set_up_connected(
     remember(addr, advert);
     // Also after a restart (the address a saved hearing aid is saved with)
     remember_known(requested, advert);
+    let identity = host
+        .le_devices()
+        .into_iter()
+        .find(|d| d.id == device && !is_resolvable_private(d.addr))
+        .map(|d| asha_pairs::Side { addr: d.addr, private: is_resolvable_private(addr) });
     Ok(HearingAid {
         device,
+        identity,
         right,
         binaural,
         hi_sync_id,
@@ -1196,6 +1273,7 @@ mod tests {
             right,
             binaural: true,
             hi_sync_id: [0; 8],
+            identity: None,
             render_delay_ms: 0,
             psm: 0x80,
             control: 1,
@@ -1243,6 +1321,17 @@ mod tests {
         // By its address, or by what it advertises at another one
         assert_eq!(which(&[other.clone(), at(1, None)]), Some(Side::Saved));
         assert_eq!(which(&[other, at(7, Some(saved))]), Some(Side::Saved));
+    }
+
+    #[test]
+    fn a_pair_is_kept_with_the_addresses_of_its_bonds() {
+        let at = |last: u8| asha_pairs::Side { addr: LeAddr { addr: [last; 6], addr_type: 0 }, private: last == 2 };
+        let (left, right) = (aid(false), HearingAid { identity: Some(at(2)), ..aid(true) });
+        let pair = asha_pairs::Pair { hi_sync_id: [0; 8], left: at(1), right: at(2) };
+        assert_eq!(pair_of(&right, Some(at(1))), Some(pair));
+        assert_eq!(pair_of(&HearingAid { identity: Some(at(1)), ..aid(false) }, Some(at(2))), Some(pair));
+        assert_eq!(pair_of(&right, None), None);
+        assert_eq!(pair_of(&left, Some(at(2))), None);
     }
 
     #[test]
