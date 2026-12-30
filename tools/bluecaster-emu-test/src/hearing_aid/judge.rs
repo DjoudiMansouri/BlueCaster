@@ -2,7 +2,7 @@
 
 mod pair;
 
-use super::{BESIDE_SECONDS, Behavior, Ear, HearingAidCase, Left, USUAL_VOLUME, VOLUME};
+use super::{BESIDE_SECONDS, Behavior, Change, Ear, HearingAidCase, Left, USUAL_VOLUME, VOLUME};
 use crate::pklg::{self, COMMAND};
 use crate::stage::Outcome;
 use crate::{g722, regex};
@@ -18,6 +18,8 @@ const RATE: f64 = 16000.0;
 const PER_SECOND: u32 = 50;
 /// Bytes of G.722 in a second
 const SECOND: usize = 8000;
+/// No sample of silence is above this: G.722 is never quite silent
+const SILENT: u16 = 100;
 /// SBC packets in a second, at least
 const SBC_PER_SECOND: u32 = 80;
 
@@ -134,6 +136,9 @@ fn judge_ear(
     if case.volume && !case.beside() && !log.contains(&format!("asha: {side} volume {VOLUME}\n")) {
         failures.push(format!("{side}: the volume {VOLUME} was not set"));
     }
+    if case.change == Change::Volume && !log.contains(&format!("asha: {side} volume 0\n")) {
+        failures.push(format!("{side}: the volume slider did not reach it"));
+    }
     if case.again && !starts.get(1).is_some_and(|(_, [got])| got.contains(&format!(" volume={VOLUME} "))) {
         failures.push(format!("{side}: the second run did not start at {VOLUME}"));
     }
@@ -160,8 +165,14 @@ fn judge_ear(
     if lost != 0 || bad != 0 {
         failures.push(format!("{side}: {lost} SDUs lost, {bad} of another size"));
     }
-    // A second of it, after the first
-    let samples = g722::decode(audio.get(SECOND..2 * SECOND).unwrap_or_default());
+    // A second of it, after the first, or the last one when another source
+    // was chosen by then
+    let second = |n: usize| g722::decode(audio.get(n * SECOND..(n + 1) * SECOND).unwrap_or_default());
+    let last = (audio.len() / SECOND).saturating_sub(1);
+    let samples = second(if case.change == Change::Source { last } else { 1 });
+    if case.change == Change::Source && second(1).iter().any(|s| s.unsigned_abs() > SILENT) {
+        failures.push(format!("{side}: not silent before the test tone was chosen"));
+    }
     let of = |tones: &[f64]| tones.iter().map(|&hz| (hz, share(&samples, hz))).collect::<Vec<_>>();
     let (heard, silent) = (of(ear.heard), of(ear.silent));
     let least = 0.9 / heard.len() as f64 - 0.1;
@@ -239,10 +250,9 @@ fn judge_headphones(text: &str, failures: &mut Vec<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hearing_aid::Layout;
+    use crate::hearing_aid::LEFT_ALONE;
 
-    const CASE: HearingAidCase =
-        HearingAidCase { layout: Layout::Left, behavior: Behavior::Usual, volume: false, again: false };
+    const CASE: HearingAidCase = LEFT_ALONE;
     const AIDS: &str = "asha: left status 2 16\nasha: left start codec=1 type=0 volume=-20 other=0\n\
                         asha: left stop frames=300 lost=0 bad=0\n";
 
@@ -286,6 +296,10 @@ mod tests {
             let failures = judged(left(&AIDS.replace(from, to), SENT, capture(16)));
             assert!(failures.len() == 2 && failures[0].starts_with(why), "{from}: {failures:?}");
         }
+        let slider = HearingAidCase { change: Change::Volume, ..CASE };
+        let slid = |aids: &str| judge(&slider, &left(aids, SENT, capture(16))).failures;
+        assert_eq!(slid(AIDS), ["left: the volume slider did not reach it", NO_TONE]);
+        assert_eq!(slid(&format!("{AIDS}asha: left volume 0\n")), [NO_TONE]);
         let dropped = format!("{AIDS}asha: left link dropped interval=16\n");
         assert!(judged(left(&dropped, SENT, capture(16)))[1].starts_with("links dropped"));
         assert!(judged(left(AIDS, SENT, capture(24)))[1].starts_with("LE connections not started at 20 ms"));

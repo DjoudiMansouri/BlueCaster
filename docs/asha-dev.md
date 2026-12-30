@@ -119,6 +119,8 @@ at a time.
 |:--|:--|
 | `--asha-volume <n>` | sets the hearing aid volume, from -128 (muted) to 0. Without this option, the hearing aids start at their last volume (-20 the first time). Can't be used with `-d`. |
 | `--asha-delay <ms>` | delays the hearing aids by 0 to 500 ms |
+| `--volume-at <s>:<level>` | sets the volume (0 to 127) after `<s>` seconds, as the volume slider does |
+| `--source-at <s>:<source>` | switches to another source after `<s>` seconds: `tone`, `loopback`, `app` (the one of `--app`) or `bluetooth` |
 | `--test-tone` | plays 1 kHz on the left and 1.5 kHz on the right instead of system audio |
 
 The first connection pairs the hearing aid with BlueCaster. A hearing aid
@@ -266,11 +268,13 @@ keep up, BlueCaster drops the oldest SDU, so the sound never falls behind.
 target/release/bluecaster-emu-test "asha/*"
 ```
 
-This runs ten cases against emulated hearing aids
+This runs 12 cases against emulated hearing aids
 (`tools/bluecaster-emu-hearing-aid`). The [test runner note](emu-test-dev.md)
 explains how to build the programs. The cases are:
 
 - a pair
+- a pair whose volume slider moves during playback
+- a pair for which another source is chosen during playback
 - a pair in which the right one disconnects during playback and returns after
   3 seconds
 - the same with private addresses: the hearing aid returns with a new one

@@ -797,7 +797,7 @@ impl AshaAudioPath {
     }
 
     /// Producer first, then the encode thread
-    pub fn stop(mut self) {
+    pub fn stop(&mut self) {
         self.0.stop();
     }
 }

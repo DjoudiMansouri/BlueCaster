@@ -57,10 +57,59 @@ struct Playing {
     audio: AshaAudioPath,
     /// One of a pair plays alone: this side was not found, or went away
     missing: Option<PairSide>,
-    _default: DefaultDeviceGuard,
+    default: DefaultDeviceGuard,
 }
 
 impl Playing {
+    /// Another source: only the capture changes, the hearing aids play on.
+    /// False: it cannot be captured, and `now` plays again. Err: neither
+    /// can.
+    fn change_source(&mut self, host: &dyn Host, now: &SourceRequest, next: &SourceRequest) -> Result<bool, Msg> {
+        tracing::info!("ASHA: source {now} -> {next}");
+        // Stopped first: a driver's endpoints may not capture side by side
+        self.audio.stop();
+        self.default.follow(next);
+        let start = |source| AshaAudioPath::start(source, &self.stream, host.stats().clone());
+        let changed = match start(next) {
+            Ok(audio) => {
+                self.audio = audio;
+                return Ok(true);
+            }
+            Err(e) => e,
+        };
+        tracing::error!("ASHA: audio capture of the new source: {changed}");
+        self.default.follow(now);
+        self.audio = start(now).map_err(|e| {
+            tracing::error!("ASHA: audio capture of the old source again: {e}");
+            Msg::new("error.wasapi_init")
+        })?;
+        Ok(false)
+    }
+
+    /// What the window shows of the stream of `source`
+    fn info(&self, source: &SourceRequest) -> StreamInfo {
+        let aids = self.stream.aids().count() as u32;
+        let format = self.audio.format();
+        StreamInfo {
+            codec: CODEC_NAME.into(),
+            bitrate_kbps: 64 * aids,
+            sample_rate: pipeline::asha::ASHA_RATE,
+            channels: aids,
+            bits: 0,
+            source_sample_rate: format.sample_rate,
+            source_channels: u32::from(format.channels),
+            source_bits: (format.sample_format.bytes_per_sample() * 8) as u32,
+            requested_codec: None,
+            requested_in_use: false,
+            abr: false,
+            bitrate_capped: false,
+            hi_res_set: false,
+            low_latency: false,
+            source: source.info(),
+            details: None,
+        }
+    }
+
     /// One of the pair went away: the other one plays on. False: nothing
     /// changed.
     fn drop_gone(&mut self, host: &dyn Host, muted: bool) -> bool {
@@ -221,7 +270,7 @@ fn set_up(host: &Arc<dyn Host>, req: &StreamRequest, stopped: &dyn Fn() -> bool)
         None => DefaultDeviceGuard(None),
     };
     match AshaAudioPath::start(&req.source, &stream, host.stats().clone()) {
-        Ok(audio) => Ok(Playing { stream, audio, missing, _default: default }),
+        Ok(audio) => Ok(Playing { stream, audio, missing, default }),
         Err(e) => {
             tracing::error!("ASHA: audio capture: {e}");
             host.asha_volume_targets(Vec::new(), 0);
@@ -233,7 +282,7 @@ fn set_up(host: &Arc<dyn Host>, req: &StreamRequest, stopped: &dyn Fn() -> bool)
 
 /// Ends what plays: the capture, the hearing aids, their links
 fn tear_down(host: &Arc<dyn Host>, playing: Playing) {
-    let Playing { stream, audio, .. } = playing;
+    let Playing { stream, mut audio, .. } = playing;
     audio.stop();
     host.asha_volume_targets(Vec::new(), 0);
     tracing::info!("ASHA: {}", stream.stats_line());
@@ -244,7 +293,7 @@ fn tear_down(host: &Arc<dyn Host>, playing: Playing) {
 /// The session thread for `req` (`req.asha` says the hearing aids are the
 /// device). Returns when stopped or on an error (state reported), as
 /// `stream::run` does.
-pub(crate) fn run(inner: &Arc<Inner>, req: StreamRequest) {
+pub(crate) fn run(inner: &Arc<Inner>, mut req: StreamRequest) {
     tracing::info!("hearing aid stream ({})", crate::diag::quoted(&req.device_name));
     let stopped = || inner.stop_requested();
     let ready = || inner.notify(StreamState::Idle, Msg::new("status.ready"));
@@ -278,41 +327,24 @@ pub(crate) fn run(inner: &Arc<Inner>, req: StreamRequest) {
             return if stopped() { ready() } else { inner.notify(StreamState::Error, m) };
         }
     };
-    let report = |p: &Playing| {
-        let aids = p.stream.aids().count() as u32;
+    let report = |p: &Playing, source: &SourceRequest| {
         inner.notify(
             StreamState::Streaming,
             Msg::new(if p.missing.is_some() { "status.hearing_aid_one" } else { "status.connected" }),
         );
-        let format = p.audio.format();
-        inner.stream_info(StreamInfo {
-            codec: CODEC_NAME.into(),
-            bitrate_kbps: 64 * aids,
-            sample_rate: pipeline::asha::ASHA_RATE,
-            channels: aids,
-            bits: 0,
-            source_sample_rate: format.sample_rate,
-            source_channels: u32::from(format.channels),
-            source_bits: (format.sample_format.bytes_per_sample() * 8) as u32,
-            requested_codec: None,
-            requested_in_use: false,
-            abr: false,
-            bitrate_capped: false,
-            hi_res_set: false,
-            low_latency: false,
-            source: req.source.info(),
-            details: None,
-        });
+        inner.stream_info(p.info(source));
     };
     if let Some(p) = &playing {
-        report(p);
+        report(p, &req.source);
     }
     inner.save_le_device(&bt_api::addr_str(&req.device), &req.device_name);
 
-    let sync_volume = req.source != SourceRequest::TestTone && req.volume_sync != VolumeSync::Off;
-    let mut volume = crate::volume_sync::EndpointChoice::for_stream(&req.volume_sync, &req.source)
-        .map(crate::volume_sync::VolumeSyncer::new);
-    let mutes_output = req.mutes_output(&req.source);
+    let sync_volume = req.volume_sync != VolumeSync::Off;
+    // None where the source has no volume to follow
+    let choice = |source: &SourceRequest| crate::volume_sync::EndpointChoice::for_stream(&req.volume_sync, source);
+    let mut volume_choice = choice(&req.source);
+    let mut volume = volume_choice.clone().map(crate::volume_sync::VolumeSyncer::new);
+    let mut mutes_output = req.mutes_output(&req.source);
     let mut output_mute = OutputMute::new();
     let mut shown_volume = None;
     // The hearing aids are muted for Windows' mute
@@ -326,6 +358,32 @@ pub(crate) fn run(inner: &Arc<Inner>, req: StreamRequest) {
         inner.wait_tick(Duration::from_millis(200));
         if stopped() {
             break;
+        }
+        if let Some(p) = playing.as_mut()
+            && let Some(next) = inner.take_source_change()
+        {
+            match p.change_source(&*host, &req.source, &next) {
+                Ok(true) => {
+                    let choice = choice(&next);
+                    if choice != volume_choice {
+                        if let Some(mut v) = volume.take() {
+                            v.stop();
+                        }
+                        volume = choice.clone().map(crate::volume_sync::VolumeSyncer::new);
+                        volume_choice = choice;
+                    }
+                    mutes_output = req.mutes_output(&next);
+                    inner.stream_info(p.info(&next));
+                    req.source = next;
+                }
+                // The request says the new source: back to this one
+                Ok(false) => inner.keep_source(req.source.clone()),
+                Err(m) => {
+                    inner.notify(StreamState::Error, m);
+                    reported = true;
+                    break;
+                }
+            }
         }
         if let Some(v) = volume.as_mut() {
             v.tick(sync_volume, &crate::volume_sync::LeHeadphones(&*host));
@@ -347,11 +405,11 @@ pub(crate) fn run(inner: &Arc<Inner>, req: StreamRequest) {
         }
         if let Some(p) = playing.as_mut().filter(|p| !p.stream.ended() && !p.audio.ended()) {
             if p.drop_gone(&*host, muted) {
-                report(p);
+                report(p, &req.source);
             }
             if let Some(joining) = search.as_ref().and_then(Search::started) {
                 p.join(&*host, joining, muted);
-                report(p);
+                report(p, &req.source);
             }
             let wanted = p.missing.filter(|_| inner.reconnects(req.device));
             match (wanted, search.take()) {
@@ -405,7 +463,7 @@ pub(crate) fn run(inner: &Arc<Inner>, req: StreamRequest) {
                 shown_volume = None;
                 // A new stream starts unmuted
                 muted = false;
-                report(&p);
+                report(&p, &req.source);
                 playing = Some(p);
             }
             None => {

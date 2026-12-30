@@ -83,6 +83,19 @@ impl Behavior {
     }
 }
 
+/// What the user does while the hearing aids play, [`CHANGE_AT`] seconds
+/// after the stream started
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Nothing,
+    /// Moves the volume slider to its end
+    Volume,
+    /// Chooses the test tone in place of a source that is silent
+    Source,
+}
+
+const CHANGE_AT: u32 = 3;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HearingAidCase {
     pub layout: Layout,
@@ -92,7 +105,17 @@ pub struct HearingAidCase {
     /// It runs a second time without a volume: the hearing aid starts at the
     /// one from before
     pub again: bool,
+    pub change: Change,
 }
+
+/// One hearing aid that plays
+pub const LEFT_ALONE: HearingAidCase = HearingAidCase {
+    layout: Layout::Left,
+    behavior: Behavior::Usual,
+    volume: false,
+    again: false,
+    change: Change::Nothing,
+};
 
 /// One ear: the frequencies (Hz) it hears, and those it must not hear
 struct Ear {
@@ -152,6 +175,13 @@ impl HearingAidCase {
         }
         if self.behavior.private() {
             args.extend(["--scan", "3"]);
+        }
+        let (loudest, tone) = (format!("{CHANGE_AT}:127"), format!("{CHANGE_AT}:tone"));
+        match self.change {
+            Change::Nothing => {}
+            Change::Volume => args.extend(["--volume-at", &loudest]),
+            // Nothing plays to the PC over Bluetooth
+            Change::Source => args.extend(["-m", "bluetooth", "--source-at", &tone]),
         }
         args.into_iter().map(String::from).collect()
     }

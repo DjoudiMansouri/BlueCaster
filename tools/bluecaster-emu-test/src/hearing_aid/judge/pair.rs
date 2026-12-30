@@ -102,12 +102,11 @@ pub fn judge(case: &HearingAidCase, left: &Left) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{Behavior, Layout};
+    use super::super::super::{Behavior, LEFT_ALONE, Layout};
     use super::super::tests::capture;
     use super::*;
 
-    const CASE: HearingAidCase =
-        HearingAidCase { layout: Layout::Pair, behavior: Behavior::Returns, volume: false, again: false };
+    const CASE: HearingAidCase = HearingAidCase { layout: Layout::Pair, behavior: Behavior::Returns, ..LEFT_ALONE };
     const AIDS: &str = "\
 asha: left start codec=1 type=0 volume=-20 other=0
 asha: left status 1

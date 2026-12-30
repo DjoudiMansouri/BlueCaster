@@ -2,13 +2,12 @@
 
 use super::{Needs, Suite};
 use crate::case::{Case, Steps};
-use crate::hearing_aid::{Behavior, HearingAidCase, Layout};
-
-const LEFT: HearingAidCase =
-    HearingAidCase { layout: Layout::Left, behavior: Behavior::Usual, volume: false, again: false };
+use crate::hearing_aid::{Behavior, Change, HearingAidCase, LEFT_ALONE as LEFT, Layout};
 
 pub const CASES: &[(&str, HearingAidCase)] = &[
     ("asha-pair", HearingAidCase { layout: Layout::Pair, ..LEFT }),
+    ("asha-pair-slider", HearingAidCase { layout: Layout::Pair, change: Change::Volume, ..LEFT }),
+    ("asha-pair-source", HearingAidCase { layout: Layout::Pair, change: Change::Source, ..LEFT }),
     ("asha-pair-returns", HearingAidCase { layout: Layout::Pair, behavior: Behavior::Returns, ..LEFT }),
     (
         "asha-pair-returns-new-address",
