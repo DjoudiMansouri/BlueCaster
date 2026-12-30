@@ -2324,6 +2324,12 @@ impl Inner {
         self.auto_reconnect() && self.auto_connects(addr)
     }
 
+    /// Reset a stuck LE Audio device over classic Bluetooth, then retry LE
+    /// ([`Settings::relinks_via_classic`], developer mode)
+    pub fn relink_via_classic(&self) -> bool {
+        self.settings.lock().unwrap_or_else(|e| e.into_inner()).relinks_via_classic()
+    }
+
     /// The pages for headphones out of range ([`Settings::away_reconnect`])
     pub fn away_reconnect(&self) -> crate::settings::AwayReconnect {
         self.settings.lock().unwrap_or_else(|e| e.into_inner()).away_reconnect()
@@ -5869,6 +5875,12 @@ mod tests {
             summary: String::new(),
             presentation_delay_us: 13_000,
             codec_delay_us: 0,
+            mic_preset: String::new(),
+            mic_frame_us: 0,
+            mic_octets: 0,
+            rate_hz: 0,
+            transport_ms: 0,
+            mic_rate_hz: 0,
         };
         let le = crate::le_request::LeRequest { preferred_preset: Some("game_48".into()), ..Default::default() };
         *s.last_request.lock().unwrap() = Some(StreamRequest { le: Some(le.clone()), ..request() });
@@ -5918,6 +5930,12 @@ mod tests {
             summary: String::new(),
             presentation_delay_us: 40_000,
             codec_delay_us: 12_500,
+            mic_preset: String::new(),
+            mic_frame_us: 0,
+            mic_octets: 0,
+            rate_hz: 0,
+            transport_ms: 0,
+            mic_rate_hz: 0,
         };
         // No session
         *s.last_request.lock().unwrap() = Some(StreamRequest { le: Some(mic.clone()), ..request() });

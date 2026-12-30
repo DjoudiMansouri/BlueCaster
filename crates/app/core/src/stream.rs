@@ -95,6 +95,11 @@ pub struct StreamRequest {
     /// the best both sides have. One the headphones lack falls back to the
     /// next lower one.
     pub voice_codec: Option<voice_link::VoiceCodec>,
+    /// Present a virtual active call on the voice link so the headset enters
+    /// call mode and plays the SCO downlink (the codec tester's voice test,
+    /// which checks that the forced call codec is heard). Normal headset-mic
+    /// use leaves it false.
+    pub voice_as_call: bool,
     /// What is done to the microphone (the profile's `mic_processing`);
     /// [`crate::Service::set_mic_processing`] changes it while streaming
     pub mic_processing: ipc::MicProcessing,
@@ -3515,6 +3520,7 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
     }
     // Headset mode (developer mode): the voice link instead of A2DP
     let mut headset = crate::voice::HeadsetMode::new(req.headset_mic, req.mic_output.clone(), req.voice_codec)
+        .with_call(req.voice_as_call)
         .with_waker({
             let inner = Arc::downgrade(inner);
             crate::voice::Waker::new(move || {

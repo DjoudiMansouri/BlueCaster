@@ -1143,6 +1143,10 @@ pub(crate) struct HeadsetMode {
     foreign_logged: bool,
     /// The microphone test wants the voice link ([`crate::mic_test`])
     test: bool,
+    /// Present a virtual active call on the link so the headset enters call
+    /// mode and plays the SCO downlink (the codec tester's voice test); normal
+    /// headset-mic use leaves it false
+    as_call: bool,
     /// Wakes the session when Auto's watcher sees a change
     waker: Option<Waker>,
 }
@@ -1161,6 +1165,7 @@ impl HeadsetMode {
             link: None,
             foreign_logged: false,
             test: false,
+            as_call: false,
             waker: None,
         }
     }
@@ -1168,6 +1173,13 @@ impl HeadsetMode {
     /// Auto's watcher wakes the session through `waker`
     pub(crate) fn with_waker(mut self, waker: Waker) -> HeadsetMode {
         self.waker = Some(waker);
+        self
+    }
+
+    /// Present a virtual active call on the voice link (the codec tester's
+    /// voice test), so the headset plays the forced call codec on its speaker
+    pub(crate) fn with_call(mut self, as_call: bool) -> HeadsetMode {
+        self.as_call = as_call;
         self
     }
 
@@ -1589,7 +1601,7 @@ impl HeadsetMode {
             host.stats().clone(),
             inner.pc_link.remote_mic(),
         );
-        match host.voice_start(tx, rx) {
+        match host.voice_start(tx, rx, self.as_call) {
             Ok(()) => {
                 self.link = Some(link);
                 Ok(())
