@@ -152,7 +152,7 @@ fn main() {
     build.file(patched_run_loop_windows(&btstack));
     // Software P-256 for LE Secure Connections (ENABLE_MICRO_ECC_P256)
     build.file(btstack.join("3rd-party/micro-ecc/uECC.c"));
-    build.file(btstack.join("chipset/bcm/btstack_chipset_bcm.c"));
+    build.file(patched_bcm(&btstack));
     build.file(btstack.join("3rd-party/rijndael/rijndael.c"));
     build.file(csrc.join("shim.c"));
 
@@ -983,6 +983,28 @@ fn patched_realtek(btstack: &Path) -> PathBuf {
     let path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("btstack_chipset_realtek_patched.c");
     std::fs::write(&path, source).unwrap();
     println!("cargo:rerun-if-changed={}", btstack.join("chipset/realtek").join(FILE).display());
+    path
+}
+
+/// chipset/bcm/btstack_chipset_bcm.c closing the PatchRAM file of an upload
+/// that was cut off, written to OUT_DIR under the same name (the log lines
+/// name it). BTstack's init forgot that file, which stayed open, and Windows
+/// neither replaces nor deletes an open one.
+fn patched_bcm(btstack: &Path) -> PathBuf {
+    const FILE: &str = "btstack_chipset_bcm.c";
+    let original = btstack.join("chipset/bcm").join(FILE);
+    let mut source = std::fs::read_to_string(&original).unwrap();
+    source.insert_str(0, "/* BlueCaster: patched by btstack-sys build.rs (patched_bcm) */\n");
+    let init = "    init_script_offset = 0;\n    hcd_file = NULL;\n";
+    replace_once(
+        &mut source,
+        FILE,
+        init,
+        &format!("    if (hcd_file != NULL) fclose(hcd_file); /* BlueCaster */\n{init}"),
+    );
+    let path = PathBuf::from(env::var("OUT_DIR").unwrap()).join(FILE);
+    std::fs::write(&path, source).unwrap();
+    println!("cargo:rerun-if-changed={}", original.display());
     path
 }
 

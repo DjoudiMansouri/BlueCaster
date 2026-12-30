@@ -1,6 +1,7 @@
 //! A Broadcom chip that gets its PatchRAM (.hcd) through BTstack's driver,
 //! against a scripted chip: the HCI Reset after the upload is sent again when
-//! its answer does not come.
+//! its answer does not come, and an upload that was cut off leaves the file
+//! closed once the next start begins.
 
 use std::path::Path;
 use std::sync::{Mutex, mpsc};
@@ -160,4 +161,11 @@ fn starts(name: &str, behaviours: &[Behaviour]) -> std::io::Result<()> {
 fn the_reset_after_the_upload_is_sent_again() {
     use Behaviour::*;
     starts("reset", &[Usual, ResetLost, ResetLate, Usual]).unwrap();
+}
+
+/// Windows deletes no file the driver still has open
+#[test]
+fn an_upload_cut_off_leaves_the_file_closed_after_the_next_start() {
+    use Behaviour::*;
+    starts("cut-off", &[CutOff, Usual]).unwrap();
 }
