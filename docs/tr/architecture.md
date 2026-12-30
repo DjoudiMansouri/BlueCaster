@@ -758,7 +758,7 @@ Her şey ayarlar klasöründe saklanır: Windows'ta `%APPDATA%\BlueCaster`, Linu
 | `pairing\link_keys.txt` | Bağlantı anahtarları: v1 veya 2.0.x ile eşleştirilmiş kulaklıklar yeniden eşleştirme olmadan bağlanır |
 | `pairing\le_audio_bonds.tlv`, `pairing\le_audio_csip.txt` | LE Audio: LE bağları (GATT sunucusunun kalıcı CCC değerleriyle) ve koordineli kümeler |
 | `pairing\windows_le_keys.txt`, `pairing\replaced_windows_keys.json` | Windows'tan alınan ve bir yığının eklemesini bekleyen LE anahtarları; **Orijinal sürücüyü geri yükle** işleminin değiştirdiği Windows anahtarları |
-| `adapters\adapter_caps.json` | Yığının her bağdaştırıcı hakkında öğrendikleri (LE Audio desteği, adres, HCI sürümü, Windows'taki adı) |
+| `adapters\adapter_caps.json` | Yığının her bağdaştırıcı hakkında öğrendikleri (LE Audio desteği, adres, HCI sürümü, Windows'taki adı; Linux ve macOS'ta ayrıca USB seri numarası) |
 | `adapters\driver\<instance id>.json` | BlueCaster'ın sürücüsünü değiştirdiği her bağdaştırıcının önceki sürücüsü |
 | `firmware\` | Üretici yazılımı dosyaları (`*.bin`, `*.hcd`, `ibt-*`; Intel'in dosyaları linux-firmware düzeninde `firmware\intel\` içinde de bulunur); önceki sürümlerin doğrudan ayarlar klasöründe tuttuğu dosyalar buraya taşınır |
 | `logs\<YYYY-MM-DD>\core.log`, `ui.log`, `driver.log` | Çekirdeğin, pencerenin ve sürücü yardımcı programının günlükleri, gün başına bir klasör (UTC); maskelenmez |

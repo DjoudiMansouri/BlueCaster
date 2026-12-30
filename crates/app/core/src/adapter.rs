@@ -1053,6 +1053,10 @@ struct AdapterCaps {
     /// for the model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     address: Option<String>,
+    /// Under an instance ID that names a port (Linux, macOS): the serial
+    /// number of the adapter there ([`serial_key`])
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    serial: Option<String>,
     /// The HCI version the controller reports (Bluetooth core version)
     /// under a stack of BlueCaster, with the firmware it loaded
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1197,15 +1201,17 @@ impl Known {
 
 /// Remembers the adapter's address. The address an earlier version kept for
 /// the whole model goes: it was the last adapter's a stack ran on, whichever
-/// that was.
-pub fn save_address(dir: &Path, a: Which, address: &str) {
+/// that was. The place the adapter had before, if it is another.
+pub fn save_address(dir: &Path, a: Which, address: &str) -> Option<String> {
     let mut caps = load_caps(dir);
     let (place, address) = (place_key(a.instance_id), address_key(address));
     let before = caps.clone();
     // Plugged in elsewhere before: it is here now
+    let mut from = None;
     for (key, c) in caps.iter_mut() {
         if *key != place && key.contains('\\') && c.address.as_deref() == Some(address.as_str()) {
             *c = AdapterCaps::default();
+            from = Some(key.clone());
         }
     }
     caps.retain(|key, c| !(key.contains('\\') && *c == AdapterCaps::default()));
@@ -1222,10 +1228,96 @@ pub fn save_address(dir: &Path, a: Which, address: &str) {
         model.address = None;
     }
     if caps == before {
-        return;
+        return None;
     }
     tracing::debug!("adapter caps: {} address read, saving adapter_caps.json", a.shown());
     write_caps(dir, &caps);
+    from
+}
+
+/// A serial number as adapter_caps.json has it: in the form of Windows'
+/// instance IDs, whose last part the diagnostics mask
+fn serial_key(d: &UsbDevice, serial: &str) -> String {
+    place_key(&format!(r"USB\VID_{:04X}&PID_{:04X}\{serial}", d.vid, d.pid))
+}
+
+/// A serial number many adapters have: the default a maker left in, like
+/// Realtek's 00E04C000001, or one digit over and over
+fn generic_serial(serial: &str) -> bool {
+    let s = serial.trim().to_ascii_uppercase();
+    s.starts_with("00E04C0000") || s.bytes().all(|b| Some(b) == s.bytes().next())
+}
+
+/// The instance ID of an adapter without its last part: its model
+fn model_of(instance_id: &str) -> &str {
+    instance_id.rsplit_once('\\').map_or("", |(model, _)| model)
+}
+
+/// Where the instance IDs name the port an adapter is on (Linux, macOS):
+/// remembers the serial number of each present one, and finds the `saved`
+/// ones that are on another port now. An adapter is the saved one when it
+/// is of the same model and has the Bluetooth address remembered for the
+/// saved port, and no other present one has. Only with no address
+/// remembered its serial number tells it, unless it is a [`generic_serial`].
+/// (from, to).
+pub fn follow_ports(
+    dir: &Path,
+    saved: &[&str],
+    present: &[Adapter],
+    serials: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut caps = load_caps(dir);
+    let before = caps.clone();
+    let usb: Vec<(&Adapter, String, Option<String>)> = present
+        .iter()
+        .filter(|a| ipc::usb_id(a.device.vid, a.device.pid).is_some())
+        .map(|a| {
+            let serial = serials.iter().find(|(id, s)| *id == a.device.instance_id && !generic_serial(s));
+            (a, place_key(&a.device.instance_id), serial.map(|(_, s)| serial_key(&a.device, s)))
+        })
+        .collect();
+    for (_, place, serial) in &usb {
+        // Two with one number: it tells neither
+        let own = serial.as_ref().filter(|s| usb.iter().filter(|(_, _, o)| o.as_ref() == Some(*s)).count() == 1);
+        let here = caps.entry(place.clone()).or_default();
+        // Another adapter than before: what the place kept was that one's
+        if own.is_some() && here.serial.is_some() && here.serial.as_ref() != own {
+            *here = AdapterCaps::default();
+        }
+        here.serial = own.cloned();
+    }
+    let mut moved = Vec::new();
+    for id in saved.iter().map(|id| place_key(id)) {
+        let taken = |place: &String| saved.iter().any(|s| place_key(s) == *place);
+        if id.is_empty() || usb.iter().any(|(_, place, _)| *place == id) || moved.iter().any(|(from, _)| *from == id) {
+            continue;
+        }
+        let Some(old) = caps.get(&id) else { continue };
+        let same = |(a, place, _): &&(&Adapter, String, Option<String>)| {
+            if model_of(place) != model_of(&id) || taken(place) {
+                return false;
+            }
+            let here = &caps[place];
+            let Some(address) = &old.address else { return old.serial.is_some() && old.serial == here.serial };
+            // Some adapters have their address as the serial number
+            let told = || here.serial.as_deref().and_then(|s| serial_address(a.vendor, s)).map(|t| address_key(&t));
+            here.address.clone().or_else(told).as_ref() == Some(address)
+        };
+        let mut found = usb.iter().filter(same);
+        if let (Some((a, ..)), None) = (found.next(), found.next()) {
+            moved.push((id, a.device.instance_id.clone()));
+        }
+    }
+    for (from, _) in &moved {
+        if let Some(c) = caps.get_mut(from) {
+            c.serial = None;
+        }
+    }
+    caps.retain(|key, c| !(key.contains('\\') && *c == AdapterCaps::default()));
+    if caps != before {
+        write_caps(dir, &caps);
+    }
+    moved
 }
 
 /// Changes what is remembered about an adapter: its own entry when its
@@ -1974,6 +2066,86 @@ mod tests {
         assert_eq!(of(third, false).hci_version, Some(14));
         let text = std::fs::read_to_string(crate::paths::adapter_caps_file(&dir)).unwrap();
         assert!(!text.contains("0&2"), "{text}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Linux and macOS: the instance ID names the port
+    #[test]
+    fn a_saved_adapter_is_followed_to_its_new_port() {
+        let dir = std::env::temp_dir().join(format!("bluecaster-caps-ports-{}", std::process::id()));
+        let fresh = || {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(crate::paths::adapters_dir(&dir)).unwrap();
+        };
+        let id = |port: &str| format!(r"USB\VID_0BDA&PID_A729\{port}");
+        let at = |port: &str| {
+            let mut device = device(0x0BDA, 0xA729, None);
+            device.instance_id = id(port);
+            let vendor = ChipVendor::Realtek;
+            Adapter { device, realtek_pid: None, vendor, display_name: String::new(), from_driver: None, way: None }
+        };
+        // The ports in use, each with its adapter's serial number
+        let look = |saved: &[&str], ports: &[(&str, &str)]| {
+            let present: Vec<Adapter> = ports.iter().map(|(p, _)| at(p)).collect();
+            let serials: Vec<_> =
+                ports.iter().filter(|(_, s)| !s.is_empty()).map(|(p, s)| (id(p), (*s).to_owned())).collect();
+            let saved: Vec<String> = saved.iter().map(|p| id(p)).collect();
+            let saved: Vec<&str> = saved.iter().map(String::as_str).collect();
+            follow_ports(&dir, &saved, &present, &serials)
+        };
+        let address = |port: &str, address: &str| {
+            let instance_id = id(port);
+            save_address(&dir, Which { vid: 0x0BDA, pid: 0xA729, instance_id: &instance_id }, address)
+        };
+        let to = |from: &str, to: &str| vec![(id(from), id(to))];
+
+        // By its serial number, and once
+        fresh();
+        assert_eq!(look(&["1-4"], &[("1-4", "s1"), ("1-7", "s7")]), []);
+        assert_eq!(look(&["1-4"], &[]), []);
+        assert_eq!(look(&["1-4"], &[("1-5", "S1"), ("1-7", "s7")]), to("1-4", "1-5"));
+        assert_eq!(look(&["1-5"], &[("1-5", "s1")]), []);
+        // Another of the same model is not it
+        assert_eq!(look(&["1-5"], &[("1-6", "s2")]), []);
+        // One chosen for something else stays that
+        assert_eq!(look(&["1-5", "1-6"], &[("1-6", "s1")]), []);
+
+        // Two with one serial number: neither is told by it
+        fresh();
+        assert_eq!(look(&["1-4"], &[("1-4", "same"), ("1-5", "same")]), []);
+        assert_eq!(look(&["1-4"], &[("1-5", "same")]), []);
+        // No serial number, no address: missing, as before
+        fresh();
+        assert_eq!(look(&["1-4"], &[("1-4", "")]), []);
+        assert_eq!(look(&["1-4"], &[("1-5", "")]), []);
+
+        // A number many have tells nothing
+        for generic in ["00E04C000001", "00e04c000002", "000000000000", "0"] {
+            fresh();
+            assert_eq!(look(&["1-4"], &[("1-4", generic)]), []);
+            assert_eq!(look(&["1-4"], &[("1-5", generic)]), [], "{generic}");
+        }
+
+        // With an address remembered the number is not enough
+        fresh();
+        address("1-4", "AA:AA:AA:AA:AA:01");
+        assert_eq!(look(&["1-4"], &[("1-4", "same")]), []);
+        assert_eq!(look(&["1-4"], &[("1-5", "same")]), []);
+        address("1-5", "AA:AA:AA:AA:AA:02");
+        assert_eq!(look(&["1-4"], &[("1-5", "same")]), []);
+        // Saved before serial numbers were kept: the number is the address
+        fresh();
+        address("1-4", "AA:AA:AA:AA:AA:01");
+        assert_eq!(look(&["1-4"], &[("1-5", "AAAAAAAAAA01")]), to("1-4", "1-5"));
+        // By the address a stack reads at the new port
+        assert_eq!(address("1-5", "AA:AA:AA:AA:AA:01"), Some(id("1-4")));
+        assert_eq!(address("1-5", "AA:AA:AA:AA:AA:01"), None);
+
+        // The diagnostics mask the number as they do Windows' instance IDs
+        let mut kept = std::fs::read_to_string(crate::paths::adapter_caps_file(&dir)).unwrap();
+        assert!(kept.contains("AAAAAAAAAA01"), "{kept}");
+        kept = crate::diag::Masker::default().mask(&kept);
+        assert!(!kept.contains("AAAAAAAAAA01"), "{kept}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -758,7 +758,7 @@ Tudo é armazenado na pasta de configurações: `%APPDATA%\BlueCaster` no Window
 | `pairing\link_keys.txt` | Chaves de conexão: fones pareados com a v1 ou a 2.0.x reconectam sem parear novamente |
 | `pairing\le_audio_bonds.tlv`, `pairing\le_audio_csip.txt` | LE Audio: vínculos LE (com os valores CCC persistentes do servidor GATT) e conjuntos coordenados |
 | `pairing\windows_le_keys.txt`, `pairing\replaced_windows_keys.json` | Chaves LE obtidas do Windows até que uma pilha as adicione; as chaves do Windows que **Restaurar driver original** substituiu |
-| `adapters\adapter_caps.json` | O que a pilha descobriu sobre cada adaptador (suporte a LE Audio, endereço, versão HCI, o nome que o Windows dá a ele) |
+| `adapters\adapter_caps.json` | O que a pilha descobriu sobre cada adaptador (suporte a LE Audio, endereço, versão HCI, o nome que o Windows dá a ele e, no Linux e no macOS, o número de série USB) |
 | `adapters\driver\<instance id>.json` | O driver anterior de cada adaptador cujo driver foi alterado pelo BlueCaster |
 | `firmware\` | Arquivos de firmware (`*.bin`, `*.hcd`, `ibt-*`; os da Intel também em `firmware\intel\`, como o linux-firmware os organiza); os arquivos que versões anteriores deixavam soltos na pasta de configurações são movidos para cá |
 | `logs\<YYYY-MM-DD>\core.log`, `ui.log`, `driver.log` | Os registros do núcleo, da janela e do auxiliar de driver, uma pasta por dia (UTC); sem mascaramento |
