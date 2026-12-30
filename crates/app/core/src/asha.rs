@@ -15,7 +15,8 @@ use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use audio_capture::{Format, Running};
+use audio_capture::supervise::AppSource;
+use audio_capture::{Format, Running, SampleFormat, Sink};
 use bt_api::{
     AshaLink, GattClient, HearingAidAdvert, HearingAidHost, Host, LeAddr, LeDeviceId, LeLinkParams, LeScanResult,
 };
@@ -26,7 +27,8 @@ pub use pipeline::asha::MAX_DELAY_MS;
 use pipeline::asha::{ASHA_RATE, AshaChannel, AshaPart, AshaPipeline, AshaPipelineConfig};
 
 use crate::capture_path::{CapturePath, Overrides, encode};
-use crate::stream::SourceRequest;
+use crate::messages::Msg;
+use crate::stream::{SessionApps, SourceRequest};
 
 const FIND_TIMEOUT: Duration = Duration::from_secs(8);
 /// The other one of a known pair is tried where it is known to be for this
@@ -894,38 +896,152 @@ impl AshaStream {
     }
 }
 
-/// Audio into an ASHA stream from a capture of its own (or the test tone),
-/// at 16 kHz when Windows converts to it
-pub struct AshaAudioPath(CapturePath<AshaPipeline>);
+/// Takes the captured audio of an application, whose capture is started again
+/// whenever the application is
+#[derive(Clone)]
+struct AppInput(Arc<Mutex<CaptureInput>>);
+
+impl AppInput {
+    /// Never waits: only one capture writes at a time
+    fn with(&self, f: impl FnOnce(&mut CaptureInput)) {
+        if let Ok(mut input) = self.0.try_lock() {
+            f(&mut input);
+        }
+    }
+}
+
+impl Sink for AppInput {
+    fn audio(&mut self, data: &[u8], _frames: usize, _format: Format) {
+        self.with(|input| input.push(data));
+    }
+
+    fn silence(&mut self, frames: usize, _format: Format) {
+        self.with(|input| input.push_silence(frames));
+    }
+
+    fn discontinuity(&mut self, lost_frames: Option<u64>) {
+        self.with(|input| input.discontinuity(lost_frames));
+    }
+}
+
+/// The capture of one application and the encode thread behind it
+pub(crate) struct AppPath {
+    app: AppSource,
+    input: AppInput,
+    pipeline: Option<AshaPipeline>,
+    ticks: u32,
+}
+
+/// What application capture delivers: float stereo at the rate asked for,
+/// known before the application runs
+const APP_FORMAT: Format = Format { sample_rate: ASHA_RATE, channels: 2, sample_format: SampleFormat::F32 };
+
+/// The capture and encode thread of a stream to hearing aids alone (without
+/// an A2DP stream)
+pub(crate) enum AshaAudioPath {
+    Device(CapturePath<AshaPipeline>),
+    App(Box<AppPath>),
+}
 
 impl AshaAudioPath {
-    pub fn start(source: &SourceRequest, stream: &AshaStream, stats: Arc<LinkStats>) -> Result<AshaAudioPath, String> {
+    pub fn start(source: &SourceRequest, stream: &AshaStream, stats: Arc<LinkStats>) -> Result<AshaAudioPath, Msg> {
+        if let SourceRequest::Application { exe } = source {
+            return AshaAudioPath::of_app(exe, stream, stats);
+        }
         CapturePath::start(source, ASHA_RATE, &Overrides, |format, _| {
             stream.pipeline(crate::stream::input_format(format), stats).map(|e| encode(e, AshaPipeline::stop))
         })
-        .map(AshaAudioPath)
+        .map(AshaAudioPath::Device)
+        .map_err(|e| failed(&e))
+    }
+
+    fn of_app(exe: &str, stream: &AshaStream, stats: Arc<LinkStats>) -> Result<AshaAudioPath, Msg> {
+        if !audio_capture::app_capture_supported() {
+            return Err(crate::stream::app_capture_unsupported());
+        }
+        if exe.is_empty() {
+            return Err(Msg::new("error.no_app_selected"));
+        }
+        let (pipeline, input) =
+            stream.pipeline(crate::stream::input_format(APP_FORMAT), stats).map_err(|e| failed(&e))?;
+        let input = AppInput(Arc::new(Mutex::new(input)));
+        let mut app = AppSource::new(exe.into(), ASHA_RATE, Box::new(SessionApps));
+        if !app.attach(&input) {
+            tracing::info!("ASHA: the application is not running yet, waiting for it");
+        }
+        Ok(AshaAudioPath::App(Box::new(AppPath { app, input, pipeline: Some(pipeline), ticks: 0 })))
     }
 
     pub fn format(&self) -> Format {
-        self.0.format()
+        match self {
+            AshaAudioPath::Device(path) => path.format(),
+            AshaAudioPath::App(_) => APP_FORMAT,
+        }
+    }
+
+    /// Every tick (200 ms) of the session: an application may quit and start
+    /// again, and its capture follows
+    pub fn follow(&mut self) {
+        let AshaAudioPath::App(path) = self else { return };
+        if path.app.exited() {
+            tracing::info!("ASHA: the application exited, waiting for it to start again");
+            path.app.detach();
+        }
+        path.ticks = path.ticks.wrapping_add(1);
+        if path.app.running().is_none() && path.ticks.is_multiple_of(5) {
+            path.app.attach(&path.input);
+        }
+    }
+
+    /// The application is not running
+    pub fn waiting(&self) -> bool {
+        matches!(self, AshaAudioPath::App(path) if path.app.running().is_none())
     }
 
     /// The hearing aids changed ([`AshaStream::drop_gone`], [`AshaStream::join`])
     pub fn change(&self, parts: Vec<AshaPart>) {
-        if let Some(p) = self.0.pipeline() {
+        let pipeline = match self {
+            AshaAudioPath::Device(path) => path.pipeline(),
+            AshaAudioPath::App(path) => path.pipeline.as_ref(),
+        };
+        if let Some(p) = pipeline {
             p.change(parts);
         }
     }
 
-    /// The capture ended on its own (its device went away)
+    /// The capture ended on its own (its device went away). That of an
+    /// application waits for it.
     pub fn ended(&self) -> bool {
-        self.0.running().is_none_or(Running::ended)
+        match self {
+            AshaAudioPath::Device(path) => path.running().is_none_or(Running::ended),
+            AshaAudioPath::App(_) => false,
+        }
     }
 
     /// Producer first, then the encode thread
     pub fn stop(&mut self) {
-        self.0.stop();
+        match self {
+            AshaAudioPath::Device(path) => path.stop(),
+            AshaAudioPath::App(path) => {
+                path.app.detach();
+                if let Some(p) = path.pipeline.take() {
+                    p.stop();
+                }
+            }
+        }
     }
+}
+
+impl Drop for AshaAudioPath {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// The capture did not start: why, for the log and the user
+fn failed(why: &str) -> Msg {
+    tracing::error!("ASHA: audio capture: {why}");
+    Msg::new("error.wasapi_init")
 }
 
 /// Bimodal: the hearing aids' share of the A2DP stream's capture. The

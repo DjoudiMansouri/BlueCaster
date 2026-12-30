@@ -67,6 +67,8 @@ Other controls:
 - The volume slider and Windows Volume Sync set the hearing aids' own volume.
 - The hearing aids start at the volume they last played at, or at -20 the first time.
 - Muting Windows also mutes the hearing aids.
+- The capture source can be a single application, as with classic devices.
+  While that application isn't running, the hearing aids get no sound data.
 - The Codecs screen shows only G.722; there is nothing to choose.
 
 ### Bimodal in the window
@@ -287,13 +289,15 @@ keep up, BlueCaster drops the oldest SDU, so the sound never falls behind.
 target/release/bluecaster-emu-test "asha/*"
 ```
 
-This runs 16 cases against emulated hearing aids
+This runs 17 cases against emulated hearing aids
 (`tools/bluecaster-emu-hearing-aid`). The [test runner note](emu-test-dev.md)
 explains how to build the programs. The cases are:
 
 - a pair
 - a pair whose volume slider moves during playback
 - a pair for which another source is chosen during playback
+- a pair that switches to the sound of one application during playback
+  (Windows only)
 - a pair in which the right one disconnects during playback and returns after
   3 seconds
 - the same with private addresses: the hearing aid returns with a new one

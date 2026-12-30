@@ -143,6 +143,18 @@ fn judge_ear(
     if case.change == Change::Volume && !log.contains(&format!("asha: {side} volume 0\n")) {
         failures.push(format!("{side}: the volume slider did not reach it"));
     }
+    if case.change == Change::App {
+        if !left.bluecaster.contains("capturing app") {
+            failures.push("BlueCaster did not capture the application".into());
+        }
+        let end = audio.len() / SECOND;
+        if g722::decode(audio.get((end - 1) * SECOND..end * SECOND).unwrap_or_default())
+            .iter()
+            .any(|s| s.unsigned_abs() > SILENT)
+        {
+            failures.push(format!("{side}: not the silent application at the end"));
+        }
+    }
     if case.again && case.volume && !starts.get(1).is_some_and(|(_, [got])| got.contains(&format!(" volume={VOLUME} ")))
     {
         failures.push(format!("{side}: the second run did not start at {VOLUME}"));

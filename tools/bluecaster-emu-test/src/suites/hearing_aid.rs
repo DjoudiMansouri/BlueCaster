@@ -8,6 +8,7 @@ pub const CASES: &[(&str, HearingAidCase)] = &[
     ("asha-pair", HearingAidCase { layout: Layout::Pair, ..LEFT }),
     ("asha-pair-slider", HearingAidCase { layout: Layout::Pair, change: Change::Volume, ..LEFT }),
     ("asha-pair-source", HearingAidCase { layout: Layout::Pair, change: Change::Source, ..LEFT }),
+    ("asha-pair-app", HearingAidCase { layout: Layout::Pair, change: Change::App, ..LEFT }),
     ("asha-pair-returns", HearingAidCase { layout: Layout::Pair, behavior: Behavior::Returns, ..LEFT }),
     (
         "asha-pair-returns-new-address",
@@ -40,7 +41,7 @@ pub fn suite() -> Suite {
         name,
         folder: name.to_string(),
         // Its programs choose their own
-        skip: None,
+        skip: (case.change == Change::App && !cfg!(windows)).then_some("one application is captured on Windows only"),
         steps: Steps::HearingAid(case),
     };
     Suite {

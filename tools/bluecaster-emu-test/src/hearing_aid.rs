@@ -17,6 +17,8 @@ use crate::{BLUECASTER_ADDRESS, SINK_ADDRESS, read_text, text_of};
 
 pub const LEFT: &str = "00:A2:D0:00:00:22";
 pub const RIGHT: &str = "00:A2:D0:00:00:23";
+/// The executable of BlueCaster's core, for [`Change::App`]
+const BLUECASTER: &str = "bluecaster-core.exe";
 /// How long a case streams, and how long one with headphones does: the hearing
 /// aid joins them later
 const SECONDS: u32 = 6;
@@ -101,6 +103,9 @@ pub enum Change {
     Volume,
     /// Chooses the test tone in place of a source that is silent
     Source,
+    /// Chooses an application in place of the test tone: BlueCaster itself,
+    /// which plays nothing
+    App,
 }
 
 const CHANGE_AT: u32 = 3;
@@ -186,11 +191,13 @@ impl HearingAidCase {
             args.extend(["--scan", "3"]);
         }
         let (loudest, tone) = (format!("{CHANGE_AT}:127"), format!("{CHANGE_AT}:tone"));
+        let app = format!("{CHANGE_AT}:app");
         match self.change {
             Change::Nothing => {}
             Change::Volume => args.extend(["--volume-at", &loudest]),
             // Nothing plays to the PC over Bluetooth
             Change::Source => args.extend(["-m", "bluetooth", "--source-at", &tone]),
+            Change::App => args.extend(["--app", BLUECASTER, "--source-at", &app]),
         }
         args.into_iter().map(String::from).collect()
     }

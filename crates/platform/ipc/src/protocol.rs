@@ -2046,7 +2046,8 @@ pub struct Profile {
     #[serde(default)]
     pub le_audio: bool,
     /// The device is an ASHA hearing aid (a proof of concept; `le_audio` is
-    /// true too): G.722 at 16 kHz, no codec settings
+    /// true too): G.722 at 16 kHz, no codec settings. It can capture an
+    /// application (capture_mode "app").
     #[serde(default)]
     pub hearing_aid: bool,
     /// A classic device: the address of the saved hearing aid that plays

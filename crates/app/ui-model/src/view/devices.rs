@@ -338,7 +338,7 @@ pub fn capture_choices(
         output.insert(0, CaptureChoice::new(own.clone(), missing()));
     }
     let mut list: Vec<CaptureChoice> = Vec::new();
-    if !p.le_audio && apps_ok {
+    if crate::profile::captures_apps(p) && apps_ok {
         for a in apps {
             let value = format!("app:{}", a.exe.to_lowercase());
             if !list.iter().any(|c| c.value == value) {
@@ -548,7 +548,7 @@ pub fn first_device_profile(device: &Device, next: &DeviceFields, profiles: &[Pr
 pub fn device_profile_updates(profiles: &[&Profile], next: &DeviceFields) -> Vec<(Profile, String)> {
     profiles
         .iter()
-        .filter(|p| !(p.le_audio && next.capture_mode == "app"))
+        .filter(|p| next.capture_mode != "app" || crate::profile::captures_apps(p))
         .filter_map(|p| {
             let mut updated = (*p).clone();
             next.apply_to(&mut updated);

@@ -650,7 +650,7 @@ impl Sink for SharedInput {
 /// What an application capture asks the session: the processes as the
 /// session host sees them, the names the log may show, and the capture
 /// options with the developer overrides in force at each attach
-struct SessionApps;
+pub(crate) struct SessionApps;
 
 impl AppHost for SessionApps {
     fn find_process(&self, exe: &str) -> Option<u32> {
@@ -728,13 +728,13 @@ impl ActiveSource {
 
 /// Application capture on a Windows too old for it
 #[cfg(windows)]
-fn app_capture_unsupported() -> Msg {
+pub(crate) fn app_capture_unsupported() -> Msg {
     Msg::with("error.app_capture_unsupported", &[&audio_capture::windows_build()])
 }
 
 /// Elsewhere the general message: the one above asks for a newer Windows
 #[cfg(not(windows))]
-fn app_capture_unsupported() -> Msg {
+pub(crate) fn app_capture_unsupported() -> Msg {
     Msg::new("error.wasapi_init")
 }
 

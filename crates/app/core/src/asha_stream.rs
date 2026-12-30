@@ -31,7 +31,9 @@ use crate::messages::Msg;
 use crate::mute_output::OutputMute;
 use crate::report::SessionReport;
 use crate::service::Inner;
-use crate::stream::{DefaultDeviceGuard, SourceRequest, StreamInfo, StreamRequest, StreamState, VolumeSync};
+use crate::stream::{
+    DefaultDeviceGuard, SourceInfo, SourceRequest, StreamInfo, StreamRequest, StreamState, VolumeSync,
+};
 
 /// What the stream is shown as
 pub const CODEC_NAME: &str = "G.722 (ASHA)";
@@ -74,19 +76,13 @@ impl Playing {
         self.audio.stop();
         self.default.follow(next);
         let start = |source| AshaAudioPath::start(source, &self.stream, host.stats().clone());
-        let changed = match start(next) {
-            Ok(audio) => {
-                self.audio = audio;
-                return Ok(true);
-            }
-            Err(e) => e,
-        };
-        tracing::error!("ASHA: audio capture of the new source: {changed}");
+        if let Ok(audio) = start(next) {
+            self.audio = audio;
+            return Ok(true);
+        }
+        tracing::warn!("ASHA: the new source cannot be captured, back to the old one");
         self.default.follow(now);
-        self.audio = start(now).map_err(|e| {
-            tracing::error!("ASHA: audio capture of the old source again: {e}");
-            Msg::new("error.wasapi_init")
-        })?;
+        self.audio = start(now)?;
         Ok(false)
     }
 
@@ -109,7 +105,7 @@ impl Playing {
             bitrate_capped: false,
             hi_res_set: false,
             low_latency: false,
-            source: source.info(),
+            source: SourceInfo { waiting: self.audio.waiting(), ..source.info() },
             details: None,
         }
     }
@@ -298,10 +294,9 @@ fn set_up(host: &Arc<dyn Host>, req: &StreamRequest, stopped: &dyn Fn() -> bool)
     match AshaAudioPath::start(&req.source, &stream, host.stats().clone()) {
         Ok(audio) => Ok(Playing { stream, audio, missing, default }),
         Err(e) => {
-            tracing::error!("ASHA: audio capture: {e}");
             host.asha_volume_targets(Vec::new(), 0);
             stream.stop(&**host);
-            Err(Msg::new("error.wasapi_init"))
+            Err(e)
         }
     }
 }
@@ -325,9 +320,6 @@ pub(crate) fn run(inner: &Arc<Inner>, mut req: StreamRequest) {
     let ready = || inner.notify(StreamState::Idle, Msg::new("status.ready"));
     if !inner.asha_wanted() {
         return inner.notify(StreamState::Error, Msg::new("error.hearing_aid_needs_le"));
-    }
-    if matches!(req.source, SourceRequest::Application { .. }) {
-        return inner.notify(StreamState::Error, Msg::new("error.le_audio_capture"));
     }
     inner.notify(StreamState::Connecting, Msg::new("status.initializing_btstack"));
     let host = match inner.ensure_host() {
@@ -430,6 +422,11 @@ pub(crate) fn run(inner: &Arc<Inner>, mut req: StreamRequest) {
             tracing::info!("ASHA: hearing aids {}", if muted { "muted" } else { "unmuted" });
         }
         if let Some(p) = playing.as_mut().filter(|p| !p.stream.ended() && !p.audio.ended()) {
+            let waited = p.audio.waiting();
+            p.audio.follow();
+            if p.audio.waiting() != waited {
+                inner.stream_info(p.info(&req.source));
+            }
             if p.drop_gone(&*host, muted) {
                 report(p, &req.source);
             }
