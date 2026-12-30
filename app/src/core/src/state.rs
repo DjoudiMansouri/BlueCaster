@@ -63,6 +63,9 @@ pub struct BalloonRequest {
 /// settings.json key (kept among the unknown ones): the "still running in
 /// the tray" hint was shown once
 const TRAY_HINT_SHOWN: &str = "tray_hint_shown";
+
+/// settings.json: the newer release a notification last told of
+const UPDATE_NOTIFIED: &str = "update_notified";
 /// The broadcast's level (0..127) and whether it follows the Windows
 /// volume, kept between runs of the app (a broadcast started at full
 /// volume was easily too loud)
@@ -7668,10 +7671,26 @@ impl CoreState {
     }
 
     /// The automatic check found a newer release: a balloon whose click
-    /// opens its page (v1)
-    fn announce_update(&self, u: &UpdateState) {
+    /// opens its page (v1). `repeat`: at every daily check, as on Windows;
+    /// else once per release, which stays in Settings
+    fn announce_update(&self, u: &UpdateState, repeat: bool) {
         let Some(a) = &u.available else { return };
-        (self.balloon)(update_balloon(&self.service.settings().language, a, &u.current_version));
+        let _tx = self.service.settings_tx();
+        let mut s = self.service.settings();
+        let told = s.other.get(UPDATE_NOTIFIED).and_then(Value::as_str) == Some(a.version.as_str());
+        if told && !repeat {
+            tracing::debug!("update: {} was told of already, no notification", a.version);
+            return;
+        }
+        (self.balloon)(update_balloon(&s.language, a, &u.current_version));
+        if repeat {
+            return;
+        }
+        s.other.insert(UPDATE_NOTIFIED.into(), Value::from(a.version.as_str()));
+        if let Err(e) = s.save(&self.config_dir()) {
+            tracing::warn!("cannot save the settings: {e}");
+        }
+        self.service.set_settings(s);
     }
 
     // ---- Audio rates (flow) ------------------------------------------------
@@ -9687,7 +9706,9 @@ impl CoreState {
         std::thread::spawn(move || {
             // A failure is in the update state
             if let Ok(u) = me.check_update() {
-                me.announce_update(&u);
+                // Elsewhere BlueCaster cannot install it: a reminder every
+                // day would be nothing the user can act on in the app
+                me.announce_update(&u, cfg!(windows));
             }
         });
     }
@@ -10237,6 +10258,56 @@ mod tests {
         assert_eq!(b.url.as_deref(), Some("https://example.com/v3.3.0"));
         let b = update_balloon("ja", &u, "3.2.0");
         assert!(b.text.ends_with("\n更新するには、新しいバージョンをソースからビルドしてください。"), "{}", b.text);
+    }
+
+    #[test]
+    fn a_release_is_told_of_once_where_the_app_cannot_install_it() {
+        crate::os::install();
+        let dir = std::env::temp_dir().join(format!("bluecaster-state-update-told-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = || {
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let options = bluecaster_core::ServiceOptions {
+                config_dir: dir.clone(),
+                hci_tcp: None,
+                capture: bt_hci::capture::HciCapture::new(),
+                afh: None,
+                usb: Default::default(),
+            };
+            let service = Arc::new(Service::new(options, tx));
+            service.set_settings(CoreSettings::load(&dir));
+            let (told, shown) = std::sync::mpsc::channel();
+            let balloon = move |b: BalloonRequest| told.send(b.url.unwrap()).unwrap();
+            (CoreState::new(service, Box::new(|_| {}), Box::new(|| {}), Box::new(balloon)), shown)
+        };
+        let found = |version: &str| UpdateState {
+            available: Some(ipc::UpdateInfo {
+                version: version.into(),
+                url: version.into(),
+                prerelease: false,
+                manifest_url: String::new(),
+                notes: String::new(),
+                has_build: false,
+            }),
+            ..UpdateState::default()
+        };
+        let (state, shown) = start();
+        state.announce_update(&UpdateState::default(), false);
+        for version in ["3.3.0", "3.3.0"] {
+            state.announce_update(&found(version), false);
+        }
+        assert_eq!(shown.try_iter().collect::<Vec<_>>(), ["3.3.0"]);
+        // Kept over a start; the next release is told of
+        let (state, shown) = start();
+        for version in ["3.3.0", "3.4.0", "3.4.0"] {
+            state.announce_update(&found(version), false);
+        }
+        assert_eq!(shown.try_iter().collect::<Vec<_>>(), ["3.4.0"]);
+        // Windows: at every daily check
+        state.announce_update(&found("3.4.0"), true);
+        assert_eq!(shown.try_iter().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
