@@ -142,11 +142,13 @@ problems. The app opens after the usual "downloaded from the Internet" question,
 carry over to new versions. These steps have not been tested with BlueCaster yet:
 
 ```bash
-sh packaging/macos/build-bundle.sh --identity "Developer ID Application: <name> (<team ID>)"
 xcrun notarytool store-credentials <profile>   # once: saves the notarization login
-xcrun notarytool submit target/dist/BlueCaster-<ver>-macos-<arch>.dmg --keychain-profile <profile> --wait
-xcrun stapler staple target/dist/BlueCaster-<ver>-macos-<arch>.dmg
+sh packaging/macos/build-bundle.sh --identity "Developer ID Application: <name> (<team ID>)" --notary-profile <profile>
 ```
+
+`--notary-profile` signs the `.dmg`, sends it to Apple, waits for the result and attaches the
+notarization ticket. If Apple refuses the app, the script stops and shows the command that prints the
+reasons. The login stays in the keychain, so the script never sees the password.
 
 With `--identity`, the script turns on the hardened runtime, which notarization requires, and adds
 `packaging/macos/entitlements.plist`. That file allows audio input. USB access needs no entitlement
