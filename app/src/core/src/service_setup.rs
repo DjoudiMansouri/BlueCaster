@@ -1583,9 +1583,10 @@ mod tests {
         let needs_admin =
             |s: &Settings| crate::state::admin_settings_change(&fresh, &crate::state::test_ipc_settings(s));
         assert!(needs_admin(&moved));
-        // Developer mode with Peripherals, the page the service was added on
-        assert!(moved.debug_mode && moved.dev_features.peripherals);
-        moved.debug_mode = false;
+        assert!(!moved.debug_mode);
+        // Only shows a page, and only once an administrator turned developer
+        // mode on
+        assert!(moved.dev_features.peripherals);
         moved.dev_features.peripherals = false;
         // The adapter's chip and radio: it may not start without them
         assert_eq!((moved.bt_chip_pid, moved.afh.as_str()), (0x8771, "6,11"));

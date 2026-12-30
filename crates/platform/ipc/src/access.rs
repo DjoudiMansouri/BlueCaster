@@ -208,7 +208,9 @@ pub fn access(m: &Method) -> Access {
         Method::RateTestPlan | Method::RateTestStart { .. } | Method::RateTestStop => Open,
         // PC audio link: asking the local networks who receives, closing
         // pairing and forgetting a PC change nothing others could use
-        Method::PcLinkScan { .. } | Method::PcLinkPairingClose | Method::PcLinkForget { .. } => Open,
+        Method::PcLinkPairingClose | Method::PcLinkForget { .. } => Open,
+        // A host the client names is looked up and contacted by the service
+        Method::PcLinkScan { .. } => Depends,
         // Lets another PC pair and then play to this one; pairs the
         // service with any PC the client names
         Method::PcLinkPairingOpen | Method::PcLinkPair { .. } => Admin,

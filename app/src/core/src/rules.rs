@@ -142,6 +142,9 @@ pub(crate) fn wants_admin(call: &Method, state: &dyn RuleState) -> Result<bool, 
                 Err(not_in_service())
             }
             Method::CodecTestMicOutput { .. } => Ok(false),
+            // Asking the local networks is open, a host of the client's
+            // choice is not (as receiver.connect)
+            Method::PcLinkScan { host } => Ok(host.as_deref().is_some_and(|h| !h.trim().is_empty())),
             Method::HidConnect { address } => Ok(!state.hid_listed(address)),
             Method::DiagInfo(params) => Ok(params.as_ref().and_then(|p| p.mask) == Some(false)),
             // Classed Depends without a rule here: needs an administrator
@@ -320,6 +323,7 @@ mod tests {
             // Not on the list: a new device
             Method::HidConnect { address: addr() },
             Method::DiagInfo(Some(ipc::DiagInfoParams { mask: Some(false) })),
+            Method::PcLinkScan { host: Some("192.0.2.7".into()) },
         ];
         for call in &admin_calls {
             assert_eq!(code(check(&PLAIN, call, &s)).as_deref(), Some(NEEDS_ADMIN), "{call:?}");
@@ -336,6 +340,8 @@ mod tests {
             Method::DiagInfo(None),
             Method::DiagCaptureStop,
             Method::ReceiverDisconnect,
+            Method::PcLinkScan { host: None },
+            Method::PcLinkScan { host: Some(" ".into()) },
             // The code turns nothing on: hid.enable asks the administrator
             Method::HidCode,
             // The user's Exit: the service runs on

@@ -535,10 +535,12 @@ crossing! {
     /// what `settings.set` asks an administrator for in the service (the core
     /// program's `admin_settings_change`). The user turns it on again there.
     ///
-    /// Three exceptions that need an administrator there do cross: developer
-    /// mode with the Peripherals tool, where the user has just added the
-    /// service, and the adapter's chip, firmware and AFH choices, without
-    /// which some adapters do not start.
+    /// Developer mode does not cross either: the service lets any client use
+    /// its tools once an administrator turned it on. What the user chose
+    /// inside it and that harms nobody crosses, without effect until then.
+    ///
+    /// One exception that needs an administrator there does cross: the
+    /// adapter's chip, firmware and AFH choices.
     SETTINGS for Settings {
         schema_version => Crosses::Yes,
         language => Crosses::Yes,
@@ -583,7 +585,8 @@ crossing! {
         hid_host => Crosses::No,
         // Binds a kernel driver: only its own confirmation turns it on
         own_driver => Crosses::No,
-        debug_mode => Crosses::Yes,
+        // In the service an administrator turns it on
+        debug_mode => Crosses::No,
         // Hands Windows an adapter, and other devices the PC
         shared_radio_enabled => Crosses::No,
         shared_radio_adapter => Crosses::No,
@@ -673,7 +676,8 @@ crossing! {
     /// the sound cross
     FEATURES for DevFeatures {
         crossfeed => Crosses::Yes,
-        // The page the service was added on. What it turns on is reset.
+        // Shows the page the service was added on, once developer mode is on
+        // again. What that page turns on is reset.
         peripherals => Crosses::Yes,
         afh_blend => Crosses::No,
         developer_codecs => Crosses::Yes,
@@ -1001,7 +1005,7 @@ mod tests {
         // The feature is off and the experiments gone; the rest kept
         let s: serde_json::Value = serde_json::from_slice(&std::fs::read(paths::settings_file(root)).unwrap()).unwrap();
         assert_eq!(s["hid_host"], false);
-        assert_eq!(s["debug_mode"], true);
+        assert_eq!(s["debug_mode"], false);
         assert_eq!(s["language"], "de");
         assert_eq!(s["remote_sink"], "");
         assert!(s.get("dev_debug").is_none());
@@ -1084,7 +1088,6 @@ mod tests {
             "a_later_key": true
         }));
         let kept = Settings {
-            debug_mode: true,
             dev_overrides: DevOverrides { aac_bitrate_kbps: 256, ..DevOverrides::default() },
             dev_features: DevFeatures { crossfeed: true, peripherals: true, tws: true, ..DevFeatures::default() },
             ..Settings::default()
@@ -1198,7 +1201,7 @@ mod tests {
             file.insert("a_later_key".into(), true.into());
             // It is what it claims to be: every option reads as forged
             let read: Settings = serde_json::from_value(file.clone().into()).unwrap();
-            assert!(read.hid_host && read.own_driver && read.shared_radio_enabled && !read.dev_vendors.is_empty());
+            assert!(read.debug_mode && read.hid_host && read.own_driver && read.shared_radio_enabled && !read.dev_vendors.is_empty());
             assert!(read.dev_overrides.packet_dump && read.dev_features.a2dp_sink && read.bt_chip_fw_stem == stem);
             assert_eq!(moved(file.into()), fresh, "{stem}");
         }

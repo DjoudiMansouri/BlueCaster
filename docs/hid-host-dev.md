@@ -576,6 +576,7 @@ through the agent (group `migration`):
 - Any program that the user runs can change the user's files, but the service
   runs as SYSTEM for every user of the PC. The move therefore resets these settings,
   and an administrator can turn them on again in the service:
+  - developer mode, because the service then lets every user use its tools
   - the BlueCaster driver, sharing the adapter with Windows, and the network
     receiver
   - the PC audio link with its paired PCs, whose keys are not moved
@@ -584,9 +585,9 @@ through the agent (group `migration`):
   - developer features that receive audio, accept other devices, send raw
     commands or change pairing keys, the adapter or a cable
   - settings that this version does not know
-- Developer mode and its **Peripherals** tool stay on, because the service was
-  added there. The adapter's chip, firmware and AFH choices also stay, because
-  some adapters do not start without them.
+- The choice of tools in developer mode stays, so **Peripherals** is there again
+  once developer mode is on. The adapter's chip, firmware and AFH choices also
+  stay, because some adapters do not start without them.
 - A profile whose microphone output is a `.wav` file loses that output. The
   service does not write files that a user names.
 - `SETTINGS`, `FEATURES` and `OVERRIDES` in `service_data.rs` have a row for
@@ -611,7 +612,7 @@ Adding a request without a class breaks the build.
 | Class | Requests |
 | --- | --- |
 | Open | Streaming, scanning, profiles, ordinary settings, developer mode's codec and stream overrides (codec settings, LE Audio presets and stream parameters, crossfeed, TWS, Measure, Services), the Volume Mixer, turning this feature off, the code for turning it on (`hid.code`), Exit (`app.close`) |
-| Needs an administrator | Turning this feature on, adding or removing a keyboard or mouse, developer mode itself and its settings that reach past the stream (logging, vendor protocols, MediaTek commands, LE keys for Windows, Peripherals, pairing keys, chip tools, AFH, Windows sharing), raw adapter commands, driver changes, VB-CABLE setup, reading pairing keys, captures and bundles, turning on the A2DP sink tool, pairing another PC for the PC audio link, adding more headphones to a stream, connecting to a network receiver |
+| Needs an administrator | Turning this feature on, adding or removing a keyboard or mouse, developer mode itself and its settings that reach past the stream (logging, vendor protocols, MediaTek commands, LE keys for Windows, Peripherals, pairing keys, chip tools, AFH, Windows sharing), raw adapter commands, driver changes, VB-CABLE setup, reading pairing keys, captures and bundles, turning on the A2DP sink tool, pairing another PC for the PC audio link or searching for one by its address, adding more headphones to a stream, connecting to a network receiver |
 | Refused | Quitting the core, backing up, restoring or resetting the settings, and any file path from the client |
 
 When a request needs an administrator:
@@ -1105,7 +1106,7 @@ step 1, and run the newer one's setup in step 9. The version comes from
    windows**, then confirm.
    - Look at:
      - exactly one UAC prompt, for `bluecaster-core.exe` from the per-user folder
-     - afterwards the row shows **Added**
+     - once developer mode is on again (step 3), the row shows **Added**
      - `sc qc BlueCaster` shows `AUTO_START`, `LocalSystem` and the program in
        the service folder
      - the folder holds `bluecaster-core.exe` and `bluecaster-driver.exe` and
@@ -1115,8 +1116,10 @@ step 1, and run the newer one's setup in step 9. The version comes from
        same as on the per-user files (signed builds only)
      - the window reconnects, and the agent's tray icon appears
      - headphones still play
+     - developer mode is off, and **Tools** is gone from the window
    - Undo: step 11.
-3. **Turn on keyboards and mice and add one.** Turn on keyboards and mice on
+3. **Turn on keyboards and mice and add one.** Turn developer mode on again
+   (one UAC prompt). Turn on keyboards and mice on
    **Tools > Peripherals** (one UAC prompt, no further confirmation). Add a
    Bluetooth keyboard and a mouse. Type in Notepad.
    - Look at: the text appears in Notepad, and the mouse moves the pointer.
