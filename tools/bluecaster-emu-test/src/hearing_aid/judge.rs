@@ -21,6 +21,8 @@ const PER_SECOND: u32 = 50;
 const SECOND: usize = 8000;
 /// No sample of silence is above this: G.722 is never quite silent
 const SILENT: u16 = 100;
+/// [`VOLUME`] is at 97 of 127 on the scale of the slider; this is at 48
+const HALF_VOLUME: i8 = -80;
 /// SBC packets in a second, at least
 const SBC_PER_SECOND: u32 = 80;
 
@@ -140,7 +142,9 @@ fn judge_ear(
     if case.volume && !case.beside() && !log.contains(&format!("asha: {side} volume {VOLUME}\n")) {
         failures.push(format!("{side}: the volume {VOLUME} was not set"));
     }
-    if case.change == Change::Volume && !log.contains(&format!("asha: {side} volume 0\n")) {
+    // Beside headphones: half as far up as VOLUME
+    let slid = if case.beside() { HALF_VOLUME } else { 0 };
+    if case.change == Change::Volume && !log.contains(&format!("asha: {side} volume {slid}\n")) {
         failures.push(format!("{side}: the volume slider did not reach it"));
     }
     if case.change == Change::App {

@@ -1127,6 +1127,79 @@ impl BesideState {
 static BESIDE_VOLUME: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(DEFAULT_VOLUME as i32);
 static BESIDE_DELAY_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// The volume (0 to 127) of the A2DP device of the running stream, -1 while
+/// unknown: the hearing aid beside it follows ([`Following`])
+static BESIDE_LEVEL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// The A2DP device of the running stream plays at `level` (0 to 127) now.
+/// None: it does not say.
+pub fn set_beside_level(level: Option<u8>) {
+    BESIDE_LEVEL.store(level.map_or(-1, i32::from), std::sync::atomic::Ordering::Release);
+}
+
+fn beside_level() -> Option<u8> {
+    u8::try_from(BESIDE_LEVEL.load(std::sync::atomic::Ordering::Acquire)).ok()
+}
+
+/// How the hearing aid beside a stream follows the volume of the A2DP
+/// device: it plays at its own setting while that device is where it was
+/// when the setting was made, and gets quieter and louder with it
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Following {
+    /// The A2DP device and the hearing aid
+    devices: [[u8; 6]; 2],
+    setting: i8,
+    /// The A2DP device's volume the setting belongs to; None while unknown
+    at: Option<u8>,
+    /// Its volume now, as far as it said
+    level: Option<u8>,
+}
+
+/// The one of the last stream: the next one goes on with it, unless there is
+/// another setting. Not kept when BlueCaster closes.
+static FOLLOWING: Mutex<Option<Following>> = Mutex::new(None);
+
+impl Following {
+    fn of(devices: [[u8; 6]; 2]) -> Following {
+        let last = *FOLLOWING.lock().unwrap_or_else(|e| e.into_inner());
+        last.filter(|f| f.devices == devices).unwrap_or(Following {
+            devices,
+            setting: beside_settings().0,
+            at: None,
+            level: None,
+        })
+    }
+
+    /// The hearing aid's volume with this `setting`, while the A2DP device
+    /// is at `level`
+    fn volume(&mut self, setting: i8, level: Option<u8>) -> i8 {
+        if setting != self.setting {
+            (self.setting, self.at) = (setting, None);
+        }
+        self.level = level.or(self.level);
+        self.at = self.at.or(self.level);
+        *FOLLOWING.lock().unwrap_or_else(|e| e.into_inner()) = Some(*self);
+        match (self.at, self.level) {
+            (Some(at), Some(level)) => follow(setting, at, level),
+            _ => setting,
+        }
+    }
+}
+
+/// The volume for `setting`, made while the A2DP device was at `at`, now
+/// that it is at `level`: off when that is, at its loudest when that is
+fn follow(setting: i8, at: u8, level: u8) -> i8 {
+    use bt_api::asha::{level_of_volume, volume_of_level};
+    let (own, at, level) = (i32::from(level_of_volume(setting)), i32::from(at), i32::from(level.min(127)));
+    if own == 0 || level == at {
+        return setting;
+    }
+    let now = if level < at { own * level / at } else { own + (127 - own) * (level - at) / (127 - at) };
+    // Quiet is not off
+    let now = if level > 0 { now.max(1) } else { now };
+    volume_of_level(now as u8)
+}
+
 /// The volume a hearing aid plays at until another one is chosen
 pub const DEFAULT_VOLUME: i8 = -20;
 
@@ -1151,7 +1224,8 @@ impl Beside {
 
     /// `le_on`: the stack was started with hearing aids on; without it there
     /// is nothing to do but say so
-    pub fn start(host: Arc<dyn Host>, aid: [u8; 6], delay_ms: u32, volume: i8, le_on: bool) -> Beside {
+    /// `beside`: the A2DP device of the stream
+    pub fn start(host: Arc<dyn Host>, beside: [u8; 6], aid: [u8; 6], delay_ms: u32, volume: i8, le_on: bool) -> Beside {
         set_beside_settings(volume, delay_ms);
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let state = Arc::new(std::sync::atomic::AtomicU8::new(if le_on { 0 } else { 3 }));
@@ -1168,7 +1242,7 @@ impl Beside {
             move || stop.load(std::sync::atomic::Ordering::Acquire)
         };
         let thread = pipeline::path_thread::builder("asha-beside")
-            .spawn(move || Beside::run(&*host, aid, &stopped, &set))
+            .spawn(move || Beside::run(&*host, beside, aid, &stopped, &set))
             .map_err(|e| tracing::error!("ASHA: the hearing aid's thread did not start: {e}"))
             .ok();
         Beside { stop, state, thread }
@@ -1179,7 +1253,13 @@ impl Beside {
         BesideState::of(self.state.load(std::sync::atomic::Ordering::Acquire))
     }
 
-    fn run(host: &dyn HearingAidHost, aid: [u8; 6], stopped: &dyn Fn() -> bool, set: &dyn Fn(BesideState)) {
+    fn run(
+        host: &dyn HearingAidHost,
+        beside: [u8; 6],
+        aid: [u8; 6],
+        stopped: &dyn Fn() -> bool,
+        set: &dyn Fn(BesideState),
+    ) {
         let pause = |d: Duration| {
             let until = Instant::now() + d;
             while Instant::now() < until && !stopped() {
@@ -1198,8 +1278,10 @@ impl Beside {
             return;
         }
         let mut failures = 0u32;
+        let mut following = Following::of([beside, aid]);
         while !stopped() {
-            let (mut volume, mut delay_ms) = beside_settings();
+            let (setting, mut delay_ms) = beside_settings();
+            let mut volume = following.volume(setting, beside_level());
             let started =
                 connect(host, aid, stopped).and_then(|aid| AshaStream::start(host, vec![aid], volume, true, delay_ms));
             let mut stream = match started {
@@ -1221,12 +1303,14 @@ impl Beside {
             set(BesideState::Playing);
             while !stopped() && !stream.ended() {
                 std::thread::sleep(Duration::from_millis(100));
-                // Another volume or delay saved while it plays
-                let (v, d) = beside_settings();
+                // Another volume or delay saved while it plays, or the A2DP
+                // device's volume changed
+                let (setting, d) = beside_settings();
+                let v = following.volume(setting, beside_level());
                 if v != volume {
                     volume = v;
                     stream.set_volume(host, v);
-                    tracing::info!("ASHA: the hearing aid's volume is {v} now");
+                    tracing::debug!("ASHA: the hearing aid's volume is {v} now");
                 }
                 if d != delay_ms {
                     delay_ms = d;
@@ -1448,6 +1532,29 @@ mod tests {
         assert_eq!(pair_of(&HearingAid { identity: Some(at(1)), ..aid(false) }, Some(at(2))), Some(pair));
         assert_eq!(pair_of(&right, None), None);
         assert_eq!(pair_of(&left, Some(at(2))), None);
+    }
+
+    #[test]
+    fn the_hearing_aid_beside_a_stream_follows_its_volume() {
+        // Where the setting was made, off, and at the loudest
+        assert_eq!([follow(-20, 64, 64), follow(-20, 64, 0), follow(-20, 64, 127)], [-20, -128, 0]);
+        // Never the other way round, and quiet is not off
+        let all: Vec<i8> = (0..=127).map(|level| follow(-20, 64, level)).collect();
+        assert!(all.is_sorted() && all[1] > -128, "{all:?}");
+        // Muted by its setting, and made at an end of the scale
+        assert_eq!([follow(-128, 64, 127), follow(-20, 0, 127), follow(-20, 127, 127)], [-128, 0, -20]);
+
+        let mut f = Following { devices: [[1; 6], [7; 6]], setting: -20, at: None, level: None };
+        assert_eq!(f.volume(-20, None), -20, "the device does not say its volume");
+        assert_eq!((f.volume(-20, Some(80)), f.at), (-20, Some(80)));
+        assert_eq!(f.volume(-20, Some(0)), -128);
+        assert_eq!(f.volume(-20, None), -128, "not back to loud when it says nothing");
+        // A new setting is what is heard now
+        assert_eq!((f.volume(-40, Some(30)), f.at), (-40, Some(30)));
+        assert_eq!(f.volume(-40, Some(30)), -40);
+        // The next stream goes on with it, one of other devices does not
+        assert_eq!(Following::of([[1; 6], [7; 6]]), f);
+        assert_eq!((Following::of([[1; 6], [8; 6]]).at, Following::of([[2; 6], [7; 6]]).at), (None, None));
     }
 
     #[test]

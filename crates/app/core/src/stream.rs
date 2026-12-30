@@ -3525,9 +3525,10 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
     headset.offer_codecs(&*host);
     // A hearing aid for the other ear (bimodal, a proof of concept): it
     // joins on its own thread and hears this stream's capture
+    crate::asha::set_beside_level(host.remote_volume());
     let beside = match req.asha {
         Some(AshaRequest::Beside { aid, delay_ms, volume }) => {
-            Some(crate::asha::Beside::start(host.clone(), aid, delay_ms, volume, inner.asha_wanted()))
+            Some(crate::asha::Beside::start(host.clone(), req.device, aid, delay_ms, volume, inner.asha_wanted()))
         }
         _ => None,
     };
@@ -3566,7 +3567,9 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
             inner.set_assumed(&addr, k, true);
         }
         output_mute.tick(req.mutes_output(&current_source));
-        inner.remember_volume(&addr, host.remote_volume());
+        let level = host.remote_volume();
+        inner.remember_volume(&addr, level);
+        crate::asha::set_beside_level(level);
 
         // Another source chosen: only the capture changes, the encoder (at
         // the same rate) and the link go on. A source that cannot start ends

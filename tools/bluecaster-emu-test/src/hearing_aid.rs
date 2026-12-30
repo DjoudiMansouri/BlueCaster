@@ -9,7 +9,7 @@ mod judge;
 
 use std::time::Duration;
 
-use bluecaster_emu_headset::description::Description;
+use bluecaster_emu_headset::description::{Button, Buttons, Description};
 
 use crate::process::{Command, Running};
 use crate::stage::{DEVICE_START, LE_AUDIO_ADAPTER, Outcome, Stage};
@@ -194,6 +194,8 @@ impl HearingAidCase {
         let app = format!("{CHANGE_AT}:app");
         match self.change {
             Change::Nothing => {}
+            // Once before the hearing aid joins, and half of it afterwards
+            Change::Volume if self.beside() => args.extend(["--volume-at", "2:100", "--volume-at", "9:50"]),
             Change::Volume => args.extend(["--volume-at", &loudest]),
             // Nothing plays to the PC over Bluetooth
             Change::Source => args.extend(["-m", "bluetooth", "--source-at", &tone]),
@@ -266,7 +268,10 @@ pub fn run(stage: &Stage, case: &HearingAidCase) -> Result<Outcome, String> {
     let place = |port: u16| format!("tcp:127.0.0.1:{port}");
     let mut devices = Vec::new();
     if case.beside() {
-        devices.push(stage.headset("sink", &place(ports[1]), &control, &Description::default())?);
+        // Those with buttons take a volume, too
+        let buttons = (case.change == Change::Volume).then_some(Buttons { button: Button::Play, presses: 0 });
+        let sink = Description { buttons, ..Description::default() };
+        devices.push(stage.headset("sink", &place(ports[1]), &control, &sink)?);
     }
     let mut address = None;
     let own_ports = &ports[ports.len() - ears.len()..];

@@ -29,6 +29,10 @@ pub const CASES: &[(&str, HearingAidCase)] = &[
     ),
     ("asha-left", HearingAidCase { volume: true, ..LEFT }),
     ("asha-bimodal", HearingAidCase { layout: Layout::BesideHeadphones, volume: true, ..LEFT }),
+    (
+        "asha-bimodal-slider",
+        HearingAidCase { layout: Layout::BesideHeadphones, volume: true, change: Change::Volume, ..LEFT },
+    ),
     ("asha-retry", HearingAidCase { behavior: Behavior::DropsFirst, ..LEFT }),
     ("asha-retry-new-address", HearingAidCase { behavior: Behavior::DropsFirstPrivately, ..LEFT }),
     ("asha-new-address", HearingAidCase { behavior: Behavior::NewAddress, ..LEFT }),

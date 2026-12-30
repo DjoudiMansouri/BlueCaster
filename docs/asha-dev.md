@@ -84,6 +84,13 @@ that device streams.
 
 Changes to either setting take effect immediately, even while the device is streaming.
 
+The volume slider and Windows Volume Sync change both sides. The hearing aid
+plays at its own setting while the A2DP device stays at the volume it had
+when you made the setting, and gets quieter or louder along with that device.
+At 0, the hearing aid is muted. This needs an A2DP device whose volume
+BlueCaster can set (AVRCP absolute volume). With any other device, the hearing
+aid stays at its setting.
+
 ### Status line
 
 - **Connected. Connecting to the hearing aid...**
@@ -289,7 +296,7 @@ keep up, BlueCaster drops the oldest SDU, so the sound never falls behind.
 target/release/bluecaster-emu-test "asha/*"
 ```
 
-This runs 17 cases against emulated hearing aids
+This runs 18 cases against emulated hearing aids
 (`tools/bluecaster-emu-hearing-aid`). The [test runner note](emu-test-dev.md)
 explains how to build the programs. The cases are:
 
@@ -305,6 +312,7 @@ explains how to build the programs. The cases are:
   with only one of the two nearby (two cases)
 - a single hearing aid
 - a hearing aid alongside an A2DP sink
+- the same while the volume slider moves
 - a hearing aid that drops its first link (0x3E)
 - the same with a new private address after the drop
 - a hearing aid that takes a new private address after the scan that found
@@ -329,9 +337,9 @@ while it was alone.
 
 - **Testing with real hearing aids.** Expect differences in pairing, private
   addresses and connection parameters.
-- **Bimodal volume.** The hearing aid's volume is a setting on the device's
-  card. The volume slider and Windows Volume Sync still change only the A2DP
-  device's volume.
+- **Bimodal volume after a restart.** BlueCaster forgets which volume of the
+  A2DP device the hearing aid's setting belongs to when BlueCaster closes.
+  The hearing aid then starts at its setting again.
 - **Bimodal sides and delay.** The A2DP device still gets both sides. Still to
   do: send the A2DP device only its own side, and measure the delay between
   the two paths.
