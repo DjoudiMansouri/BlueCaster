@@ -1134,7 +1134,8 @@ pub(crate) fn admin_settings_change(base: &CoreSettings, s: &Settings) -> bool {
 /// named here counts, so a new one needs an administrator until it is
 /// added.
 fn stream_only_dev(base: &CoreSettings, mut m: CoreSettings) -> CoreSettings {
-    m.dev_overrides = base.dev_overrides;
+    // Not the packet dump: it writes the audio into the log
+    m.dev_overrides = codec::dev::DevOverrides { packet_dump: m.dev_overrides.packet_dump, ..base.dev_overrides };
     let (d, b) = (&mut m.dev_debug, &base.dev_debug);
     d.le_latency_c_to_p_ms = b.le_latency_c_to_p_ms;
     d.le_latency_p_to_c_ms = b.le_latency_p_to_c_ms;

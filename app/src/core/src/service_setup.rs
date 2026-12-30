@@ -1584,6 +1584,13 @@ mod tests {
             |s: &Settings| crate::state::admin_settings_change(&fresh, &crate::state::test_ipc_settings(s));
         assert!(needs_admin(&moved));
         assert!(!moved.debug_mode);
+        // The two agree on every override: with all of them on in the
+        // service, only the ones the move resets need an administrator
+        let mut all = fresh.clone();
+        all.dev_overrides = moved.dev_overrides;
+        assert!(!needs_admin(&all));
+        all.dev_overrides.packet_dump = true;
+        assert!(needs_admin(&all));
         // Only shows a page, and only once an administrator turned developer
         // mode on
         assert!(moved.dev_features.peripherals);
