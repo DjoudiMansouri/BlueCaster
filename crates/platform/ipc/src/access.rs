@@ -183,12 +183,13 @@ pub fn access(m: &Method) -> Access {
         Method::DiagCaptureStart | Method::DiagBundle(_) => Admin,
         // Stopping is always safe
         Method::DiagCaptureStop => Open,
+        // More detail, for every client that reads the log
+        Method::DiagSetVerbose { .. } => Depends,
         // Unmasked: addresses, names, the user name, serial numbers
         Method::DiagInfo(_) => Depends,
         Method::DiagWifiScan
         | Method::DiagFlow
         | Method::DiagRecentLogs { .. }
-        | Method::DiagSetVerbose { .. }
         | Method::DiagCrashesSeen
         | Method::ReportWorksAnswered
         | Method::DiagMark { .. } => Open,

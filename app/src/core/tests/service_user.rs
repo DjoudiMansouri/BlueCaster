@@ -230,6 +230,8 @@ fn the_service_core_closes_for_the_user_and_keeps_running() {
             .args(["--headless", "--test-shell", "--service-data"])
             .arg(&svc)
             .env("BLUECASTER_INSTANCE", &inst)
+            // The most detailed log
+            .env("BLUECASTER_LOG", "info,bluecaster_core=trace")
             .env("BLUECASTER_CONFIG_DIR", &user)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -250,16 +252,19 @@ fn the_service_core_closes_for_the_user_and_keeps_running() {
         assert!(state["settings"]["developer_mode"].is_boolean());
         assert!(state["settings"]["dev_log"].get("always_verbose").is_some());
         let mut events = Vec::new();
-        assert_eq!(c.ask("diag.set_verbose", Some(json!({"level": "debug"})), &mut events).await, "ok");
-        let v = if events.iter().any(|e| e == "verbose") { None } else { Some(c.event("verbose").await) };
-        if let Some(v) = v {
-            assert_eq!(v["value"]["level"], "debug");
+        // More detail needs an administrator, as others read the log too
+        let set = c.ask("diag.set_verbose", Some(json!({"level": "debug"})), &mut events).await;
+        if win_sys::elevation::is_elevated() {
+            assert_eq!(set, "ok");
+            if !events.iter().any(|e| e == "verbose") {
+                assert_eq!(c.event("verbose").await["value"]["level"], "debug");
+            }
+        } else {
+            assert_eq!(set, ipc::access::NEEDS_ADMIN);
         }
-        // The most detailed log, which any client can read, names a request
-        // without its arguments
-        assert_eq!(c.ask("diag.set_verbose", Some(json!({"level": "trace"})), &mut events).await, "ok");
+        assert_eq!(c.ask("diag.set_verbose", Some(json!({"level": null})), &mut events).await, "ok");
+        // The most detailed log names a request without its arguments
         c.ask("pc_link.forget", Some(json!({"id": "an-argument-to-hide"})), &mut events).await;
-        assert_eq!(c.ask("diag.set_verbose", Some(json!({"level": "debug"})), &mut events).await, "ok");
         let log = wait_log(&svc, |l| l.contains("pc_link.forget"), &mut core.0);
         assert!(log.lines().any(|l| l.contains("TRACE") && l.contains("pc_link.forget")), "{log}");
         assert!(!log.contains("an-argument-to-hide"), "{log}");

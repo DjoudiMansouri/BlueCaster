@@ -145,6 +145,8 @@ pub(crate) fn wants_admin(call: &Method, state: &dyn RuleState) -> Result<bool, 
             // Asking the local networks is open, a host of the client's
             // choice is not (as receiver.connect)
             Method::PcLinkScan { host } => Ok(host.as_deref().is_some_and(|h| !h.trim().is_empty())),
+            // Turning it off, or to a level that is there anyway, is open
+            Method::DiagSetVerbose { level } => Ok(level.is_some_and(|l| l > ipc::LogLevel::Info)),
             Method::HidConnect { address } => Ok(!state.hid_listed(address)),
             Method::DiagInfo(params) => Ok(params.as_ref().and_then(|p| p.mask) == Some(false)),
             // Classed Depends without a rule here: needs an administrator
@@ -324,6 +326,8 @@ mod tests {
             Method::HidConnect { address: addr() },
             Method::DiagInfo(Some(ipc::DiagInfoParams { mask: Some(false) })),
             Method::PcLinkScan { host: Some("192.0.2.7".into()) },
+            Method::DiagSetVerbose { level: Some(ipc::LogLevel::Debug) },
+            Method::DiagSetVerbose { level: Some(ipc::LogLevel::Trace) },
         ];
         for call in &admin_calls {
             assert_eq!(code(check(&PLAIN, call, &s)).as_deref(), Some(NEEDS_ADMIN), "{call:?}");
@@ -341,6 +345,8 @@ mod tests {
             Method::DiagCaptureStop,
             Method::ReceiverDisconnect,
             Method::PcLinkScan { host: None },
+            Method::DiagSetVerbose { level: None },
+            Method::DiagSetVerbose { level: Some(ipc::LogLevel::Info) },
             Method::PcLinkScan { host: Some(" ".into()) },
             // The code turns nothing on: hid.enable asks the administrator
             Method::HidCode,

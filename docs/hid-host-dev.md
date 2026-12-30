@@ -631,7 +631,7 @@ Adding a request without a class breaks the build.
 | Class | Requests |
 | --- | --- |
 | Open | Streaming, scanning, profiles, ordinary settings, developer mode's codec and stream overrides (codec settings, LE Audio presets and stream parameters, crossfeed, TWS, Measure, Services), the Volume Mixer, turning this feature off, the code for turning it on (`hid.code`), Exit (`app.close`) |
-| Needs an administrator | Turning this feature on, adding or removing a keyboard or mouse, developer mode itself and its settings that reach past the stream (logging, vendor protocols, MediaTek commands, LE keys for Windows, the packet dump, Peripherals, pairing keys, chip tools, AFH, Windows sharing), raw adapter commands, driver changes, VB-CABLE setup, reading pairing keys, captures and bundles, turning on the A2DP sink tool, pairing another PC for the PC audio link or searching for one by its address, adding more headphones to a stream, connecting to a network receiver |
+| Needs an administrator | Turning this feature on, adding or removing a keyboard or mouse, developer mode itself and its settings that reach past the stream (logging, vendor protocols, MediaTek commands, LE keys for Windows, the packet dump, Peripherals, pairing keys, chip tools, AFH, Windows sharing), raw adapter commands, driver changes, VB-CABLE setup, reading pairing keys, captures and bundles, a more detailed log, turning on the A2DP sink tool, pairing another PC for the PC audio link or searching for one by its address, adding more headphones to a stream, connecting to a network receiver |
 | Refused | Quitting the core, backing up, restoring or resetting the settings, and any file path from the client |
 
 When a request needs an administrator:
