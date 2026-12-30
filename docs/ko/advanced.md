@@ -454,7 +454,7 @@ bluecaster_decode "%APPDATA%\BlueCaster\hci_20260925_120000.pklg" -o C:\temp\che
 
 - 빨간 채널은 어댑터 자체의 AFH가 뺀 채널입니다. RTL8761BU 어댑터에서 LHDC V5를 900 또는 1000 kbps로 고정하면, 패킷 전송이 계속 실패하는 채널도 BlueCaster가 제외합니다.
 - Wi-Fi 채널 폭의 대부분이 빨가면 탭에 그 채널 이름이 표시됩니다.
-- BlueCaster가 어댑터에 피하도록 요청한 채널(자동 또는 수동, [Wi-Fi 채널 피하기](usage#avoid-wifi) 참조)에는 테두리가 그려집니다.
+- 테두리가 있는 회색 채널은 BlueCaster가 어댑터에 피하도록 요청한 채널입니다(자동 또는 수동, [Wi-Fi 채널 피하기](usage#avoid-wifi) 참조). 해당 Wi-Fi 채널 번호도 강조 표시됩니다. Wi-Fi 채널 하나의 폭은 약 22 MHz이지만 번호 간격은 5 MHz에 불과합니다. 그래서 4~9를 피하면 대략 2~11까지 회색으로 표시됩니다.
 
 개발자 모드의 **스캔**은 Windows에 새 Wi-Fi 스캔을 요청하고, 2.4 GHz 네트워크를 대역 위에 그립니다. 신호가 강할수록 높게 그립니다.
 

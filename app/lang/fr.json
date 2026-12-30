@@ -1533,6 +1533,8 @@
   "ui.radio.in_use": "%d sur 79 utilisés",
   "ui.radio.legend_on": "Utilisé",
   "ui.radio.legend_off": "Évité par l'adaptateur",
+  "ui.radio.legend_avoided": "Évité à cause du Wi-Fi",
+  "ui.radio.avoid_width": "Chaque canal Wi-Fi occupe environ 22 MHz : la plage évitée couvre donc aussi une partie des canaux voisins.",
   "ui.radio.axis": "Les numéros sont des canaux Wi-Fi",
   "ui.radio.busy_near": "L'essentiel des interférences est autour du canal Wi-Fi %d.",
   "ui.radio.tips": "Conseils",

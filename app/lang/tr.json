@@ -1533,6 +1533,8 @@
   "ui.radio.in_use": "79 kanaldan %d kullanımda",
   "ui.radio.legend_on": "Kullanımda",
   "ui.radio.legend_off": "Bağdaştırıcının atladığı",
+  "ui.radio.legend_avoided": "Wi-Fi nedeniyle kaçınılan",
+  "ui.radio.avoid_width": "Her Wi-Fi kanalı yaklaşık 22 MHz genişliğindedir; bu nedenle kaçınılan aralık komşu kanalların bir kısmını da kapsar.",
   "ui.radio.axis": "Sayılar Wi-Fi kanallarıdır",
   "ui.radio.busy_near": "Parazitin çoğu Wi-Fi kanalı %d civarında.",
   "ui.radio.tips": "İpuçları",
