@@ -1441,6 +1441,19 @@ fn override_sections(snap: &Snapshot) -> Vec<Section> {
             ],
         ),
     ];
+    if !cfg!(windows) {
+        // On Windows BTstack runs, which always does this
+        let leave = switch(
+            "dev-leave-bad-channels",
+            "ui.dev.leave_bad_channels",
+            Some("ui.dev.leave_bad_channels_hint"),
+            |s| s.dev_overrides.leave_bad_channels,
+            |s, v| s.dev_overrides.leave_bad_channels = v,
+        );
+        if let Some(media) = out.last_mut() {
+            media.rows.push(leave);
+        }
+    }
     // Each saved device's max media packet size; LE Audio sends no A2DP packets
     let packets: Vec<Row> = audio_entries(snap)
         .into_iter()
