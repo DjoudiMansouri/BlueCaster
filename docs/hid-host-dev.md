@@ -891,7 +891,7 @@ keyboards and mice add the service.
 
 #### The set-up tool
 
-`bluecaster-core.exe --service-setup <install|update|remove> [--remove-data]`
+`bluecaster-core.exe --service-setup <install|update|remove> [--restore-adapters] [--remove-data]`
 (`core/src/service_setup.rs`) runs elevated from the per-user folder. The
 window starts the tool (`crates/app/ui-host/src/service.rs`), so Windows shows its
 own prompt.
@@ -902,6 +902,17 @@ own prompt.
   - A failed step undoes what the run did.
 - **Remove**: the tool stops the service, deletes it and deletes the service folder.
 - `--remove-data` also deletes `%ProgramData%\BlueCaster`.
+- `--restore-adapters` returns to Windows the adapters that were assigned while
+  the service ran.
+  - The tool stops the service, then runs the service folder's
+    `bluecaster-driver.exe restore` with the records in
+    `%ProgramData%\BlueCaster\adapters\driver`. It removes the service
+    afterwards.
+  - If an adapter cannot be restored, the tool still removes the service and
+    exits with code 26. The driver records stay, even with `--remove-data`, so
+    that the adapters can be restored later.
+  - The uninstaller passes this option when the user checks **Restore the
+    original Bluetooth driver**. **Remove** in the app does not.
 - Adding the service again after a remove that kept `%ProgramData%\BlueCaster`
   copies the user's files again when the first agent connects, because the
   user worked in their own folder in the meantime (`service_data::move_again`).
@@ -922,6 +933,7 @@ own prompt.
 | 23 | a copy failed |
 | 24 | the service could not be registered, stopped, started or deleted |
 | 25 | run from the service folder |
+| 26 | the service was removed, but not every adapter was restored (`--restore-adapters`) |
 | 1060 | nothing to update |
 
 #### Signatures
@@ -1013,13 +1025,13 @@ The service pipe, its access rules and the new errors are documented in
 3. Sign the releases. This needs a certificate that Windows trusts. Until
    then, releases carry no Authenticode signature, and the set-up tool
    copies their files without checking them.
-4. Driver records.
-   - In service mode the core keeps the adapters' driver records in the
-     service's folder, and the uninstaller cannot read that folder.
-   - The uninstaller then shows **Restore the original Bluetooth driver**
-     only in its no-record form, which is off by default.
-   - `--remove-data` deletes the records.
-   - Decide whether `--service-setup remove` restores those adapters first.
+4. Decide what happens to the adapters by default when the service is removed.
+   - The uninstaller cannot read the service's driver records. With the
+     service installed, **Restore the original Bluetooth driver** is therefore
+     off by default, unless the user's own folder has records too.
+   - **Remove** in the app leaves the adapters on the WinUSB or BlueCaster
+     driver. The user's own core does not know their original drivers, because the records stay in
+     the service's folder.
 5. Decide what Windows users on the same PC share. Today, the core moves
    only the first user's data, and every user sees the same devices.
 6. Decide whether to split the service into a low-privilege process for the
@@ -1183,9 +1195,9 @@ step 1, and run the newer one's setup in step 9. The version comes from
       - the window closes
       - the service and its folder are gone
       - `%ProgramData%\BlueCaster` is gone too if **Delete user data** was checked
-      - **Restore the original Bluetooth driver** works as it does without
-        the service, except for adapters assigned while the service ran (see
-        "Still to do", item 4)
+      - with **Restore the original Bluetooth driver** checked, an adapter
+        assigned while the service ran is back on its original driver, without
+        a second UAC prompt
     - Undo: install again.
 
 {: .warning }

@@ -441,6 +441,13 @@ earlier versions first, and the app takes their settings over at its first start
     without a UAC prompt (exit code 0 when there is one; a Bluetooth class ID or an HCI interface
     read through WinUSB, not any WinUSB device). Chosen, the uninstaller adds `--unrecorded` and
     Windows chooses their driver. Off by default: an adapter may be on WinUSB for another program.
+  - With the service installed, the records of adapters assigned while it ran are in
+    `%ProgramData%\BlueCaster\adapters\driver`, which the uninstaller cannot read. The choice then has
+    its own text, and is off unless the user's own folder has records too. When the
+    user chooses it, removing the service also restores those adapters from their records
+    (`--restore-adapters`), under the same UAC prompt. A second prompt appears only if other adapters
+    still need restoring. Restoring from the records needs the installation's copy of the core.
+    Without that copy, Windows chooses the drivers.
   - **Delete user data**: `%APPDATA%\BlueCaster` (settings, codecs, pairings, firmware; not a folder
     that `BLUECASTER_CONFIG_DIR` names), and what 2.0.x may have left (`%APPDATA%\A2DPWB`,
     `%LOCALAPPDATA%\io.github.seiyafunaokajp.a2dpwb`). It also deletes
