@@ -405,15 +405,16 @@ stateDiagram-v2
 ## Voice audio plumbing (crates `crates/profiles/voice-link` and `crates/audio/audio-render`)
 
 - `#![forbid(unsafe_code)]` in both.
-- The renderers, the WAV writer, the tap and the drift control are in
-  `audio-render`, and the processing is in `dsp` (`mic_live`). voice-link
-  re-exports them, so the `voice_link::` paths below still work.
+- The renderers, the WAV writer, the tap and `VoiceFeed` (which follows the other
+  side's clock) are in `audio-render`, and the processing is in `dsp`
+  (`mic_live`). voice-link re-exports most of them, so the `voice_link::` paths
+  below still work.
 - voice-link's dependencies: `audio-capture` (for `Format`, `Sink`),
-  `audio-render`, `dsp`, `rtrb`, `tracing`, `sbc-voice-sys` / `lc3-sys`
+  `audio-render`, `dsp`, `tracing`, `sbc-voice-sys` / `lc3-sys`
   (codecs), `thiserror`.
 - audio-render's dependencies: `wasapi`, `win-sys` (COM apartment, MMCSS),
-  `test-signal`, `rtrb`, `tracing`, `thiserror`; on macOS `cpal` and `resample`;
-  on Linux `pipewire`, `audio-devices` and `resample`.
+  `test-signal`, `resample`, `rtrb`, `tracing`, `thiserror`; on macOS `cpal`; on
+  Linux `pipewire` and `audio-devices`.
 - `voice_link` is in `OWN_TARGETS` in `app/src/core/src/logging.rs`.
   audio-render logs under voice-link's targets (`voice_link::render`,
   `voice_link::wav`, `voice_link::signal_out`).
@@ -452,9 +453,9 @@ impl WavSink {
 pub struct UplinkSink { .. }
 impl UplinkSink { pub fn new(rate: u32, capacity_ms: u32) -> (UplinkSink, UplinkConsumer); }
 impl UplinkConsumer {
-    /// Pops up to `out.len()` mono samples; zeros when short (an underrun).
+    /// Fills `out` with mono samples, or zeros where the queue is short.
     /// Never blocks.
-    pub fn pop(&mut self, out: &mut [i16]) -> usize;
+    pub fn pop(&mut self, out: &mut [i16]);
 }
 
 /// HFP voice codecs over SCO payloads
@@ -524,7 +525,7 @@ impl MicOutput {
     one in a desktop's sound settings, do not count.
   - `session-host` (`portable/own_microphone.rs`) plays the voice to the
     device through audio-render's `VoiceFeed`, which output devices use too
-    (see **Following the device's clock** under **voice-link** below). After a
+    (see **Following the other side's clock** under **voice-link** below). After a
     restart of PipeWire, the watcher adds the device again.
 
 ## SCO transport (crates `hci-transport`, `win-sys`, `btstack-sys`)
@@ -859,29 +860,23 @@ both speeds.
   dropped, duplicated, queued, ratio_ppm }` (frames = mono samples at the voice
   rate). `dropped` counts the frames that came too late to play. `duplicated`
   is always 0.
-- **Following the device's clock** (audio-render's `voice_feed.rs`, the same on
-  every system). The headphones and the output device have separate clocks, so
-  the renderer adjusts the playback speed:
+- **Following the other side's clock** (audio-render's `voice_feed.rs`, the same
+  on every system). The PC, the headphones and the output device have separate
+  clocks, so `VoiceFeed` adjusts the playback speed in both directions:
   - The voice plays up to 0.5 % faster or slower, through a band-limited
     resampler. Clock differences never drop or repeat a sample.
   - The speed control keeps the lowest queue level of each 200 ms at the
     prefill. It corrects small errors in a few seconds.
-  - If the device pauses and the queue grows more than 60 ms past the prefill,
-    the renderer skips the backlog once, with a crossfade of 5 ms.
-  - Until 2026-12-31, the renderer used the uplink's drift control below. Each
-    of its steps was a click.
-- **Drift control of the uplink** (audio-render's `drift.rs`):
-  - compares the trough of the queue level over 200 ms against the prefill,
-    ± 10 ms;
-  - at most 0.25 % correction per window;
-  - a trough more than twice the tolerance below the prefill triggers one
-    re-prime (`Adjust::Reprime`);
-  - the first window after (re)priming moves the level to the prefill plus
-    half the tolerance in one step (at most a tolerance's worth).
-  - Why the one-step move: a late input block then only lowers the trough, so
-    the level keeps headroom below the target, and a loaded machine no longer
-    causes small corrective steps. Before it, the CVSD uplink on the emulator
-    repeated 4 samples every 200 ms after the start, audible as clicks.
+  - Playback starts once a whole request is queued, even if a request is longer
+    than the prefill.
+  - If nobody reads for a while and the queue grows more than 60 ms past the
+    prefill, `VoiceFeed` skips the backlog once, with a crossfade of 5 ms.
+  - BlueCaster's own cable can follow the headphones' clock as the uplink's
+    source. The speed then changes only if the level is more than 10 ms off the
+    prefill.
+  - Until 2026-12-31, both directions dropped and repeated samples instead
+    (`drift.rs`, which only the tests still use for comparison). Each of those
+    steps was a click.
 - **`UplinkConsumer`** sends zeros until 30 ms are queued (at the start and
   after an underrun). `queued()`, `stats() -> UplinkStats`, `rate()`.
 - **`voice_link::h2`**: `H2Framer`, `H2Sync` (a port of BTstack's
@@ -1054,6 +1049,8 @@ The `voice` suite runs `--headset-mic --mic-output <out>/mic.wav`. It checks:
 - the sink's verdict on what BlueCaster sent. cvsd: the test tone mixed to
   mono in 90 % of the 20 ms blocks of the last 3 s. msbc / lc3swb: H2 frames
   in sequence;
+- with cvsd, that the voice data the sink received holds the test tone without a
+  break, up to two silent gaps aside;
 - that mic.wav contains the HF's 1.5 kHz tone without a break from its first
   sound to its last. At 8 and 16 kHz, a single dropped or repeated sample fails
   the case.
@@ -1076,6 +1073,7 @@ The other cases:
 | `lc3swb-msbc`, `lc3swb-cvsd` | `--voice-codec` picks a lower codec than the HF offers |
 | `msbc-gain` | `--mic-gain 6` |
 | `msbc-clock-fast`, `msbc-clock-slow`, `cvsd-clock-slow` | mic.wav is written as an output device would play the microphone, with a clock 2000 ppm faster or slower than the headphones' (`BLUECASTER_WAV_CLOCK_PPM`). Up to two silent gaps are allowed, because a busy PC can cause them |
+| `cvsd-link-fast`, `cvsd-link-slow` | The voice link runs 2000 ppm faster or slower than the PC's clock (`--sco-clock-ppm`) |
 | `cvsd-noise-suppression` | `--mic-noise-suppression`, with synthetic speech and constant background noise instead of the tone. The speech in mic.wav must match the source. The noise in the pauses must be at least 12 dB quieter |
 | `msbc-agent`, `cvsd-agent-killed` | The microphone output runs in the session agent, and the agent is killed |
 | `msbc-pc-link`, `msbc-pc-link-agent` | A paired sending PC uses the microphone |

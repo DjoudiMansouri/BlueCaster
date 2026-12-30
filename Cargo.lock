@@ -10647,7 +10647,6 @@ dependencies = [
  "audio-render",
  "dsp",
  "lc3-sys",
- "rtrb",
  "sbc-voice-sys",
  "thiserror 2.0.21",
  "tracing",

@@ -18,7 +18,10 @@ use crate::stage::{AGENT_START, Outcome, Stage, started_agent};
 use crate::{SINK_ADDRESS, read_text};
 
 /// An adapter with voice: its buffers, in bytes and packets
-const ADAPTER: &str = "--sco-buffers 60 8";
+pub const ADAPTER: &str = "--sco-buffers 60 8";
+/// The same, and the voice passes faster or slower than by the PC's clock
+pub const FAST_ADAPTER: &str = "--sco-buffers 60 8 --sco-clock-ppm 2000";
+pub const SLOW_ADAPTER: &str = "--sco-buffers 60 8 --sco-clock-ppm -2000";
 /// The core opened the microphone's output in the agent
 const AGENT_RENDERS: &str = "[agent] render: channel opened";
 
@@ -65,6 +68,8 @@ pub struct VoiceCase {
     /// The microphone's file is what an output device would play whose clock
     /// is this much faster than the headphones' (ppm)
     pub clock_ppm: Option<i32>,
+    /// The options of both adapters
+    pub adapter: &'static str,
 }
 
 /// The name of that microphone in PipeWire
@@ -107,7 +112,7 @@ impl VoiceCase {
             pc: Pc { link_policy_late: self.link_policy_late, ..Pc::default() },
             ..Description::default()
         };
-        Headset { what, address: SINK_ADDRESS, adapter: ADAPTER, own_adapter: ADAPTER }
+        Headset { what, address: SINK_ADDRESS, adapter: self.adapter, own_adapter: self.adapter }
     }
 
     /// A stream long enough for what happens in it
@@ -119,7 +124,7 @@ impl VoiceCase {
             (Mode::Toggled(seconds), _) if seconds.len() > 2 => 15,
             (Mode::Toggled(_), _) | (_, Some(Agent::KilledAfter(_))) => 10,
             _ if self.own_microphone => 10,
-            _ if self.clock_ppm.is_some() => 12,
+            _ if self.clock_ppm.is_some() || self.adapter != ADAPTER => 12,
             _ => 6,
         }
     }

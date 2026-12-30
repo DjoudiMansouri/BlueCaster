@@ -1,8 +1,8 @@
-//! The headphones' voice to what plays it: an output device, or on Linux
-//! BlueCaster's own microphone.
+//! A voice from one clock to another: the headphones' to an output device or
+//! on Linux to BlueCaster's own microphone, and the PC's to the headphones.
 //!
-//! The voice comes in bursts and by the headphones' clock, the device asks for
-//! it in packets and by its own. So the voice waits in a queue: silence until
+//! The voice comes in bursts and by its sender's clock, the device asks for it
+//! in packets and by its own. So the voice waits in a queue: silence until
 //! the prefill is there and after a gap, and a speed that follows the queue's
 //! level.
 
@@ -38,11 +38,13 @@ struct Speed {
     read: usize,
     lowest: usize,
     now: f64,
+    /// The level may be so much off the target before the speed changes
+    slack: usize,
 }
 
 impl Speed {
     fn new(rate: u32, target: usize) -> Speed {
-        Speed { rate: rate as usize, target, read: 0, lowest: usize::MAX, now: 1.0 }
+        Speed { rate: rate as usize, target, read: 0, lowest: usize::MAX, now: 1.0, slack: 0 }
     }
 
     /// Before `n` of the `level` samples are read. Some: the lowest level is
@@ -53,7 +55,9 @@ impl Speed {
         if self.read * 1000 < self.rate * WINDOW_MS {
             return None;
         }
-        let above = (self.lowest as f64 - self.target as f64) / self.rate as f64;
+        let off = self.lowest as f64 - self.target as f64;
+        let slack = self.slack as f64;
+        let above = (off - off.clamp(-slack, slack)) / self.rate as f64;
         (self.read, self.lowest) = (0, usize::MAX);
         let speed = 1.0 + (above / TAKE_UP_S).clamp(-MAX_SPEED, MAX_SPEED);
         self.now += (speed - self.now) * SMOOTH;
@@ -135,6 +139,30 @@ impl VoiceFeed {
         // Before the last block of those 10 ms
         let block = (rate as usize * BLOCK_MS / 1000).max(1);
         VoiceFeed { silence_too: true, ..VoiceFeed::new(voice, rate, prefill.saturating_sub(block), device_rate) }
+    }
+
+    /// The speed stays as it is while the level is at most `slack` samples off
+    /// the prefill: for a voice whose sender follows the device's clock itself
+    pub fn set_slack(&mut self, slack: usize) {
+        self.speed.slack = slack;
+    }
+
+    /// The voice plays: not before the prefill is there, nor in a gap
+    pub fn playing(&self) -> bool {
+        self.playing
+    }
+
+    /// Samples of the voice that wait in the queue
+    pub fn queued(&self) -> usize {
+        self.voice.queued()
+    }
+
+    /// The same as [`VoiceFeed::fill`], as 16 bits
+    pub fn fill_pcm(&mut self, samples: &mut [i16]) {
+        self.request(samples.len());
+        for sample in samples {
+            *sample = (self.next_sample() * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
+        }
     }
 
     /// Fills all of `samples`

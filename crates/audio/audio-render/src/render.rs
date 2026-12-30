@@ -403,7 +403,6 @@ pub(crate) struct Feeder {
     rate: u32,
     feed: VoiceFeed,
     counters: RenderCounters,
-    samples: Vec<f32>,
     pcm: Vec<i16>,
     /// Frames written since the last summary
     since_summary: u64,
@@ -419,8 +418,7 @@ impl Feeder {
             rate,
             counters: queue.counters(),
             feed: VoiceFeed::for_device(queue, rate, prefill, rate),
-            samples: vec![0.0; most],
-            pcm: Vec::with_capacity(most),
+            pcm: vec![0; most],
             since_summary: 0,
             summary: Summary::default(),
         }
@@ -432,14 +430,11 @@ impl Feeder {
         if space == 0 {
             return Ok(());
         }
-        if self.samples.len() < space {
-            self.samples.resize(space, 0.0);
+        if self.pcm.len() < space {
+            self.pcm.resize(space, 0);
         }
-        let samples = &mut self.samples[..space];
-        self.feed.fill(samples);
-        self.pcm.clear();
-        self.pcm.extend(samples.iter().map(|s| (s * 32768.0).round().clamp(-32768.0, 32767.0) as i16));
-        endpoint.write(&self.pcm)?;
+        self.feed.fill_pcm(&mut self.pcm[..space]);
+        endpoint.write(&self.pcm[..space])?;
         self.since_summary += space as u64;
         if self.since_summary >= u64::from(self.rate) * crate::SUMMARY_INTERVAL.as_secs() {
             self.since_summary = 0;

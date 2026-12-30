@@ -57,7 +57,11 @@ pub fn run(stage: &Stage, case: &VoiceCase, outcome: &mut Outcome) {
         let judge = |s: wav::Sound| match case.own_microphone {
             true => heard(&s),
             false if of_link => recorded(&s, gain_db),
-            false => unbroken(&s, gain_db, if case.clock_ppm.is_some() { GAPS } else { 0 }),
+            false => {
+                let (hz, amplitude) = MICROPHONE;
+                let louder = [(hz, amplitude * 10f64.powf(f64::from(gain_db) / 20.0))];
+                unbroken(&s, &louder, if case.clock_ppm.is_some() { GAPS } else { 0 })
+            }
         };
         let (ok, said) = sound.map_or_else(|e| (false, e), judge);
         notes.push(format!("{file} {said}"));
@@ -71,6 +75,16 @@ pub fn run(stage: &Stage, case: &VoiceCase, outcome: &mut Outcome) {
         sender_log(case, &read_text(&stage.out.join("sender.log")), &mut outcome.failures);
     }
     headphones_log(case, &sink, &mut notes, &mut outcome.failures);
+    // The other codecs would need a decoder, and a second voice link starts
+    // with silence again
+    if case.codec() == VoiceCodec::Cvsd && !matches!(case.mode, Mode::Toggled(_)) {
+        let capture = std::fs::read(stage.out.join("sink.pklg")).unwrap_or_default();
+        let (ok, said) = unbroken(&received(&pklg::records(&capture)), &MIXED, GAPS);
+        notes.push(format!("sink.pklg {said}"));
+        if !ok {
+            outcome.failures.push(format!("sink.pklg: the voice to the headphones is not the test tone ({said})"));
+        }
+    }
     if let Mode::Toggled(_) = case.mode {
         let capture = std::fs::read(stage.out.join("sink.pklg")).unwrap_or_default();
         music_again(&pklg::records(&capture), &mut notes, &mut outcome.failures);
@@ -207,24 +221,34 @@ fn recorded(sound: &wav::Sound, gain_db: u32) -> (bool, String) {
     (ok, format!("{rate} Hz {seconds:.1} s, {said}"))
 }
 
-/// So many times a played file may fall silent: the computer was too busy to
-/// send the voice in time
+/// The test tone's two channels as one
+const MIXED: [Tone; 2] = [(TEST_TONE[0].0, TEST_TONE[0].1 / 2.0), (TEST_TONE[1].0, TEST_TONE[1].1 / 2.0)];
+
+/// What the headphones received over a voice link with CVSD: the samples are
+/// in the packets as they are, after the handle and the length
+fn received(records: &[Record<'_>]) -> wav::Sound {
+    const HEADER: usize = 3;
+    let voice = records.iter().filter(|r| r.kind == VOICE_RECEIVED).filter_map(|r| r.packet.get(HEADER..));
+    let samples = voice.flat_map(|v| v.as_chunks::<2>().0).map(|s| f64::from(i16::from_le_bytes(*s)) / 32768.0);
+    wav::Sound { rate: 8000, channels: vec![samples.collect()] }
+}
+
+/// So many times a voice may fall silent where a clock plays it: the computer
+/// was too busy to send it in time
 const GAPS: usize = 2;
 
-/// The headphones' tone in a file, this much louder, from its first sound to
-/// its last. Each 10 ms, taken every 5, hold the tone and little else, so one
-/// sample left out or repeated at up to 16 kHz shows. The tone may be up to
-/// 0.5 % higher or lower, and there may be `gaps` with silence in them.
-fn unbroken(sound: &wav::Sound, gain_db: u32, gaps: usize) -> (bool, String) {
+/// The tones from their first sound to their last. Each 10 ms, taken every 5,
+/// hold them and little else, so one sample left out or repeated at up to
+/// 16 kHz shows. They may be up to 0.5 % higher or lower, and there may be
+/// `gaps` with silence in them.
+fn unbroken(sound: &wav::Sound, tones: &[Tone], gaps: usize) -> (bool, String) {
     let [samples] = &sound.channels[..] else {
         return (false, format!("{} channel(s), not one", sound.channels.len()));
     };
-    let (hz, amplitude) = MICROPHONE;
-    let louder = [(hz, amplitude * 10f64.powf(f64::from(gain_db) / 20.0))];
     let rate = sound.rate as usize;
     let part = (rate / 100).max(2);
     let parts: Vec<&[f64]> = samples.windows(part).step_by(part / 2).collect();
-    let tone: Vec<bool> = parts.iter().map(|p| tone::block(p, sound.rate, &louder).0).collect();
+    let tone: Vec<bool> = parts.iter().map(|p| tone::block(p, sound.rate, tones).0).collect();
     let (Some(first), Some(last)) = (tone.iter().position(|t| *t), tone.iter().rposition(|t| *t)) else {
         return (false, format!("{rate} Hz, nowhere the tone"));
     };
@@ -496,7 +520,7 @@ HFP rx: 669 packets 40140 bytes codec msbc status 0:669 tone ok h2 669 in sequen
             samples
         };
         let good = |rate: usize, samples: Vec<f64>, gaps: usize| {
-            unbroken(&Sound { rate: rate as u32, channels: vec![samples] }, 0, gaps).0
+            unbroken(&Sound { rate: rate as u32, channels: vec![samples] }, &[MICROPHONE], gaps).0
         };
         for rate in [8000, 16_000, 32_000] {
             for speed in [0.995, 1.0, 1.005] {
@@ -522,6 +546,27 @@ HFP rx: 669 packets 40140 bytes codec msbc status 0:669 tone ok h2 669 in sequen
             samples
         };
         assert!(good(16_000, gaps(GAPS), GAPS) && !good(16_000, gaps(GAPS + 1), GAPS) && !good(16_000, gaps(1), 0));
+    }
+
+    #[test]
+    fn a_step_in_the_voice_to_the_headphones_shows() {
+        // Three seconds of the test tone in packets of 60 bytes
+        let sample = |n: usize| {
+            let at = |(hz, amplitude): Tone| amplitude * (2.0 * PI * hz * n as f64 / 8000.0).sin();
+            ((at(MIXED[0]) + at(MIXED[1])) * 32768.0) as i16
+        };
+        let judge = |order: Vec<usize>| {
+            let bytes: Vec<u8> = order.into_iter().flat_map(|n| sample(n).to_le_bytes()).collect();
+            let packets: Vec<Vec<u8>> = bytes.chunks(60).map(|b| [&[1, 0, 60], b].concat()).collect();
+            let record = |p| Record { time: 0.0, kind: VOICE_RECEIVED, packet: p, raw: p };
+            let records: Vec<Record<'_>> = packets.iter().map(|p| record(&p[..])).collect();
+            unbroken(&received(&records), &MIXED, GAPS).0
+        };
+        assert!(judge((0..24_000).collect()));
+        for at in 12_000..12_080 {
+            assert!(!judge((0..24_000).filter(|n| *n != at).collect()), "one left out at {at}");
+            assert!(!judge((0..=at).chain(at..24_000).collect()), "one repeated at {at}");
+        }
     }
 
     #[test]

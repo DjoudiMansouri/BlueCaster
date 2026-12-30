@@ -17,11 +17,12 @@
 //!   [`PcmProducer::set_processing`]), before the tap: the microphone's
 //!   chain, which the caller brings.
 //! - [`VoiceFeed`]: the queue between the headphones' clock and the output
-//!   device's, read a little faster or slower: no sample is dropped or
-//!   repeated for the clocks' sake.
+//!   device's, or the PC's and the headphones' (voice-link's uplink), read a
+//!   little faster or slower: no sample is dropped or repeated for the clocks'
+//!   sake.
 //! - `clock`: the same for stereo music (the A2DP sink tool's playback).
-//! - [`drift`]: the queue in the other direction, which voice-link's uplink
-//!   reads through. It still drops and repeats samples.
+//! - `drift`: moves samples in and out of the queues, and for the tests the
+//!   way they were read before, with samples dropped and repeated.
 //! - `pull`: fills the buffers of a device that asks for audio (Core Audio,
 //!   PipeWire).
 //!
@@ -43,7 +44,7 @@ mod clock;
 #[cfg_attr(target_os = "macos", path = "macos/device.rs")]
 #[cfg_attr(target_os = "linux", path = "linux/device.rs")]
 mod device;
-pub mod drift;
+mod drift;
 // Plain logic, so its tests run everywhere
 #[cfg(any(target_os = "linux", test))]
 #[path = "linux/link.rs"]
