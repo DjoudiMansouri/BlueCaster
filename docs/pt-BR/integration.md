@@ -438,6 +438,7 @@ Uma alteração incompatível nesses métodos substitui `"tool_controls"` por um
 - **Solicitações desconhecidas.** Uma solicitação que o núcleo não consegue interpretar (um método desconhecido, parâmetros inválidos) é respondida com o erro `ipc.bad_request`, e a conexão continua aberta.
   - Núcleos anteriores à 2.0.2-beta.10 fecham a conexão nesse caso.
   - Qualquer outro quadro ilegível fecha a conexão.
+- **Solicitações durante a inicialização.** Antes do `snapshot`, cada cliente pode ter até 16 solicitações em espera, com no máximo 256 KiB no total. O núcleo responde às que excederem o limite com o erro `ipc.busy`. Uma única solicitação com mais de 256 KiB não recebe esse erro: o núcleo a responde depois de iniciado.
 - **Campos novos.** O núcleo acrescenta campos ao estado e aos eventos com o tempo.
   - Ignore campos desconhecidos; não rejeite uma mensagem por causa deles.
   - Novos tipos de evento são acrescentados da mesma forma: ignore eventos cujo `kind` você não conhece.

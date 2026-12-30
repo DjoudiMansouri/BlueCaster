@@ -438,6 +438,7 @@ Une modification incompatible de ces méthodes remplace `"tool_controls"` par un
 - **Requêtes inconnues.** Une requête que le cœur ne peut pas lire (méthode inconnue, paramètres incorrects) reçoit l'erreur `ipc.bad_request`, et la connexion reste ouverte.
   - Les cœurs antérieurs à 2.0.2-beta.10 ferment plutôt la connexion.
   - Toute autre trame illisible ferme la connexion.
+- **Requêtes pendant le démarrage.** Avant le `snapshot`, chaque client peut avoir jusqu'à 16 requêtes en attente, pour un total de 256 Kio au maximum. Le cœur répond aux suivantes par l'erreur `ipc.busy`. Une requête qui dépasse à elle seule 256 Kio ne reçoit pas cette erreur : le cœur y répond une fois démarré.
 - **Nouveaux champs.** Le cœur ajoute au fil du temps des champs à l'état et aux événements.
   - Ignorez les champs que vous ne connaissez pas ; ne rejetez pas un message à cause d'eux.
   - De nouveaux types d'événement s'ajoutent de la même façon : ignorez un événement dont vous ne connaissez pas le `kind`.

@@ -437,6 +437,7 @@ An incompatible change to these methods replaces `"tool_controls"` with a new fe
 - **Unknown requests.** A request the core cannot read (an unknown method, bad parameters) is answered with the error `ipc.bad_request`, and the connection stays open.
   - Cores before 2.0.2-beta.10 close the connection instead.
   - Any other unreadable frame closes the connection.
+- **Requests while the core starts.** Before the `snapshot`, each client can have up to 16 requests waiting, 256 KiB in total. The core answers further requests with the error `ipc.busy`. A single request larger than 256 KiB does not get this error: the core answers it once it has started.
 - **New fields.** The core adds fields to the state and to events over time.
   - Ignore unknown fields; do not reject a message because of them.
   - New event kinds are added the same way: skip an event whose `kind` you do not know.
