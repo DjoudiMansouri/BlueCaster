@@ -227,4 +227,25 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    mod fuzz {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+            /// Any lines; what is taken is written so that it is read the same
+            #[test]
+            fn any_reports(text in prop_oneof![
+                "([0-9]{1,2} [0-9]{1,5} [0-9]{1,3} [0-4]( 1)?\n){0,80}",
+                "[ -~é\n]{0,120}",
+            ]) {
+                let reports = parse_reports(&text);
+                prop_assert!(reports.len() <= KEPT_REPORTS_MAX);
+                prop_assert_eq!(parse_reports(&format_reports(&reports)), reports);
+            }
+        }
+    }
 }
