@@ -336,11 +336,13 @@ microphone, and BlueCaster's own code.
 | `cable_microphone microphone` for 30 to 60 s, recorded at 44.1, 48 and 96 kHz, with 0, 120 and −200 ppm | No break in the tone |
 | `cable_microphone speaker` for 10 s, with 0 and 250 ppm, beside `loop` | No gap. `loop` stays identical |
 | `bluecaster-driver audio-cable` with `list`, `add`, `rename`, `remove` | Works |
-| `write` for 5 minutes, 48 kHz, 16-bit, from a clock 80 ppm faster, on 2026-12-31 | All 14,400,000 frames identical in 2 runs of 2 |
+| `write` for 5 minutes, 48 kHz, 16-bit, from a clock 80 ppm faster, on 2026-12-31 | All 14,400,000 frames identical in 3 runs of 4. **The fourth lost 1 packet of 10 ms** |
 | `loop` for 30 minutes, event-driven, 48 kHz, 24-bit, on 2026-12-31 | **Lost 2 packets of 10 ms in the first run and 1 in the second.** The second run was on an idle host. Each time, one processor of the VM had stalled for 16 to 83 ms |
 | `loop` for 10 minutes, timer-driven, 48 kHz, 24-bit, on 2026-12-31 | All 28,800,000 frames identical. The cable waited 3.2 s |
 | `both` for 20 s, timer-driven, 6 times, on 2026-12-31 | All frames identical in 5 runs. The sixth lost audio when all four processors stalled for 65 ms |
 | `rate` with 500 ppm, timer-driven, 60 s, 3 times, on 2026-12-31 | Within 10 ppm of the wanted value |
+| `rate` with -500 ppm, timer-driven, 60 s, on 2026-12-31 | **Failed once**: wrong speed. Not repeated with this version |
+| `write` for 30 s, 96 kHz, 24-bit, while another program plays, on 2026-12-31 | **Left out 91 ms once.** 131 ms of audio were waiting after a stall. The cable's buffer holds 171 ms in this format, and the cable leaves audio out above 128 ms |
 | The same tests the evening before, host 55 to 100 % busy | **Lost audio** in all 4 runs of `write` for 5 minutes that finished, and 0.35 s in 13 places in 30 minutes of `loop` |
 | A program without administrator rights opens the audio device | **Was allowed before protocol 2.3. Now refused** (error 5) |
 | Update the driver from protocol 2.2 to 2.3 with 2 cables, without uninstalling the old driver, then `access` | Before the update, everyone could open all 4 private devices. Afterwards, only the intended users can. The class entries were already in the registry from an earlier test |
