@@ -65,7 +65,7 @@ pub struct BalloonRequest {
 /// the tray" hint was shown once
 const TRAY_HINT_SHOWN: &str = "tray_hint_shown";
 
-/// settings.json: the newer release a notification last told of
+/// settings.json: the newer release no notification tells of any more
 const UPDATE_NOTIFIED: &str = "update_notified";
 /// The broadcast's level (0..127) and whether it follows the Windows
 /// volume, kept between runs of the app (a broadcast started at full
@@ -7789,22 +7789,30 @@ impl CoreState {
     }
 
     /// The automatic check found a newer release: a balloon whose click
-    /// opens its page (v1). `repeat`: at every daily check, as on Windows;
-    /// else once per release, which stays in Settings
+    /// opens its page (v1), until [`Self::update_told`]. `repeat`: at every
+    /// daily check, as on Windows; else once per release
     fn announce_update(&self, u: &UpdateState, repeat: bool) {
         let Some(a) = &u.available else { return };
-        let _tx = self.service.settings_tx();
-        let mut s = self.service.settings();
-        let told = s.other.get(UPDATE_NOTIFIED).and_then(Value::as_str) == Some(a.version.as_str());
-        if told && !repeat {
+        let s = self.service.settings();
+        if s.other.get(UPDATE_NOTIFIED).and_then(Value::as_str) == Some(a.version.as_str()) {
             tracing::debug!("update: {} was told of already, no notification", a.version);
             return;
         }
         (self.balloon)(update_balloon(&s.language, a, &u.current_version));
-        if repeat {
+        if !repeat {
+            self.update_told(&a.version);
+        }
+    }
+
+    /// No notification about the release `version` any more: Settings has it.
+    /// app.update_later: the user answered the window's question about it.
+    fn update_told(&self, version: &str) {
+        let _tx = self.service.settings_tx();
+        let mut s = self.service.settings();
+        if s.other.get(UPDATE_NOTIFIED).and_then(Value::as_str) == Some(version) {
             return;
         }
-        s.other.insert(UPDATE_NOTIFIED.into(), Value::from(a.version.as_str()));
+        s.other.insert(UPDATE_NOTIFIED.into(), Value::from(version));
         if let Err(e) = s.save(&self.config_dir()) {
             tracing::warn!("cannot save the settings: {e}");
         }
@@ -9702,6 +9710,10 @@ impl CoreState {
                 self.hidden_to_tray();
                 Ok(Value::Null)
             }
+            Method::AppUpdateLater { version } => {
+                self.update_told(&version);
+                Ok(Value::Null)
+            }
             Method::SettingsBackup { path, pairings } => {
                 not_in_service_mode()?;
                 blocking(Box::new(move |me| {
@@ -10372,7 +10384,7 @@ mod tests {
     }
 
     #[test]
-    fn a_release_is_told_of_once_where_the_app_cannot_install_it() {
+    fn a_release_is_told_of_once_or_until_the_user_answers() {
         crate::os::install();
         let dir = std::env::temp_dir().join(format!("bluecaster-state-update-told-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -10415,9 +10427,18 @@ mod tests {
             state.announce_update(&found(version), false);
         }
         assert_eq!(shown.try_iter().collect::<Vec<_>>(), ["3.4.0"]);
-        // Windows: at every daily check
-        state.announce_update(&found("3.4.0"), true);
-        assert_eq!(shown.try_iter().count(), 1);
+        // Windows: at every daily check, until the user answers the window
+        for _ in 0..2 {
+            state.announce_update(&found("3.5.0"), true);
+        }
+        assert_eq!(shown.try_iter().count(), 2);
+        state.update_told("3.5.0");
+        state.announce_update(&found("3.5.0"), true);
+        let (state, shown) = start();
+        for version in ["3.5.0", "3.6.0"] {
+            state.announce_update(&found(version), true);
+        }
+        assert_eq!(shown.try_iter().collect::<Vec<_>>(), ["3.6.0"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
