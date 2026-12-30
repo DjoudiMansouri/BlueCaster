@@ -1746,6 +1746,19 @@ fn with_memo(
     }
 }
 
+/// Off Windows an adapter's ID names the USB port it is on: the settings
+/// follow a chosen one to its new port. True: they changed.
+fn follow_adapters(service: &Service) -> bool {
+    use os_api::Adapters as _;
+    let s = service.settings();
+    let (present, _) = bluecaster_core::adapter::scan(false, s.adapter_filter_on());
+    let serials = crate::os::host().usb_serials();
+    let mut saved = vec![s.adapter_id.as_str(), s.auracast_adapter_id.as_str(), s.auracast_assist_adapter_id.as_str()];
+    saved.extend(s.adapter_labels.keys().map(String::as_str).filter(|k| k.contains('\\')));
+    let moved = bluecaster_core::adapter::follow_ports(service.config_dir(), &saved, &present, &serials);
+    moved.iter().fold(false, |any, (from, to)| service.adapter_moved(from, to) || any)
+}
+
 /// The adapters, and whether one seems hung (AdapterState::hung). `busy`:
 /// the adapters a stack has open (Service::adapters_in_use); None opens
 /// no adapter to read its address (the read-only tests on a PC)
@@ -3606,6 +3619,9 @@ impl CoreState {
         let legacy = settings.legacy_max_media_payload();
         let profiles: Vec<Profile> = profiles::load(&dir).iter().map(|p| to_ipc_profile(p, legacy)).collect();
         let active = Some(settings.last_profile.clone()).filter(|n| profiles.iter().any(|p| &p.name == n));
+        if !cfg!(windows) && follow_adapters(&service) {
+            settings = service.settings();
+        }
         let (adapters, hung) = adapter_infos(&dir, &settings, Some(&service.adapters_in_use()));
         warn_invalid_firmware(&firmware_change(&[], &adapters).invalid);
         let service_mode = paths::service_mode();
@@ -4462,6 +4478,14 @@ impl CoreState {
                 return;
             }
             // PC audio link (developer mode)
+            // Windows' IDs may name a port too, but Windows keeps them: as
+            // before there
+            ServiceEvent::AdapterMoved { from, to } => {
+                if !cfg!(windows) {
+                    self.adapter_moved(&from, &to);
+                }
+                return;
+            }
             ServiceEvent::PcLink => {
                 let v = self.service.pc_link_status();
                 if v != s.pc_link {
@@ -5002,6 +5026,15 @@ impl CoreState {
             .map(|a| a.instance_id.clone())
     }
 
+    /// A stack read at `to` the address an adapter had at `from`. With one
+    /// still at `from` the two share an address, and nothing moved.
+    fn adapter_moved(&self, from: &str, to: &str) {
+        let there = |s: &Snapshot| s.adapter.adapters.iter().any(|a| a.instance_id.eq_ignore_ascii_case(from));
+        if !self.with_snapshot(there) && self.service.adapter_moved(from, to) {
+            self.publish(Event::Settings(Box::new(to_ipc_settings(&self.service.settings()))));
+        }
+    }
+
     pub fn refresh_adapters(&self) -> Vec<AdapterInfo> {
         let (list, fixed) = self.list_adapters();
         if fixed {
@@ -5016,6 +5049,9 @@ impl CoreState {
     /// The adapters anew, published; true if an adapter's firmware is there
     /// now that was missing or invalid
     fn list_adapters(&self) -> (Vec<AdapterInfo>, bool) {
+        if !cfg!(windows) && follow_adapters(&self.service) {
+            self.publish(Event::Settings(Box::new(to_ipc_settings(&self.service.settings()))));
+        }
         let (list, hung) =
             adapter_infos(&self.config_dir(), &self.service.settings(), Some(&self.service.adapters_in_use()));
         // Listing takes a while: the state it is put into is the one now (a
@@ -11282,6 +11318,49 @@ mod tests {
         assert_eq!(CoreSettings::load(&dir).pc_link.mic_output, "{new}");
         assert_eq!(s.service.settings().pc_link.mic_output, "{new}");
         assert_eq!(s.snapshot().1.settings.pc_link.mic_output, "{new}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_settings_follow_an_adapter_to_its_new_port() {
+        crate::os::install();
+        let dir = std::env::temp_dir().join(format!("bluecaster-state-ports-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (old, new) = (r"USB\VID_1234&PID_0001\1-4", r"USB\VID_1234&PID_0001\1-5");
+        let mut settings =
+            CoreSettings { adapter_id: old.into(), auracast_adapter_id: "other".into(), ..Default::default() };
+        settings.adapter_labels.insert(old.into(), "Desk".into());
+        settings.save(&dir).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let options = bluecaster_core::ServiceOptions {
+            config_dir: dir.clone(),
+            hci_tcp: None,
+            capture: bt_hci::capture::HciCapture::new(),
+            afh: None,
+            usb: Default::default(),
+        };
+        let service = Arc::new(Service::new(options, tx));
+        service.set_settings(CoreSettings::load(&dir));
+        let state = CoreState::new(service, Box::new(|_| {}), Box::new(|| {}), Box::new(|_| {}));
+        // Two adapters with one address: the chosen one is still there
+        let there: AdapterInfo = serde_json::from_value(serde_json::json!({
+            "instance_id": old, "vid": 0x1234, "pid": 1, "display_name": "", "device_name": "", "vendor": "",
+            "driver": "winusb", "driver_service": "", "realtek_chip": null, "firmware_present": null,
+            "firmware_files": []
+        }))
+        .unwrap();
+        let (_, s) = state.snapshot();
+        state.publish(Event::Adapter(AdapterState { adapters: vec![there], ..s.adapter.clone() }));
+        state.adapter_moved(old, new);
+        assert_eq!(state.service.settings().adapter_id, old);
+        state.publish(Event::Adapter(AdapterState { adapters: Vec::new(), ..s.adapter }));
+        state.adapter_moved(old, new);
+        assert_eq!(state.with_snapshot(|s| s.settings.adapter_id.clone()), new);
+        let kept = CoreSettings::load(&dir);
+        assert_eq!((kept.adapter_id.as_str(), kept.auracast_adapter_id.as_str()), (new, "other"));
+        assert_eq!(kept.adapter_labels.get(new).map(String::as_str), Some("Desk"));
+        assert_eq!(kept.adapter_labels.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

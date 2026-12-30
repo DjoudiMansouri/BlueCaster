@@ -524,6 +524,12 @@ pub enum IdleListen {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServiceEvent {
+    /// The adapter a stack runs on was at another place before (instance
+    /// IDs): its Bluetooth address told
+    AdapterMoved {
+        from: String,
+        to: String,
+    },
     State(StreamState, Msg),
     StreamInfo(StreamInfo),
     /// The headphones reported their volume (0..127)
@@ -1915,6 +1921,7 @@ impl Inner {
             // back (issue #427: the first read is the ROM code's)
             let dir = self.opts.config_dir.clone();
             let host = host.clone();
+            let events = self.events.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let _ = std::thread::Builder::new().name("adapter-address".into()).spawn(move || {
                 let adapter = Which { vid, pid, instance_id: &instance };
                 let mut address: Option<String> = None;
@@ -1922,8 +1929,10 @@ impl Inner {
                     if address.is_none()
                         && let Some(a) = host.local_address()
                     {
-                        if !instance.is_empty() {
-                            crate::adapter::save_address(&dir, adapter, &a);
+                        if !instance.is_empty()
+                            && let Some(from) = crate::adapter::save_address(&dir, adapter, &a)
+                        {
+                            let _ = events.send(ServiceEvent::AdapterMoved { from, to: instance.clone() });
                         }
                         crate::adapter::save_le_audio(&dir, adapter, Some(&a), capable);
                         crate::adapter::save_loaded_firmware(&dir, adapter, Some(&a), &firmware);
@@ -4458,6 +4467,27 @@ impl Service {
     /// same thread may take it again.
     pub fn settings_tx(&self) -> SettingsTxGuard<'_> {
         self.inner.settings_tx.enter()
+    }
+
+    /// The settings follow an adapter to another place
+    /// ([`Settings::move_adapter`]): saved and applied. A stack that runs
+    /// goes on. False: they named no such adapter.
+    pub fn adapter_moved(&self, from: &str, to: &str) -> bool {
+        let _tx = self.settings_tx();
+        let mut s = self.settings();
+        if !s.move_adapter(from, to) {
+            return false;
+        }
+        tracing::info!("adapter: a chosen one is on another USB port, the settings follow it");
+        if let Err(e) = s.save(&self.inner.opts.config_dir) {
+            tracing::warn!("cannot save the settings: {e}");
+        }
+        self.set_settings(s);
+        let mut asked = self.inner.host_adapter.lock().unwrap_or_else(|e| e.into_inner());
+        if asked.eq_ignore_ascii_case(from) {
+            *asked = to.to_owned();
+        }
+        true
     }
 
     pub fn settings(&self) -> Settings {

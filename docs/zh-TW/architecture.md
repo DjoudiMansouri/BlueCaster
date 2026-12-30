@@ -758,7 +758,7 @@ AAC 與 SBC 使用 A2DP 規格中定義的標準 Codec ID。
 | `pairing\link_keys.txt` | 連結金鑰：與 v1 或 2.0.x 配對過的耳機不需重新配對即可重新連線 |
 | `pairing\le_audio_bonds.tlv`、`pairing\le_audio_csip.txt` | LE Audio：LE 綁定資訊（含 GATT 伺服器持久保存的 CCC 值）以及協調集 |
 | `pairing\windows_le_keys.txt`、`pairing\replaced_windows_keys.json` | 從 Windows 匯入的 LE 金鑰（保存到藍牙堆疊將其加入為止）；以及 **還原原始驅動程式** 所取代的 Windows 金鑰 |
-| `adapters\adapter_caps.json` | 堆疊對每個介面卡得知的資訊（是否支援 LE Audio、位址、HCI 版本、Windows 中的名稱） |
+| `adapters\adapter_caps.json` | 堆疊對每個介面卡得知的資訊（是否支援 LE Audio、位址、HCI 版本、Windows 中的名稱，在 Linux 和 macOS 上還有 USB 序號） |
 | `adapters\driver\<instance id>.json` | 每個曾由 BlueCaster 變更驅動程式的介面卡先前使用的驅動程式 |
 | `firmware\` | 韌體檔案（`*.bin`、`*.hcd`、`ibt-*`；Intel 的也放在 `firmware\intel\`，與 linux-firmware 的配置相同）；舊版直接放在設定資料夾中的檔案會移到這裡 |
 | `logs\<YYYY-MM-DD>\core.log`、`ui.log`、`driver.log` | 核心、視窗與驅動程式輔助程式的記錄，每天一個資料夾（UTC）；未經遮蔽 |
