@@ -14,7 +14,7 @@ mod voice;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bt_api::{
     A2dpSetup, A2dpSource as _, BusyStart, Button, CapsObserver, ConfigureError, ConnectFailure, EndpointDef, Host,
@@ -254,6 +254,23 @@ fn more_headphones_have_a_queue_and_a_volume_of_their_own() {
     assert!(!host.output_link(slot).connected && !host.check_disconnected());
     host.output_close(slot);
     assert!(!host.output_link(slot).used);
+}
+
+/// Headphones that accept the connection and never go on do not hold up the
+/// others' next try
+#[test]
+fn more_headphones_that_do_not_finish_connecting_are_given_up() {
+    use bt_api::Outputs as _;
+    let fake = Fake::new(Behaviour { stays_silent: 1, ..paired() });
+    let host = try_start(&fake, config()).unwrap();
+    let begun = Instant::now();
+    let failure = host.output_connect_within(HEADPHONES, true, Duration::from_millis(500)).err();
+    assert_eq!(failure, Some(bt_api::ConnectFailure::NoAnswer));
+    assert!(begun.elapsed() >= Duration::from_millis(500));
+    until("the link's end", || !fake.world().has_link());
+    // The slot is free, and the next try finds them ready
+    let out = host.output_connect(HEADPHONES, true).ok().unwrap();
+    assert!(out.slot == 0 && host.output_link(0).connected);
 }
 
 #[test]
