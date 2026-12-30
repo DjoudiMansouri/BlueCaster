@@ -329,11 +329,13 @@ impl Cable {
             self.ring.begin_anew(self.ring.written);
         } else if fill - catching_up > target * 5 / 2 || fill > 3 * quarter.cast_signed() {
             self.hold.writer_starts(ring);
-            writer.skipped += (fill - target).cast_unsigned();
+            // Not to audio from before this program, which has written nothing
+            // for the time before its first frame
+            let first = |frame: i64| frame.max(0).cast_unsigned().max(self.ring.valid);
+            let from = first(end - target);
+            writer.skipped += from - first(writer.playing(now)).min(from);
             writer.plays(end - target, now);
-            // A short target must not reach audio from before this program
-            let from = end.saturating_sub(target).max(0).cast_unsigned();
-            self.ring.begin_anew(from.max(self.ring.valid));
+            self.ring.begin_anew(from);
         }
         self.ring.append(memory, (audio.len() / block) as u64, |before, out| {
             out.copy_from_slice(&audio[before as usize..][..out.len()]);
