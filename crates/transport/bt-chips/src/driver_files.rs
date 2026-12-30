@@ -16,6 +16,22 @@ use crate::inf::{self, Inf};
 /// core's diagnostics and verbose logging match on bt_host targets)
 const LOG_TARGET: &str = "bt_host::driver_files";
 
+/// Whether a file outside the Windows folder may be used
+type Trust = fn(&Path) -> bool;
+
+static TRUST: std::sync::OnceLock<Trust> = std::sync::OnceLock::new();
+
+/// From now on only files that pass `trust` are used from the vendors'
+/// folders outside the Windows folder. For the service: it loads them as
+/// SYSTEM, and any user can make such a folder
+/// (C:\ProgramData\Realtek\Patch) where the driver is not installed. The
+/// Windows folder needs no check: users cannot make files in the places
+/// searched there, although Windows often names the Users group as the owner
+/// of the driver store's packages.
+pub fn use_only(trust: Trust) {
+    let _ = TRUST.set(trust);
+}
+
 /// The file names to look for
 pub(crate) enum Names<'a> {
     /// These names, whatever their case
@@ -28,6 +44,16 @@ pub(crate) enum Names<'a> {
 /// packages whose lower-case folder name passes `package`, and in the
 /// Windows folder, System32, System32\drivers and `extra`
 pub(crate) fn find(windows: &Path, names: Names, package: &dyn Fn(&str) -> bool, extra: &[PathBuf]) -> Vec<PathBuf> {
+    find_with(windows, names, package, extra, TRUST.get().copied())
+}
+
+fn find_with(
+    windows: &Path,
+    names: Names,
+    package: &dyn Fn(&str) -> bool,
+    extra: &[PathBuf],
+    trust: Option<Trust>,
+) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     let store = windows.join("System32").join("DriverStore").join("FileRepository");
     if let Ok(entries) = std::fs::read_dir(store) {
@@ -39,9 +65,20 @@ pub(crate) fn find(windows: &Path, names: Names, package: &dyn Fn(&str) -> bool,
     }
     let folders =
         [windows.to_path_buf(), windows.join("System32"), windows.join("System32").join("drivers")].into_iter();
-    for folder in folders.chain(extra.iter().cloned()) {
+    for folder in folders {
         found.extend(in_folder(&folder, &names));
     }
+    let outside: Vec<PathBuf> = extra.iter().flat_map(|folder| in_folder(folder, &names)).collect();
+    let all = outside.len();
+    let trusted: Vec<PathBuf> = outside.into_iter().filter(|p| trust.is_none_or(|t| t(p))).collect();
+    if trusted.len() < all {
+        tracing::warn!(
+            target: LOG_TARGET,
+            "driver files: {} not used, as others than administrators can change them",
+            all - trusted.len()
+        );
+    }
+    found.extend(trusted);
     found.sort();
     found.dedup();
     let modified = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
@@ -313,6 +350,25 @@ mod tests {
         assert_eq!(exact.len(), 4, "{exact:?}");
         assert!(exact.iter().all(|p| !p.starts_with(&other)));
         assert_eq!(matching.len(), 5, "{matching:?}");
+    }
+
+    /// A planted file in a folder users can make is never the newest one
+    #[test]
+    fn untrusted_files_outside_the_windows_folder_are_left_out() {
+        let base = std::env::temp_dir().join(format!("bc-driver-trust-{}", std::process::id()));
+        let (windows, extra) = (base.join("Windows"), base.join("Patch"));
+        for d in [&windows, &extra] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("fw.dat"), b"x").unwrap();
+        }
+        let names = ["fw.dat".to_string()];
+        let search = |trust: Option<Trust>| {
+            find_with(&windows, Names::Exact(&names), &any_package, std::slice::from_ref(&extra), trust)
+        };
+        assert_eq!(search(None).len(), 2);
+        assert_eq!(search(Some(|_| true)).len(), 2);
+        assert_eq!(search(Some(|_| false)), [windows.join("fw.dat")]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

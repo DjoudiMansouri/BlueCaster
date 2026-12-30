@@ -607,6 +607,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// Where the service takes a driver's firmware from
+    #[test]
+    fn only_files_of_administrators_count_as_theirs() {
+        let windows = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        assert!(only_admins_change(&windows.join("System32").join("kernel32.dll")));
+        assert!(only_admins_change(&windows.join("explorer.exe")));
+        let dir = temp("firmware");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("fw.dat");
+        std::fs::write(&file, "x").unwrap();
+        open_to_users(&file);
+        assert!(!only_admins_change(&file));
+        assert!(!only_admins_change(&dir.join("missing")));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // A folder an installer made in %ProgramData%: users may add files
+        // of their own (which are not trusted), not change the installer's
+        let users = |mask, flags| Ace { kind: Ace::ALLOWED, flags, mask, sid: "S-1-5-32-545".into() };
+        let of = |owner: &str, ace| Access { owner: owner.into(), aces: Some(vec![ace]) };
+        let folder = |a: Access| a.only(&[SYSTEM_SID, ADMINISTRATORS_SID], READ_RIGHTS | CREATE_RIGHTS, false);
+        assert!(folder(of(ADMINISTRATORS_SID, users(0x116, 0x12))));
+        assert!(folder(of(SYSTEM_SID, users(0x1F_01FF, Ace::INHERIT_ONLY))));
+        // Their own folder; or theirs to delete from, move, or re-own
+        assert!(!folder(of("S-1-5-21-1-2-3-1001", users(0x12_00A9, 0))));
+        for right in [0x40, 0x1_0000, 0x4_0000, 0x8_0000, 0x1000_0000, 0x4000_0000] {
+            assert!(!folder(of(SYSTEM_SID, users(right, 0))), "{right:x}");
+        }
+        assert!(!folder(Access { owner: SYSTEM_SID.into(), aces: None }));
+    }
+
     fn junction(link: &Path, to: &Path) {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;

@@ -565,6 +565,10 @@ core keeps all its data in that folder instead of the user's folder.
   the ones that another account could change. The log says how many it moved.
 - If the folder is a link or cannot be secured, the service does not start.
   Windows' Application log then says what an administrator can do.
+- Any user can create folders such as `%ProgramData%\Realtek\Patch` on a PC
+  without that driver. In service mode, the core therefore uses firmware from
+  there only if administrators own the file and its folder, and nobody else can
+  change them.
 - In service mode, the core encrypts the pairing keys for its own account
   (`dpapi::Scope::Service`).
 - The window keeps its log in the user's folder.

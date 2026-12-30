@@ -6,6 +6,11 @@ use std::sync::Arc;
 /// the core), before anything uses the core or the crates below it
 pub(crate) fn install() {
     bluecaster_core::os_hooks::install(Arc::new(host()));
+    // The service and the processes it starts for a second adapter
+    #[cfg(windows)]
+    if win_sys::pipe::current_user_sid().is_ok_and(|s| s == win_sys::acl::SYSTEM_SID) {
+        bt_chips::driver_files::use_only(win_sys::acl::only_admins_change);
+    }
 }
 
 /// The system this program runs on
