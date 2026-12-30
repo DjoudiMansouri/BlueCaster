@@ -9,6 +9,7 @@ use bt_proto::l2cap::{CID_SIGNALING, Parsed, Signal, frame, parse_frame, parse_s
 use bt_proto::rtp;
 use bt_proto::sdp::{Element, Pdu, uuid};
 
+mod fuzz;
 mod hid;
 mod le;
 
