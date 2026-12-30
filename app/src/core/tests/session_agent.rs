@@ -229,6 +229,23 @@ fn wav_samples(path: &std::path::Path) -> Vec<i16> {
     data[44..].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect()
 }
 
+/// The samples of a file whose writer was told to stop, once `last` ends it.
+/// The core waits only a while for the agent to finish a file, and a busy
+/// disk takes longer.
+fn finished_wav(path: &Path, last: i16) -> Vec<i16> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let data = std::fs::read(path).unwrap();
+        // Its end is written before the header that counts it
+        let complete = data.get(40..44).is_some_and(|n| n == ((data.len() - 44) as u32).to_le_bytes());
+        let samples = if data.len() >= 44 { wav_samples(path) } else { Vec::new() };
+        if complete && samples.last() == Some(&last) || Instant::now() > deadline {
+            return samples;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn the_headset_microphone_is_written_by_the_agent_and_reopened_after_a_kill() {
     let (inst, pipe) = instance();
@@ -245,12 +262,12 @@ fn the_headset_microphone_is_written_by_the_agent_and_reopened_after_a_kill() {
     let mut p = out.producer().unwrap();
     let ramp: Vec<i16> = (1..=8000).collect();
     for block in ramp.chunks(120) {
-        assert_eq!(p.push(block), block.len());
+        assert_eq!(p.push(block), block.len(), "from sample {} on", block[0]);
         std::thread::sleep(Duration::from_millis(7));
     }
     assert_eq!(out.ended(), None);
     drop(out);
-    assert_eq!(wav_samples(&path), ramp);
+    assert!(finished_wav(&path, 8000) == ramp, "the file is not what was pushed");
     // A missing endpoint: the renderer's own error, as in this process
     let id = "{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}";
     let missing = RenderTarget::Endpoint { device_id: id.into(), prefill_ms: 40 };
@@ -260,6 +277,7 @@ fn the_headset_microphone_is_written_by_the_agent_and_reopened_after_a_kill() {
     let mut out = host.open_voice(&target, 16_000).unwrap();
     let mut p = out.producer().unwrap();
     let mut next = 1i16;
+    let mut refused = Vec::new();
     // For `ms`, and at least `samples` of the ramp: a sleep of 7 ms takes
     // 15.6 ms on a CI runner, which pushes half as many samples in that time
     let mut push_for = |ms: u64, samples: usize| {
@@ -271,8 +289,12 @@ fn the_headset_microphone_is_written_by_the_agent_and_reopened_after_a_kill() {
             let block: Vec<i16> = (0..120).map(|i| next.wrapping_add(i)).collect();
             next = next.wrapping_add(120);
             let started = Instant::now();
-            p.push(&block);
+            // Short: the core's own queue was full, else the agent lost it
+            let accepted = p.push(&block);
             took.push(started.elapsed());
+            if accepted < block.len() {
+                refused.push((block[0], accepted));
+            }
             std::thread::sleep(Duration::from_millis(7));
         }
         // Never waits, agent or none. A push that did would do so each time;
@@ -285,15 +307,21 @@ fn the_headset_microphone_is_written_by_the_agent_and_reopened_after_a_kill() {
     kill_pid(info.pid);
     push_for(300, 0);
     wait_for("the next agent", || hub.agent().is_some_and(|a| a.generation == info.generation + 1));
+    // Its file replaces the old one, which begins with sample 1
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while std::fs::read(&path).unwrap().get(44..46) == Some(&[1, 0]) {
+        assert!(Instant::now() < deadline, "the new agent's file");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     // Two seconds of samples for the new agent, of which the test wants one
     push_for(2000, 32_000);
     assert_eq!(out.ended(), None);
     drop(out);
     // The new agent's file: at least a second of the ramp, in order
-    let tail = wav_samples(&path);
+    let tail = finished_wav(&path, next.wrapping_sub(1));
     assert!(tail.len() >= 16_000, "{} samples", tail.len());
     let gaps: Vec<_> = tail.windows(2).enumerate().filter(|(_, w)| w[1] != w[0].wrapping_add(1)).collect();
-    assert!(gaps.is_empty(), "samples missing of {}: {gaps:?}", tail.len());
+    assert!(gaps.is_empty(), "samples missing of {}: {gaps:?}, refused by the core's queue: {refused:?}", tail.len());
     assert!(tail[0] > 120 * 60, "the new file starts with the old agent's samples");
     let _ = std::fs::remove_dir_all(&dir);
     hub.shutdown();
