@@ -291,7 +291,7 @@ Im Entwicklermodus hat **Alle Audiogeräte** zusätzlich die Registerkarte **Ent
 - Pakete werden in `logs\bundles\` des Einstellungsordners gespeichert. Die neuesten 3 bleiben erhalten.
 
 {: .note }
-Lassen Sie HCI-Mitschnitte aus, sofern Sie nicht darum gebeten wurden. HCI-Mitschnitte behalten Bluetooth-Adressen und Gerätenamen, aber nicht die Kopplungsschlüssel.
+Lassen Sie HCI-Mitschnitte aus, sofern Sie nicht darum gebeten wurden. Die HCI-Mitschnitte im Paket enthalten weder Audio noch Bluetooth-Adressen, Gerätenamen oder Kopplungsschlüssel. Wenn Sie HCI-Mitschnitte einschließen und im Entwicklermodus **Chip-Infos lesen** verwendet haben, enthält das Paket auch diesen Bericht mit der Adresse des Adapters.
 
 #### Ständige Aufzeichnung {#always-recorded}
 
@@ -338,7 +338,7 @@ Ein Adapter, den BlueCaster nicht verwenden kann (einige Modelle von MediaTek, Q
 | Registerkarte | Einstellungen |
 |:----------|:--------------|
 | Allgemein | Darstellung: Sprache, Design (System / Hell / Dunkel), Gerätereihenfolge (Nach Name / Nach Hinzufügedatum)<br>Start: **Mit Windows starten** und **Im Infobereich starten** (siehe [Mit Windows starten](#autostart)), **In den Infobereich minimieren** und **Kleines Fenster öffnen über** (siehe [Infobereich und Flyout](#tray))<br>Benachrichtigungen: **Benachrichtigen, wenn ein Gerät verbunden wird** (standardmäßig an); **Bei niedrigem Akkustand benachrichtigen**: **Unter 20%** (Standard), **Unter 10%**, **Unter 5%** oder **Nie**, einmal pro Verbindung<br>**Um einen Bericht bitten, wenn ein Gerät gut funktioniert** (standardmäßig ein): Auf der Seite **Start** erscheint die Frage nach 30 Minuten störungsfreier Wiedergabe an mindestens zwei Tagen. Der Bericht öffnet sich im Browser; gesendet wird er erst, wenn Sie ihn absenden |
-| Tastenkombinationen | Tastenkombinationen für **Verbinden oder trennen**, **Trennen**, **Zum nächsten Gerät wechseln**, **Mikrofon-Stummschaltung ein/aus**, **Equalizer ein/aus**, **BlueCaster öffnen**, **Kleines Fenster öffnen oder schließen** und **Audioverzögerung zurücksetzen** (siehe [Wachsende Verzögerung](#growing-delay)). |
+| Tastenkombinationen | Tastenkombinationen für **Verbinden oder trennen**, **Trennen**, **Zum nächsten Gerät wechseln**, **Lauter**, **Leiser**, **Mikrofon-Stummschaltung ein/aus**, **Modus des Headset-Mikrofons wechseln**, **Equalizer ein/aus**, **BlueCaster öffnen**, **Kleines Fenster öffnen oder schließen** und **Audioverzögerung zurücksetzen** (siehe [Wachsende Verzögerung](#growing-delay)). |
 | Updates | **Nach Updates suchen**, **Beim Start nach Updates suchen**, **Vorabversionen bei der Updatesuche einbeziehen**, **Jetzt aktualisieren** (siehe [Updates](#updates)) |
 | Erweitert | **Entwicklermodus** (siehe [Erweiterte Funktionen und Entwicklermodus](advanced#developer-mode)), **Einstellungsordner öffnen**, **Einrichtung ausführen**, **Sichern**, **Wiederherstellen**, **Alle Einstellungen zurücksetzen** |
 
@@ -357,7 +357,7 @@ Der **Einrichtungsassistent** öffnet sich beim ersten Start, bis Sie ihn einmal
 
 - **Linksklick** auf das Symbol im Infobereich öffnet das Flyout.
 - **Rechtsklick** öffnet das Menü: **BlueCaster öffnen**, Ihre Geräte (ein Klick verbindet das Gerät; ab dem elften stehen sie unter **Weitere Geräte**), beim Streamen an Ohrhörer mit Geräuschkontrolle die Modi der **Geräuschkontrolle**, **Trennen** und **Beenden**.
-- Beim Streamen kann das Menü außerdem **Mikrofon stummschalten** (wenn ein Headset-Mikrofon eingerichtet ist), **Equalizer** (wenn für das Gerät ein [Equalizer](#equalizer) eingerichtet ist) und **Audioverzögerung zurücksetzen** enthalten (siehe [Wachsende Verzögerung](#growing-delay)).
+- Beim Streamen kann das Menü außerdem **Lautstärke** (wenn die Kopfhörer ihre Lautstärke melden), **Headset-Mikrofon** mit seinen Modi (wenn **Mikrofon für Apps** eingerichtet ist), **Equalizer** (wenn für das Gerät ein [Equalizer](#equalizer) eingerichtet ist) und **Audioverzögerung zurücksetzen** enthalten (siehe [Wachsende Verzögerung](#growing-delay)).
 - Im Entwicklermodus zeigt **Entwickler > Funktionen > Akkustand im Infobereichssymbol anzeigen** den Akkustand des Geräts, an das gestreamt wird, als Zahl im Symbol. Meldet ein Gerät keinen Akkustand, bleibt das BlueCaster-Symbol.
 
 ### Adapter über den Infobereich wechseln {#tray-adapter}
@@ -413,7 +413,7 @@ BlueCaster für macOS wurde noch nicht mit echten Bluetooth-Adaptern oder Kopfh�
 
 Auf dem Mac ist Folgendes anders als unter Windows:
 
-- **Menüleiste:** Statt Infobereich-Symbol und Flyout hat BlueCaster ein Symbol in der Menüleiste. Das Menü zeigt den Verbindungsstatus und den Akkustand. Über das Menü können Sie außerdem ein Gerät verbinden oder trennen, das Mikrofon stummschalten, die Audioverzögerung zurücksetzen, den Equalizer ein- oder ausschalten, die Geräuschkontrolle ändern sowie BlueCaster öffnen und beenden.
+- **Menüleiste:** Statt Infobereich-Symbol und Flyout hat BlueCaster ein Symbol in der Menüleiste. Das Menü zeigt den Verbindungsstatus und den Akkustand. Über das Menü können Sie außerdem ein Gerät verbinden oder trennen, die Lautstärke ändern, den Modus des Headset-Mikrofons wechseln, die Audioverzögerung zurücksetzen, den Equalizer ein- oder ausschalten, die Geräuschkontrolle ändern sowie BlueCaster öffnen und beenden.
 - **Fenster schließen:** Der Ton läuft weiter, und BlueCaster bleibt im Dock. Klicken Sie auf das Symbol im Dock, um das Fenster wieder zu öffnen. Um BlueCaster zu beenden, wählen Sie **BlueCaster beenden** oder drücken Sie Cmd+Q.
 - **Automatischer Start:** Schalten Sie **Einstellungen > Allgemein > Bei der Anmeldung starten** ein. Das BlueCaster-Fenster öffnet sich dann bei jeder Anmeldung an Ihrem Mac.
 - **Einstellungen:** Sie können auch in der Menüleiste **BlueCaster > Einstellungen …** wählen oder Cmd+, (Komma) drücken.

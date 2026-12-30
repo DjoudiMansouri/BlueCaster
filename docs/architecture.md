@@ -761,7 +761,7 @@ Everything is stored in the settings folder: `%APPDATA%\BlueCaster` on Windows, 
 | `adapters\driver\<instance id>.json` | The previous driver of each adapter whose driver BlueCaster changed |
 | `firmware\` | Firmware files (`*.bin`, `*.hcd`, `ibt-*`; Intel's also in `firmware\intel\`, as linux-firmware lays them out); files earlier versions kept loose in the settings folder are moved there |
 | `logs\<YYYY-MM-DD>\core.log`, `ui.log`, `driver.log` | The logs of the core, the window and the driver helper, one folder per day (UTC); not masked |
-| `hci_<date>_<time>.pklg` | HCI captures you start yourself (Diagnostics). They keep the pairing keys, so diagnostic bundles leave them out |
+| `hci_<date>_<time>.pklg` | HCI captures you start yourself (Diagnostics). Diagnostic bundles include only masked captures: no audio, addresses, names, pairing keys, or keyboard and mouse input |
 | `logs\hci\*.pklg` | HCI captures: the flight recorder's, written when a stream fails or a connection is lost (the newest 10) |
 | `logs\probe\` | Chip probe and chip script reports (the newest 10) |
 | `logs\crash\` | Crash reports: a text file per crash, on Windows also a minidump (`*.dmp`) (the newest 5 per program) |

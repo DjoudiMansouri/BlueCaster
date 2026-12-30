@@ -53,6 +53,10 @@ pub const FEATURES: &[&str] = &[
 /// range (0..127)
 pub const MAX_VOLUME_STEP: i16 = 127;
 
+/// What a volume shortcut key moves the headphone volume by (of 0..127):
+/// 16 steps from silent to full, as a phone's volume buttons
+pub const HOTKEY_VOLUME_STEP: i16 = 8;
+
 /// The longest `device.scan` (seconds); a longer one is cut to it
 pub const MAX_SCAN_SECONDS: u32 = 600;
 
@@ -2804,8 +2808,15 @@ pub enum HotkeyAction {
     Disconnect,
     /// Connects the next saved device, in the tray menu's order
     NextDevice,
+    /// Turns the headphone volume up or down by [`HOTKEY_VOLUME_STEP`]
+    /// (stream.volume_step)
+    VolumeUp,
+    VolumeDown,
     /// Mutes or unmutes the headset microphone (Home's microphone button)
     MicMute,
+    /// The next headset mode of the device in use, in the order of the
+    /// window's mode buttons: Off, Auto and, in developer mode, On
+    HeadsetMode,
     /// Restarts the A2DP stream (stream.resync)
     Resync,
     /// Turns the equalizers of the device in use off or on (Home's EQ button)
@@ -2835,11 +2846,14 @@ pub enum HotkeyAction {
 
 impl HotkeyAction {
     /// Every action, in the order Settings lists them
-    pub const ALL: [HotkeyAction; 16] = [
+    pub const ALL: [HotkeyAction; 19] = [
         HotkeyAction::ConnectToggle,
         HotkeyAction::Disconnect,
         HotkeyAction::NextDevice,
+        HotkeyAction::VolumeUp,
+        HotkeyAction::VolumeDown,
         HotkeyAction::MicMute,
+        HotkeyAction::HeadsetMode,
         HotkeyAction::Resync,
         HotkeyAction::EqToggle,
         HotkeyAction::MuteOutput,
@@ -2860,7 +2874,10 @@ impl HotkeyAction {
             HotkeyAction::ConnectToggle => "connect_toggle",
             HotkeyAction::Disconnect => "disconnect",
             HotkeyAction::NextDevice => "next_device",
+            HotkeyAction::VolumeUp => "volume_up",
+            HotkeyAction::VolumeDown => "volume_down",
             HotkeyAction::MicMute => "mic_mute",
+            HotkeyAction::HeadsetMode => "headset_mode",
             HotkeyAction::Resync => "resync",
             HotkeyAction::EqToggle => "eq_toggle",
             HotkeyAction::MuteOutput => "mute_output",
@@ -3402,6 +3419,38 @@ impl TrayModel {
         let mut ids = Vec::new();
         add(&self.items, &mut ids);
         ids.into_iter()
+    }
+
+    /// The menu for a system whose menu has one level (Linux's tray, macOS'
+    /// menu bar item): a submenu's items follow in its place, below its
+    /// label as a heading that cannot be chosen (id ""), between separators
+    pub fn flat_items(&self) -> Vec<TrayItem> {
+        fn separate(flat: &mut Vec<TrayItem>) {
+            if !matches!(flat.last(), None | Some(TrayItem::Separator)) {
+                flat.push(TrayItem::Separator);
+            }
+        }
+        fn add(items: &[TrayItem], flat: &mut Vec<TrayItem>, after_submenu: &mut bool) {
+            for i in items {
+                if std::mem::take(after_submenu) {
+                    separate(flat);
+                }
+                match i {
+                    TrayItem::Submenu { label, items } => {
+                        separate(flat);
+                        flat.push(TrayItem::Item { id: String::new(), label: label.clone(), enabled: false });
+                        add(items, flat, &mut false);
+                        *after_submenu = true;
+                    }
+                    // Never two in a row
+                    TrayItem::Separator => separate(flat),
+                    item => flat.push(item.clone()),
+                }
+            }
+        }
+        let mut flat = Vec::new();
+        add(&self.items, &mut flat, &mut false);
+        flat
     }
 }
 
@@ -7001,6 +7050,40 @@ mod tests {
         let custom = m(serde_json::json!({"method": "stream.start_custom", "params": {
             "device": "AA:BB:CC:DD:EE:FF", "codec": "sbc", "quality": "hq", "source": "tone"}}));
         assert!(matches!(custom, Method::StreamStartCustom { sample_rate: None, source_id: None, .. }));
+    }
+
+    /// A menu of one level: a submenu's items below its label, set apart
+    #[test]
+    fn a_flat_tray_menu_has_headings_for_its_submenus() {
+        let item = |id: &str| TrayItem::Item { id: id.into(), label: id.to_uppercase(), enabled: true };
+        let submenu = |label: &str, ids: &[&str]| TrayItem::Submenu {
+            label: label.into(),
+            items: ids.iter().map(|id| item(id)).collect(),
+        };
+        let items = vec![
+            item("open"),
+            TrayItem::Separator,
+            item("d0"),
+            submenu("More", &["d1"]),
+            TrayItem::Separator,
+            submenu("Volume", &["v1", "v0"]),
+            submenu("Mic", &["m0"]),
+            item("exit"),
+        ];
+        let model = TrayModel { items, ..TrayModel::default() };
+        let shown: Vec<String> = model
+            .flat_items()
+            .iter()
+            .map(|i| match i {
+                TrayItem::Separator => "-".into(),
+                TrayItem::Item { id, label, enabled: false } if id.is_empty() => format!("# {label}"),
+                TrayItem::Item { id, .. } | TrayItem::Check { id, .. } => id.clone(),
+                TrayItem::Submenu { .. } => panic!("a submenu is left"),
+            })
+            .collect();
+        let flat =
+            ["open", "-", "d0", "-", "# More", "d1", "-", "# Volume", "v1", "v0", "-", "# Mic", "m0", "-", "exit"];
+        assert_eq!(shown, flat);
     }
 
     /// The tools' methods ("tool_controls"): enums, bools and numbers only;

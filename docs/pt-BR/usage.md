@@ -291,7 +291,7 @@ No modo de desenvolvedor, **Todos os dispositivos de áudio** também tem uma gu
 - Os pacotes são salvos em `logs\bundles\` dentro da pasta de configurações. Os 3 mais recentes são mantidos.
 
 {: .note }
-Deixe as capturas HCI desativadas, a menos que alguém tenha pedido. As capturas HCI mantêm os endereços Bluetooth e os nomes dos dispositivos, mas não as chaves de pareamento.
+Deixe as capturas HCI desativadas, a menos que alguém tenha pedido. As capturas HCI do pacote não contêm áudio, endereços Bluetooth, nomes de dispositivos nem chaves de pareamento. Se você incluir as capturas HCI e tiver usado **Ler informações do chip** no modo de desenvolvedor, o pacote também conterá esse relatório, com o endereço do adaptador.
 
 #### Sempre gravado {#always-recorded}
 
@@ -338,7 +338,7 @@ Um adaptador que o BlueCaster não pode usar (alguns modelos MediaTek, Qualcomm 
 | Guia | Configurações |
 |:------|:--------------|
 | Geral | Aparência: Idioma, tema (Sistema / Claro / Escuro), ordem dos dispositivos (Por nome / Por data de adição)<br>Inicialização: **Iniciar com o Windows** e **Iniciar na área de notificação** (consulte [Iniciar com o Windows](#autostart)), **Minimizar para a área de notificação** e **Abrir a janela da área de notificação a partir de** (consulte [Ícone e janela da área de notificação](#tray))<br>Notificações: **Notificar quando um dispositivo se conectar** (ativado por padrão); **Notificar quando a bateria estiver fraca**: **Abaixo de 20%** (o padrão), **Abaixo de 10%**, **Abaixo de 5%** ou **Nunca**, uma vez por conexão<br>**Pedir um relatório quando um dispositivo funcionar bem** (ativado por padrão): o Início pergunta após 30 minutos de reprodução sem problemas em pelo menos dois dias. O relatório abre no navegador, e nada é enviado até você enviá-lo |
-| Atalhos | Atalhos para **Conectar ou desconectar**, **Desconectar**, **Mudar para o próximo dispositivo**, **Silenciar ou reativar o microfone**, **Ativar ou desativar o equalizador**, **Abrir BlueCaster**, **Abrir ou fechar a janela da área de notificação** e **Redefinir atraso de áudio** (consulte [Atraso que aumenta](#growing-delay)). |
+| Atalhos | Atalhos para **Conectar ou desconectar**, **Desconectar**, **Mudar para o próximo dispositivo**, **Aumentar o volume**, **Diminuir o volume**, **Silenciar ou reativar o microfone**, **Alternar o modo do microfone do headset**, **Ativar ou desativar o equalizador**, **Abrir BlueCaster**, **Abrir ou fechar a janela da área de notificação** e **Redefinir atraso de áudio** (consulte [Atraso que aumenta](#growing-delay)). |
 | Atualizações | **Verificar atualizações**, **Verificar atualizações na inicialização**, **Incluir versões preliminares na busca por atualizações**, **Atualizar agora** (consulte [Atualizações](#updates)) |
 | Avançado | **Modo de desenvolvedor** (consulte [Recursos avançados e modo de desenvolvedor](advanced#developer-mode)), **Abrir pasta de configurações**, **Executar configuração**, **Fazer backup**, **Restaurar**, **Redefinir todas as configurações** |
 
@@ -357,7 +357,7 @@ O **Assistente de configuração** abre na primeira inicialização, até você 
 
 - **Clique com o botão esquerdo** no ícone da área de notificação para abrir a janela da área de notificação.
 - **Clique com o botão direito** para abrir o menu: **Abrir BlueCaster**, seus dispositivos (clique em um para conectá-lo; se houver mais de 10, os demais ficam em **Mais dispositivos**), os modos de **Controle de ruído** enquanto transmite para fones com controle de ruído, **Desconectar** e **Sair**.
-- Durante a transmissão, o menu também pode mostrar **Silenciar microfone** (se houver um microfone de headset configurado), **Equalizador** (se o dispositivo tiver um [equalizador](#equalizer) configurado) e **Redefinir atraso de áudio** (consulte [Atraso que aumenta](#growing-delay)).
+- Durante a transmissão, o menu também pode mostrar **Volume** (se os fones informarem o volume), **Microfone do headset** com seus modos (se **Microfone para aplicativos** estiver configurado), **Equalizador** (se o dispositivo tiver um [equalizador](#equalizer) configurado) e **Redefinir atraso de áudio** (consulte [Atraso que aumenta](#growing-delay)).
 - No modo de desenvolvedor, ative **Desenvolvedor > Recursos > Mostrar o nível de bateria no ícone da área de notificação** para mostrar em número o nível de bateria do dispositivo que recebe a transmissão. Se o dispositivo não informar o nível de bateria, o ícone do BlueCaster continua.
 
 ### Alternar o adaptador pelo menu da área de notificação {#tray-adapter}
@@ -413,7 +413,7 @@ O BlueCaster para macOS ainda não foi testado com adaptadores Bluetooth nem fon
 
 No Mac, há estas diferenças em relação ao Windows:
 
-- **Barra de menus:** O BlueCaster tem um ícone na barra de menus em vez do ícone e da janela da área de notificação. O menu mostra o status da conexão e o nível da bateria. Pelo menu, você também pode conectar ou desconectar um dispositivo, silenciar o microfone, redefinir o atraso de áudio, ativar ou desativar o equalizador, mudar o controle de ruído, abrir ou encerrar o BlueCaster.
+- **Barra de menus:** O BlueCaster tem um ícone na barra de menus em vez do ícone e da janela da área de notificação. O menu mostra o status da conexão e o nível da bateria. Pelo menu, você também pode conectar ou desconectar um dispositivo, ajustar o volume, alternar o modo do microfone do headset, redefinir o atraso de áudio, ativar ou desativar o equalizador, mudar o controle de ruído, abrir ou encerrar o BlueCaster.
 - **Ao fechar a janela:** O áudio continua e o BlueCaster permanece no Dock. Clique no ícone do Dock para abrir a janela novamente. Para encerrar o BlueCaster, escolha **Sair do BlueCaster** ou pressione Cmd+Q.
 - **Início automático:** Ative **Configurações > Geral > Abrir ao iniciar sessão**. A janela do BlueCaster é aberta sempre que você inicia sessão no Mac.
 - **Ajustes:** Você também pode escolher **BlueCaster > Ajustes…** na barra de menus ou pressionar Cmd+, (vírgula).
