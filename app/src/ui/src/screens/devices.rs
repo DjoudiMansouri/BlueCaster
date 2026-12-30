@@ -227,7 +227,7 @@ fn all_settings(s: &Settings, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
             ),
         ),
         (
-            offers.media_keys,
+            offers.media_keys || offers.media_keys_feature && ui_model::view::developer::media_keys(s),
             ui::toggle(
                 "media-keys",
                 t("settings.media_keys"),

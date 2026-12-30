@@ -535,4 +535,4 @@ Bluetooth'u kapattığınızda klavyeler ve fareler dahil tüm Bluetooth cihazla
 - **Menü çubuğu:** BlueCaster'ın bildirim alanı simgesi yerine menü çubuğunda bir simgesi vardır. Menüde bağlantı durumu ve pil düzeyi gösterilir. Menüden bir cihazı bağlayabilir veya bağlantısını kesebilir, gürültü denetimini değiştirebilir, BlueCaster'ı açabilir ve uygulamadan çıkabilirsiniz.
 - **Pencereyi kapatma:** Ses çalmaya devam eder ve BlueCaster Dock'ta kalır. BlueCaster'ı durdurmak için **BlueCaster'dan çık**'ı seçin veya Cmd+Q tuşlarına basın.
 - **Güncelleştirmeler:** BlueCaster yeni sürümleri bildirir ancak yükleyemez. Yeni sürümü sürüm sayfasından indirin. macOS için bir sürüm yoksa [uygulamayı kendiniz derleyin](building#macos). Ardından eski uygulamayı yenisiyle değiştirin.
-- **Henüz kullanılamayanlar:** Tek bir uygulamanın sesini gönderme, kulaklığın oynat/duraklat ve parça düğmeleri.
+- **Kulaklık düğmeleri:** Çalmayı kulaklığın oynat/duraklat ve parça düğmeleriyle denetlemek için geliştirici modunda **Geliştirici > Özellikler > Çalmayı ses cihazının düğmeleriyle denetle** seçeneğini açın. Bu özellik henüz bir Mac'te test edilmedi.

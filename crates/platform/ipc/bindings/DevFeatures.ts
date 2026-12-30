@@ -107,6 +107,11 @@ virtual_keyboard: boolean,
  */
 own_cable: boolean, 
 /**
+ * macOS only: the headphones' buttons act as media keys, which takes the
+ * Accessibility permission (elsewhere they need no feature)
+ */
+media_keys: boolean, 
+/**
  * Tools > Codec tester: per-headphone, which codecs and
  * settings really work (declared / negotiated / heard)
  */
