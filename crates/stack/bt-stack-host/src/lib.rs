@@ -330,6 +330,9 @@ impl StackHost {
             tracing::error!("this Realtek adapter runs without its firmware, and none was loaded");
             return Err(InitFailure::NotSupported);
         }
+        if let Some(why) = firmware::missing_loader_warning(c.manufacturer).filter(|_| bare) {
+            tracing::warn!("{why}");
+        }
         prepare_mediatek(&stack, le_audio);
         prepare_broadcom(&stack, voice_over_usb, voice);
         stack.set_cross_keys(cross_keys);
