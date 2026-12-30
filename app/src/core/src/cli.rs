@@ -168,6 +168,9 @@ LE Audio (experimental, LC3 over LE isochronous channels):
   --le-mic-game-any-chip  without low latency and with the microphone: the
                         Game context for one stereo headset of any controller,
                         not only Qualcomm's
+  --no-le-relink-classic  do not reset a stuck LE Audio device over classic
+                        Bluetooth when it stops answering over LE (developer
+                        mode does, unless the setting is off)
   --le-scan [seconds]   list the LE Audio devices nearby and exit
   --le-probe [address]  list every LE advertiser nearby with its advertising
                         data; with an address, connect to it, list its GATT
@@ -700,6 +703,9 @@ struct LeArgs {
     assist_bis: Vec<u8>,
     /// --assist-leave
     assist_leave: bool,
+    /// --no-le-relink-classic: do not reset a stuck LE Audio device over
+    /// classic for this session (developer mode does by default)
+    relink_classic_off: bool,
 }
 
 /// --le-scan without a time (v1 scan_seconds)
@@ -1130,6 +1136,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--le-sim-volume" => a.le.sim_volume = Some(value(&mut it, "--le-sim-volume")?),
             "--le-low-latency" => a.le.low_latency = true,
             "--le-app" => (a.le.on, a.le.app) = (true, true),
+            "--no-le-relink-classic" => a.le.relink_classic_off = true,
             "--le-scan" => {
                 a.le.on = true;
                 let secs = match it.peek() {
@@ -1439,6 +1446,13 @@ fn run_command(args: &[String]) -> i32 {
         },
         tx,
     ));
+    // --no-le-relink-classic: turn off resetting a stuck LE Audio device
+    // over classic for this session (set_settings does not write the file)
+    if a.le.relink_classic_off {
+        let mut s = service.settings();
+        s.le_relink_via_classic = false;
+        service.set_settings(s);
+    }
     // --sink-hci-tcp: the tool's own process on the emulator's second
     // virtual controller (also for sink.start over --ipc)
     service.set_sink_tcp(a.sink_hci_tcp.clone());
@@ -1762,6 +1776,9 @@ fn run_command(args: &[String]) -> i32 {
         headset_mic: if a.headset_mic_toggle.is_empty() { a.headset_mic } else { HeadsetMic::Off },
         mic_output: a.mic_output.clone(),
         voice_codec: a.voice_codec,
+        // The virtual active call is the codec tester's doing; the command line
+        // uses the real headset-mic path (no simulated call).
+        voice_as_call: false,
         mic_processing: a.mic_processing,
     };
     request.set_sbc_frame(a.sbc);
@@ -3195,14 +3212,19 @@ fn le_setup(
     if host.le_short_frames_failed() {
         return le_setup_ten_ms(host, devices, request, e);
     }
-    if !host.le_duplex_failed() {
+    let vendor = host.le_vendor_duplex_failed();
+    if !vendor && !host.le_duplex_failed() {
         return r;
     }
     tracing::warn!("LE Audio: {}", bluecaster_core::duplex_failed_line(e));
     host.le_stop_stream();
     host.le_disconnect_all();
     let ids = le_connect_group(&OnStack(host), devices, &mut std::io::stdout()).ok_or_else(String::new)?;
-    let usual = bt_api::LeStreamRequest { duplex_refused: true, ..request.clone() };
+    let usual = bt_api::LeStreamRequest {
+        duplex_refused: request.duplex_refused || !vendor,
+        vendor_duplex_refused: request.vendor_duplex_refused || vendor,
+        ..request.clone()
+    };
     host.le_start_stream(ids, usual, &bluecaster_core::le_silence_set)
 }
 

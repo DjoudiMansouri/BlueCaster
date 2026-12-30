@@ -260,6 +260,19 @@ pub fn access(m: &Method) -> Access {
         Method::AppClose => Open,
         // The call inside must be one that needs an administrator
         Method::AppRunAsAdmin { .. } => Open,
+        // Developer-mode tool, as the Measure tool: reads capabilities and
+        // drives the ordinary stream path; no device secrets
+        Method::CodecTestStore
+        | Method::CodecTestScan { .. }
+        | Method::CodecTestForce { .. }
+        | Method::CodecTestForceCustom { .. }
+        | Method::CodecPresetCatalogue
+        | Method::CodecTestMark { .. }
+        | Method::CodecTestReset { .. }
+        | Method::CodecTestHeard { .. }
+        | Method::CodecTestSignal { .. }
+        | Method::CodecTestMicLevel
+        | Method::CodecTestMicOutput { .. } => Open,
     }
 }
 

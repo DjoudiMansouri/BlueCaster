@@ -77,6 +77,9 @@ fn default_away_minutes() -> u32 {
 fn default_away_count() -> u32 {
     10
 }
+fn default_codec_test_stability_secs() -> u32 {
+    15
+}
 
 /// The pages for headphones out of range after the quick attempts
 /// ([`Settings::away_reconnect`])
@@ -489,6 +492,19 @@ pub struct Settings {
     pub le_audio_low_latency: bool,
     /// Check stereo timing more often for all LC3 unicast streams.
     pub le_fast_realign: bool,
+    /// An LE Audio headphone that stops answering over LE after a failed
+    /// stream (its ASE/CIS left half-open, every LE connect then returns
+    /// NoAnswer for minutes, e.g. LE520pro) is reset by a brief classic
+    /// (BR/EDR) connection, then LE is retried. On by default, in developer
+    /// mode only ([`Settings::relinks_via_classic`]); needs a classic link
+    /// key (from the LE pairing, see `classic_instead`).
+    pub le_relink_via_classic: bool,
+    /// Codec tester: how many seconds a forced stream must stay up before the
+    /// sweep calls it stable. A stream that negotiates then drops within this
+    /// window is marked Unstable (orange). Longer catches late drops (e.g.
+    /// LE520pro's HCI 0x08 after several seconds) at the cost of a slower sweep.
+    #[serde(default = "default_codec_test_stability_secs")]
+    pub codec_test_stability_secs: u32,
 
     /// Codecs > "Auto-select the codec with the highest quality", for every
     /// device (issue #86; each device had its own before schema 5): on,
@@ -777,6 +793,8 @@ impl Default for Settings {
             adapter_filter: true,
             le_audio_low_latency: false,
             le_fast_realign: true,
+            le_relink_via_classic: true,
+            codec_test_stability_secs: default_codec_test_stability_secs(),
             auto_codec: true,
             max_media_payload: None,
             other: BTreeMap::new(),
@@ -1092,6 +1110,13 @@ impl Settings {
     /// works either way.
     pub fn auto_connects(&self, address: &str) -> bool {
         !self.device_modes.get(&address.trim().to_uppercase()).is_some_and(|m| m.no_auto_connect)
+    }
+
+    /// [`Settings::le_relink_via_classic`] in force: developer mode only.
+    /// Headphones out of range or in use by a phone fail the same way, and
+    /// the classic page takes them from the phone.
+    pub fn relinks_via_classic(&self) -> bool {
+        self.debug_mode && self.le_relink_via_classic
     }
 
     /// The pages for headphones out of range in force: as set in developer
@@ -1613,6 +1638,23 @@ mod tests {
         let saved = serde_json::to_string(&off).unwrap();
         let loaded: Settings = serde_json::from_str(&saved).unwrap();
         assert!(!loaded.le_fast_realign);
+    }
+
+    #[test]
+    fn le_relink_via_classic_defaults_on_and_an_explicit_off_round_trips() {
+        assert!(Settings::default().le_relink_via_classic);
+        assert!(serde_json::from_str::<Settings>("{}").unwrap().le_relink_via_classic);
+
+        let off = Settings { le_relink_via_classic: false, ..Settings::default() };
+        let saved = serde_json::to_string(&off).unwrap();
+        let loaded: Settings = serde_json::from_str(&saved).unwrap();
+        assert!(!loaded.le_relink_via_classic);
+
+        // Developer mode only
+        let on = |debug_mode, le_relink_via_classic| {
+            Settings { debug_mode, le_relink_via_classic, ..Settings::default() }.relinks_via_classic()
+        };
+        assert!(on(true, true) && !on(true, false) && !on(false, true));
     }
 
     #[test]
