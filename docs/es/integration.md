@@ -112,7 +112,7 @@ Las tramas de más de 4 MiB se rechazan.
    {"type": "welcome", "protocol": 1, "server": "bluecaster-core/3.1.9", "features": ["rfcomm", "media_button", "tool_controls", ...]}
    {"type": "reject", "reason": "protocol 2 not supported (core speaks 1)"}
    ```
-3. El núcleo envía un `snapshot` con todo su estado y, después, `event`s.
+3. Cuando está listo, el núcleo envía un `snapshot` con todo su estado y, después, `event`s. Si el núcleo acaba de iniciarse, puede tardar varios segundos. Espere a recibir el `snapshot` antes de enviar solicitudes.
 
 La versión del protocolo debe coincidir exactamente. Las ampliaciones compatibles con versiones anteriores se anuncian en `features` (consulte [Compatibilidad](#compatibility)).
 

@@ -112,7 +112,7 @@ nav_order: 2.7
    {"type": "welcome", "protocol": 1, "server": "bluecaster-core/3.1.9", "features": ["rfcomm", "media_button", "tool_controls", ...]}
    {"type": "reject", "reason": "protocol 2 not supported (core speaks 1)"}
    ```
-3. Ядро надсилає `snapshot` з усім своїм станом, а потім події `event`.
+3. Коли ядро готове, воно надсилає `snapshot` з усім своїм станом, а потім події `event`. Одразу після запуску ядра на це може знадобитися кілька секунд. Дочекайтеся `snapshot`, перш ніж надсилати запити.
 
 Версія протоколу має збігатися точно. Зворотно сумісні доповнення натомість оголошуються в `features` (див. [Сумісність](#compatibility)).
 

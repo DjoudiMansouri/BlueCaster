@@ -112,7 +112,7 @@ BlueCaster 服务是开发者模式中的一个原型功能，让用户可以在
    {"type": "welcome", "protocol": 1, "server": "bluecaster-core/3.1.9", "features": ["rfcomm", "media_button", "tool_controls", ...]}
    {"type": "reject", "reason": "protocol 2 not supported (core speaks 1)"}
    ```
-3. 核心先发送包含全部状态的 `snapshot`，之后发送各个 `event`。
+3. 核心准备就绪后，先发送包含全部状态的 `snapshot`，之后发送各个 `event`。如果核心刚刚启动，这可能需要几秒钟。请在收到 `snapshot` 后再发送请求。
 
 协议版本必须完全一致。向后兼容的新增内容则在 `features` 中公布（请参阅[兼容性](#compatibility)）。
 

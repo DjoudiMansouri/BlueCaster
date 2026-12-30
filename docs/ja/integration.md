@@ -112,7 +112,7 @@ BlueCaster サービスは、サインイン画面で Bluetooth のキーボー�
    {"type": "welcome", "protocol": 1, "server": "bluecaster-core/3.1.9", "features": ["rfcomm", "media_button", "tool_controls", ...]}
    {"type": "reject", "reason": "protocol 2 not supported (core speaks 1)"}
    ```
-3. コアは状態全体を含む `snapshot` を送り、その後は `event` を送ります。
+3. コアは準備が整うと、状態全体を含む `snapshot` を送り、その後は `event` を送ります。コアの起動直後は、`snapshot` が届くまでに数秒かかることがあります。リクエストは `snapshot` を受け取ってから送ってください。
 
 プロトコルのバージョンは完全に一致する必要があります。互換性を保った機能の追加は、バージョンではなく `features` で通知します（[互換性](#compatibility)を参照）。
 

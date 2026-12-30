@@ -112,7 +112,7 @@ BlueCaster 서비스는 로그인 화면에서 Bluetooth 키보드와 마우스�
    {"type": "welcome", "protocol": 1, "server": "bluecaster-core/3.1.9", "features": ["rfcomm", "media_button", "tool_controls", ...]}
    {"type": "reject", "reason": "protocol 2 not supported (core speaks 1)"}
    ```
-3. 코어가 전체 상태를 담은 `snapshot`을 보내고, 이후 `event`를 보냅니다.
+3. 코어는 준비가 되면 전체 상태를 담은 `snapshot`을 보내고, 이후 `event`를 보냅니다. 코어가 막 시작된 경우에는 몇 초 정도 걸릴 수 있습니다. 요청은 `snapshot`을 받은 뒤에 보내세요.
 
 프로토콜 버전은 정확히 일치해야 합니다. 하위 호환되는 추가 기능은 버전 대신 `features`로 알립니다([호환성](#compatibility) 참고).
 

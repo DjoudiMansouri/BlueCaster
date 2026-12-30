@@ -112,7 +112,7 @@ Her iki yöndeki her ileti tek bir çerçevedir:
    {"type": "welcome", "protocol": 1, "server": "bluecaster-core/3.1.9", "features": ["rfcomm", "media_button", "tool_controls", ...]}
    {"type": "reject", "reason": "protocol 2 not supported (core speaks 1)"}
    ```
-3. Çekirdek, durumunun tamamını içeren bir `snapshot` ve ardından `event` iletileri gönderir.
+3. Çekirdek hazır olduğunda, durumunun tamamını içeren bir `snapshot` ve ardından `event` iletileri gönderir. Çekirdek yeni başlatıldıysa bu birkaç saniye sürebilir. İstek göndermeden önce `snapshot` iletisini bekleyin.
 
 Protokol sürümü tam olarak eşleşmelidir. Geriye dönük uyumlu eklemeler ise `features` içinde duyurulur (bkz. [Uyumluluk](#compatibility)).
 

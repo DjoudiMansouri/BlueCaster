@@ -112,7 +112,7 @@ Les trames de plus de 4 Mio sont refusées.
    {"type": "welcome", "protocol": 1, "server": "bluecaster-core/3.1.9", "features": ["rfcomm", "media_button", "tool_controls", ...]}
    {"type": "reject", "reason": "protocol 2 not supported (core speaks 1)"}
    ```
-3. Le cœur envoie un `snapshot` avec tout son état, puis des `event`.
+3. Une fois prêt, le cœur envoie un `snapshot` avec tout son état, puis des `event`. Si le cœur vient de démarrer, cela peut prendre plusieurs secondes. Attendez le `snapshot` avant d'envoyer des requêtes.
 
 La version du protocole doit correspondre exactement. Les ajouts rétrocompatibles sont annoncés dans `features` à la place (voir [Compatibilité](#compatibility)).
 

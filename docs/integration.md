@@ -111,7 +111,7 @@ Frames over 4 MiB are refused.
    {"type": "welcome", "protocol": 1, "server": "bluecaster-core/3.1.9", "features": ["rfcomm", "media_button", "tool_controls", ...]}
    {"type": "reject", "reason": "protocol 2 not supported (core speaks 1)"}
    ```
-3. The core sends a `snapshot` with its whole state, then `event`s.
+3. Once it is ready, the core sends a `snapshot` with its whole state, then `event`s. This can take several seconds if the core has just started. Wait for the `snapshot` before you send requests.
 
 The protocol version must match exactly. Backward-compatible additions are announced in `features` instead (see [Compatibility](#compatibility)).
 

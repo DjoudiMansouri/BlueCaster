@@ -112,7 +112,7 @@ Frames über 4 MiB werden abgewiesen.
    {"type": "welcome", "protocol": 1, "server": "bluecaster-core/3.1.9", "features": ["rfcomm", "media_button", "tool_controls", ...]}
    {"type": "reject", "reason": "protocol 2 not supported (core speaks 1)"}
    ```
-3. Der Kern sendet einen `snapshot` mit seinem gesamten Zustand, danach `event`s.
+3. Sobald der Kern bereit ist, sendet er einen `snapshot` mit seinem gesamten Zustand, danach `event`s. Direkt nach dem Start des Kerns kann das einige Sekunden dauern. Warten Sie auf den `snapshot`, bevor Sie Anfragen senden.
 
 Die Protokollversion muss genau übereinstimmen. Abwärtskompatible Ergänzungen werden stattdessen in `features` angekündigt (siehe [Kompatibilität](#compatibility)).
 
