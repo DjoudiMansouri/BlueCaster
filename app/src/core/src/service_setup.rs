@@ -113,6 +113,7 @@ pub const SERVICE_DIRS: &[&str] = &["licenses", "driver"];
 const STOP_WAIT: Duration = Duration::from_secs(30);
 /// How long a file still in use (the agent or the helper ending) is tried
 const IN_USE_WAIT: Duration = Duration::from_secs(10);
+const IN_USE_AGAIN: Duration = Duration::from_millis(250);
 
 /// What to do
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -335,7 +336,7 @@ fn retry_in_use<T>(wait: Duration, mut f: impl FnMut() -> io::Result<T>) -> io::
     loop {
         match f() {
             Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) && Instant::now() < until => {
-                std::thread::sleep(Duration::from_millis(250))
+                std::thread::sleep(IN_USE_AGAIN)
             }
             r => return r,
         }
@@ -509,9 +510,14 @@ fn undo_commit(
 /// symbolic links or junctions). A `dir` that is itself a link is
 /// refused. Ok(false): there was nothing.
 pub fn delete_tree(dir: &Path) -> Result<bool, Failure> {
+    delete_tree_within(dir, IN_USE_WAIT)
+}
+
+/// [`delete_tree`], trying for up to `wait` while something in it is in use
+fn delete_tree_within(dir: &Path, wait: Duration) -> Result<bool, Failure> {
     match std::fs::symlink_metadata(dir) {
         Ok(m) if is_reparse(&m) || !m.is_dir() => Err(fail(EXIT_TARGET_UNSAFE, "the folder is a link")),
-        Ok(_) => retry_in_use(IN_USE_WAIT, || std::fs::remove_dir_all(dir))
+        Ok(_) => retry_in_use(wait, || std::fs::remove_dir_all(dir))
             .map(|()| true)
             .map_err(|e| fail(EXIT_FAILED, io_kind(&e))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -936,11 +942,23 @@ impl Setup<'_> {
                 return false;
             }
         };
-        let deleted = folders.iter().filter(|p| delete_tree(p).is_ok()).count();
-        if !folders.is_empty() {
-            (self.say)(&format!("{deleted} of {} folders with data that was moved aside were deleted", folders.len()));
+        let found = folders.len();
+        // One deadline for all of them, however many a user made. Each has
+        // its try before any is tried again.
+        let until = Instant::now() + self.in_use;
+        let mut left = folders;
+        loop {
+            left.retain(|p| delete_tree_within(p, Duration::ZERO).is_err());
+            if left.is_empty() || Instant::now() >= until {
+                break;
+            }
+            std::thread::sleep(IN_USE_AGAIN);
         }
-        deleted == folders.len()
+        if found > 0 {
+            let deleted = found - left.len();
+            (self.say)(&format!("{deleted} of {found} folders with data that was moved aside were deleted"));
+        }
+        left.is_empty()
     }
 
     pub fn remove(&self, adapters: bool, data: bool) -> Result<(), Failure> {
@@ -1350,6 +1368,35 @@ mod tests {
         assert!(beside("mine").is_dir() && beside("4").is_file());
         assert_eq!(read(elsewhere.join("theirs")), "x");
         let _ = std::fs::remove_dir(beside("3"));
+    }
+
+    /// Many folders with something open in them do not add up their waits,
+    /// and the others go meanwhile
+    #[test]
+    fn folders_moved_aside_share_one_deadline() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = Dirs::new("set-aside-in-use");
+        let beside = |n: usize| d.root.join(format!("ProgramData-BlueCaster.untrusted-{n}"));
+        let mut open = Vec::new();
+        for n in 1..=6 {
+            std::fs::create_dir_all(beside(n)).unwrap();
+            let file = beside(n).join("link_keys.txt");
+            std::fs::write(&file, "x").unwrap();
+            if n < 6 {
+                // Nobody can delete it meanwhile
+                open.push(std::fs::OpenOptions::new().read(true).share_mode(1).open(file).unwrap());
+            }
+        }
+        let (scm, v) = (FakeScm::default(), FakeVerifier(Signature::Unsigned));
+        let mut s = setup(&d, &scm, &v, Policy::Unchecked);
+        s.in_use = Duration::from_secs(1);
+        let started = Instant::now();
+        assert_eq!(s.remove(false, true).unwrap_err().code, EXIT_FAILED);
+        assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+        assert!(beside(1).is_dir() && !beside(6).exists());
+        drop(open);
+        s.remove(false, true).unwrap();
+        assert!((1..=6).all(|n| !beside(n).exists()));
     }
 
     /// The data folder is there, with its access rules, before the files are
