@@ -849,6 +849,13 @@ impl Stack {
         transport::failed()
     }
 
+    /// Reads of the controller's events that have failed since the stack
+    /// started ([`crate::Upstream::event_read_failed`]). Each may have lost
+    /// one or more events.
+    pub fn event_reads_failed(&self) -> u32 {
+        transport::event_reads_failed()
+    }
+
     /// A command given whole (opcode, parameter length, parameters), for
     /// Adapters > Developer's vendor command; its answer comes as any other
     pub fn cmd_raw(&self, packet: &[u8]) -> u8 {
@@ -990,6 +997,13 @@ impl Stack {
         // SAFETY: on the BTstack thread.
         let n = unsafe { ffi::bluecaster_acl_packets_in_controller(con_handle) };
         u32::try_from(n).ok()
+    }
+
+    /// The controller sent `packets` of the link and its report was lost:
+    /// BTstack gets one, as if from the controller, on the next turn of the
+    /// run loop
+    pub fn packets_completed(&self, con_handle: u16, packets: u16) {
+        transport::packets_completed(con_handle, packets);
     }
 
     /// The link's role as BTstack keeps it: Some(true) central, Some(false)
