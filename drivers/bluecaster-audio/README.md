@@ -336,8 +336,12 @@ microphone, and BlueCaster's own code.
 | `cable_microphone microphone` for 30 to 60 s, recorded at 44.1, 48 and 96 kHz, with 0, 120 and −200 ppm | No break in the tone |
 | `cable_microphone speaker` for 10 s, with 0 and 250 ppm, beside `loop` | No gap. `loop` stays identical |
 | `bluecaster-driver audio-cable` with `list`, `add`, `rename`, `remove` | Works |
-| `write` for 5 minutes and `loop` for 30 minutes with the newest version, host 55 to 100 % busy | **Lost audio in all 4 runs of `write` that finished and in the only `loop` that finished.** The VM stalled for up to several hundred ms at a time. `loop` lost 0.35 s in 13 places. Both have to be repeated on an idle host |
-| `write` for 30 s, 6 times, on the same evening | All frames identical in 4 runs. The other two lost audio after stalls: the cable waited about 1 s in each |
+| `write` for 5 minutes, 48 kHz, 16-bit, from a clock 80 ppm faster, on 2026-12-31 | All 14,400,000 frames identical in 2 runs of 2 |
+| `loop` for 30 minutes, event-driven, 48 kHz, 24-bit, on 2026-12-31 | **Lost 2 packets of 10 ms in the first run and 1 in the second.** The second run was on an idle host. Each time, one processor of the VM had stalled for 16 to 83 ms |
+| `loop` for 10 minutes, timer-driven, 48 kHz, 24-bit, on 2026-12-31 | All 28,800,000 frames identical. The cable waited 3.2 s |
+| `both` for 20 s, timer-driven, 6 times, on 2026-12-31 | All frames identical in 5 runs. The sixth lost audio when all four processors stalled for 65 ms |
+| `rate` with 500 ppm, timer-driven, 60 s, 3 times, on 2026-12-31 | Within 10 ppm of the wanted value |
+| The same tests the evening before, host 55 to 100 % busy | **Lost audio** in all 4 runs of `write` for 5 minutes that finished, and 0.35 s in 13 places in 30 minutes of `loop` |
 | A program without administrator rights opens the audio device | **Was allowed before protocol 2.3. Now refused** (error 5) |
 | Update the driver from protocol 2.2 to 2.3 with 2 cables, without uninstalling the old driver, then `access` | Before the update, everyone could open all 4 private devices. Afterwards, only the intended users can. The class entries were already in the registry from an earlier test |
 | `write-hang` with 5, 20 and 60 s | The recording continues after 0.11 s. **Before the fix, the recording stopped** for 4.9 s after a 5 s hang and for 20.0 s after a 20 s hang |
@@ -378,6 +382,7 @@ any audio. Each time, all four processors stop together.
 | 60 s, driver not loaded, two runs | 4 and 7 times | 17 ms |
 | 70 s, while recording silence | 11 times | 85 ms; the recording lost 12 packets |
 | 70 s, while recording silence, second run | 6 times | 29 ms; the recording lost 4 packets |
+| 10 minutes on 2026-12-31, driver loaded but no audio, host idle | 308 to 318 times on each processor | 131 ms |
 
 An event-driven program has 10 ms for each packet, so the program is late when the
 VM stalls for longer. The VM also stalls without the driver.
