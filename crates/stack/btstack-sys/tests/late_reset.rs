@@ -175,9 +175,19 @@ fn start(case: Case) -> Vec<u16> {
 fn hci_init_goes_on_after_a_repeated_reset() {
     let usual = start(Case { answers_from: 1, ..SLOW });
     let count = |sent: &[u16], opcode| sent.iter().filter(|&&o| o == opcode).count();
-    assert_eq!((count(&usual, RESET), count(&usual, READ_LOCAL_VERSION)), (1, 1));
-    let after_version =
-        |sent: &[u16]| sent.iter().copied().filter(|o| ![RESET, READ_LOCAL_VERSION].contains(o)).collect::<Vec<_>>();
+    // The commands in the order they first went out. How often is up to the
+    // machine: BTstack sends HCI Reset again after every 200 ms it stalls, and
+    // a surplus answer has it send the command that waits again
+    let order = |sent: &[u16]| {
+        let mut order = Vec::new();
+        for &opcode in sent {
+            if !order.contains(&opcode) {
+                order.push(opcode);
+            }
+        }
+        order
+    };
+    assert_eq!(order(&usual)[..2], [RESET, READ_LOCAL_VERSION]);
 
     let mut failed = Vec::new();
     for is_async in [false, true] {
@@ -201,9 +211,9 @@ fn hci_init_goes_on_after_a_repeated_reset() {
             assert!(!run(silent, Duration::from_millis(250)).0);
             match std::panic::catch_unwind(|| start(case)) {
                 Ok(sent) => {
-                    assert_eq!(count(&sent, RESET), case.answers_from, "{case:?}: {sent:04X?}");
-                    // Nothing left out, nothing else sent twice
-                    assert_eq!(after_version(&sent), after_version(&usual), "{case:?}");
+                    assert!(count(&sent, RESET) >= case.answers_from, "{case:?}: {sent:04X?}");
+                    // Nothing left out
+                    assert_eq!(order(&sent), order(&usual), "{case:?}");
                 }
                 Err(e) => failed.push(e.downcast_ref::<String>().cloned().unwrap_or_default()),
             }
