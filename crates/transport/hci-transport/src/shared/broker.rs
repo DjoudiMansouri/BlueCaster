@@ -280,6 +280,9 @@ impl Peer {
 enum Origin {
     Primary,
     Guest,
+    /// Windows, which has left or reset its controller since: it hears no
+    /// answer
+    Gone,
     /// The broker's own (scan pause, RSSI, cancel); answers are dropped
     Internal,
     /// An LE connection of Windows' that waited for its device: Windows had
@@ -294,11 +297,16 @@ pub(crate) type Clock = Box<dyn Fn() -> Instant + Send>;
 
 pub(crate) struct Broker {
     pub peers: Vec<Peer>,
+    /// LE links being ended because Windows left or reset its controller,
+    /// and their peers: nobody hears of them any more
+    leaving: Vec<(u16, usize)>,
     clock: Clock,
     cmdq: VecDeque<(Origin, Vec<u8>)>,
     inflight: Option<(Origin, u16)>,
     /// When the last command went to the controller
     sent: Instant,
+    /// Windows' LE connection command was given up
+    unanswered_create: bool,
     /// Commands given up, whose answers may still come
     given_up: Vec<(Origin, u16)>,
     /// Commands the controller takes now
@@ -335,8 +343,10 @@ impl Broker {
         }
         Broker {
             peers: list,
+            leaving: Vec::new(),
             sent: clock(),
             given_up: Vec::new(),
+            unanswered_create: false,
             clock,
             cmdq: VecDeque::new(),
             inflight: None,
@@ -381,7 +391,16 @@ impl Broker {
     }
 
     fn links(&self) -> usize {
-        self.peers.iter().filter(|p| p.handle.is_some()).count() + self.classic.links()
+        self.peers.iter().filter(|p| p.handle.is_some()).count() + self.leaving.len() + self.classic.links()
+    }
+
+    fn is_leaving(&self, handle: u16) -> bool {
+        self.leaving.iter().any(|&(h, _)| h == handle & 0x0FFF)
+    }
+
+    /// The link to this peer is being ended
+    fn peer_leaves(&self, peer: usize) -> bool {
+        self.leaving.iter().any(|&(_, p)| p == peer)
     }
 
     /// Of [`MAX_LINKS`]: Windows' links, and the classic ones being made
@@ -398,7 +417,7 @@ impl Broker {
     /// left
     fn not_ours(&self, handle: u16) -> bool {
         let owner = self.classic.owner(handle).or_else(|| self.voice.owner(handle));
-        self.link(handle).is_some() || matches!(owner, Some(Owner::Windows | Owner::Nobody))
+        self.link(handle).is_some() || self.is_leaving(handle) || matches!(owner, Some(Owner::Windows | Owner::Nobody))
     }
 
     pub(crate) fn any_link(&self) -> bool {
@@ -460,7 +479,17 @@ impl Broker {
         } else {
             let answered = is_create(op) || ANSWERED_BY_STATUS.contains(&op) || ASYNC_COMMANDS.contains(&op);
             let answer = if answered { status_event(op, UNSPECIFIED) } else { complete(op, UNSPECIFIED) };
+            let attempt = self.attempt.filter(|_| is_create(op));
+            if attempt.is_some() {
+                // It may have started all the same: the cancel tells
+                self.queue(io, Origin::Internal, cmd(OP_LE_CREATE_CANCEL, &[]));
+            }
             self.answered(io, origin, &answer);
+            if let Some(mut a) = attempt {
+                a.abandoned = true;
+                self.attempt = Some(a);
+                self.unanswered_create = true;
+            }
         }
     }
 
@@ -475,7 +504,11 @@ impl Broker {
     fn void_commands(&mut self, io: &mut dyn Io) -> bool {
         let is_reset = |origin: Origin, op: u16| origin == Origin::Primary && op == OP_RESET;
         self.given_up.clear();
+        self.unanswered_create = false;
         let mut repeated = self.inflight.is_some_and(|(origin, op)| is_reset(origin, op));
+        for (h, _) in self.leaving.drain(..) {
+            self.credits.link_down(h);
+        }
         for (origin, packet) in std::mem::take(&mut self.cmdq) {
             let op = u16_at(&packet, 1);
             repeated |= is_reset(origin, op);
@@ -538,9 +571,9 @@ impl Broker {
                     }
                 }
                 if op == OP_RESET {
+                    let had_links = self.any_link();
                     let repeated = self.void_commands(io);
                     self.audio_ready = false;
-                    let had_links = self.any_link();
                     for i in 0..self.peers.len() {
                         if let Some(h) = self.peers[i].handle {
                             let [lo, hi] = h.to_le_bytes();
@@ -716,16 +749,31 @@ impl Broker {
     /// Windows let the virtual controller go (or reset it): its connection
     /// attempt and links end
     pub(crate) fn guest_closed(&mut self, io: &mut dyn Io) {
+        let origins = self.inflight.iter_mut().map(|i| &mut i.0);
+        for origin in origins.chain(self.cmdq.iter_mut().map(|c| &mut c.0)) {
+            if matches!(origin, Origin::Guest | Origin::Waited) {
+                *origin = Origin::Gone;
+            }
+        }
+        self.create_alias = None;
         self.le_guest_closed(io);
-        let handles: Vec<u16> = self.peers.iter().filter_map(|p| p.handle).collect();
-        for h in handles {
-            let [lo, hi] = h.to_le_bytes();
-            self.queue(io, Origin::Internal, cmd(OP_DISCONNECT, &[lo, hi, 0x13]));
+        for i in 0..self.peers.len() {
+            if let Some(h) = self.peers[i].handle {
+                self.peers[i].link_down();
+                self.end_le_link(io, h, i);
+            }
         }
         self.on_air.windows_gone();
         self.voice_guest_closed();
         self.classic_guest_closed(io);
         self.classic_step(io);
+    }
+
+    /// Windows' LE link ends without Windows
+    fn end_le_link(&mut self, io: &mut dyn Io, handle: u16, peer: usize) {
+        self.leaving.push((handle, peer));
+        let [lo, hi] = handle.to_le_bytes();
+        self.queue(io, Origin::Internal, cmd(OP_DISCONNECT, &[lo, hi, 0x13]));
     }
 
     // ---- what Diagnostics shows ----------------------------------------
@@ -801,6 +849,9 @@ impl Broker {
 
     fn route(&mut self, io: &mut dyn Io, packet: &[u8]) {
         if packet.first() == Some(&ACL) {
+            if self.is_leaving(u16_at(packet, 1)) {
+                return;
+            }
             match self.link(u16_at(packet, 1)) {
                 Some(i) => {
                     let p = &mut self.peers[i];
@@ -855,6 +906,16 @@ impl Broker {
             return;
         }
         if ev == 0x3E && packet.len() >= 5 && self.le_meta(io, packet) {
+            return;
+        }
+        if matches!(ev, 0x05 | 0x08 | 0x0C | 0x30 | 0x59) && packet.len() >= 6 && self.is_leaving(u16_at(packet, 4)) {
+            if ev == 0x05 && packet[3] == 0 {
+                let handle = u16_at(packet, 4) & 0x0FFF;
+                self.leaving.retain(|&(h, _)| h != handle);
+                self.credits.link_down(handle);
+                self.send_guest_data(io);
+                io.links_changed(self.any_link());
+            }
             return;
         }
         if matches!(ev, 0x05 | 0x08 | 0x0C | 0x30 | 0x59)
@@ -943,6 +1004,16 @@ impl Broker {
             self.create = None;
             self.restore_scan(io);
         }
+        // The connection of the Windows that left never started, or was over
+        // when its cancel came
+        if self.attempt.is_some_and(|a| a.abandoned)
+            && status != 0
+            && (origin == Origin::Gone && is_create(op) || self.unanswered_create && op == OP_LE_CREATE_CANCEL)
+        {
+            self.attempt = None;
+            self.unanswered_create = false;
+            self.restore_scan(io);
+        }
         if origin == Origin::Waited && status != 0 {
             tracing::info!(target: "shared_radio", "LE connection command refused with 0x{status:02x}");
             self.connection_failed(io, status);
@@ -999,6 +1070,9 @@ impl Broker {
         };
         if packet.len() < pos + 2 {
             return false;
+        }
+        if self.is_leaving(u16_at(packet, pos)) {
+            return true;
         }
         let Some(i) = self.link(u16_at(packet, pos)) else { return false };
         if sub == 3 && packet[4] == 0 && packet.len() >= 13 {

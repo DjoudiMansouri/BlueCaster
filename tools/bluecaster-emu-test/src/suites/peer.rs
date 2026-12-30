@@ -40,6 +40,7 @@ const CASES: &[(&str, PeerCase)] = &[
     ("share-voice-usb-conflict", Share(ShareCase::new("share-voice-conflict", Nothing).both_want_voice().voice_over_usb())),
     ("share-gaps", Share(ShareCase::new("share-gaps", Nothing))),
     ("share-attached-again", Share(ShareCase::new("share-typing", Keyboard).then_attached_again("share-attached-again").beside_audio())),
+    ("share-windows-reset", Share(ShareCase::new("share-windows-reset", Keyboard))),
     ("share-reset-repeated", Share(ShareCase::new("share-typing", Keyboard).unanswered(0x0C03))),
     // The broker reads the RSSI of Windows' link itself
     ("share-command-unanswered", Share(ShareCase::new("share-reconnect", Keyboard).unanswered(0x1405))),

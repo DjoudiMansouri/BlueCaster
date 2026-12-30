@@ -107,6 +107,9 @@ No other process or runtime takes part, apart from usbip-win2.
   broker pauses the scan and has the adapter connect to the address it just heard. If
   that takes longer than 10 seconds (`ATTEMPT_MAX`), the broker cancels it and scans
   again. Windows sees one connection attempt.
+- **When Windows resets or detaches the controller**, the broker ends Windows' links and
+  connection attempts. Windows gets no further events about them, because a controller has no
+  links after a reset. A new connection to the same device waits until the old link has ended.
 - **Commands without an answer.** The broker sends the adapter only one command
   at a time, whether it comes from Windows or BlueCaster.
   - If an adapter does not answer a command within 3 seconds, the broker logs a warning and
