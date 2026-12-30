@@ -406,7 +406,7 @@ BlueCaster 的窗口尚未在真实的 Linux 桌面上测试过，也未用真�
 - **设置文件夹**：BlueCaster 的设置保存在 `~/.config/bluecaster` 中。
 - **驱动程序**：Linux 不需要驱动程序，因此 BlueCaster 中没有驱动程序相关按钮，也无法从 Windows 导入配对信息。
 - **麦克风**：在应用中选择 **BlueCaster Microphone** 作为麦克风。只有在应用录音时，耳机的麦克风才会开启。BlueCaster 需要[直接使用适配器](setup#linux-microphone)。
-- **快捷键**：桌面环境需要允许应用注册快捷键，例如 GNOME 48 及更高版本和 KDE Plasma 6。在其他桌面环境中，**设置**里没有**快捷键**选项卡。用 Super 代替 Win。桌面环境可能会要求你确认快捷键。你也可以在桌面环境的设置中更改快捷键。
+- **快捷键**：桌面环境需要允许应用注册快捷键，当前版本的 GNOME 和 KDE Plasma 均支持。在其他桌面环境中，**设置**里没有**快捷键**选项卡。用 Super 代替 Win。桌面环境可能会要求你确认快捷键。你也可以在桌面环境的设置中更改快捷键。
 
 ## macOS（实验性） {#macos}
 

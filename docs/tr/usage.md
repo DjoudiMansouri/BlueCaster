@@ -406,7 +406,7 @@ Linux'ta Windows'a göre şunlar farklıdır:
 - **Ayarlar klasörü:** BlueCaster ayarlarını `~/.config/bluecaster` klasöründe saklar.
 - **Sürücüler:** Linux'ta sürücü gerekmez. Bu nedenle BlueCaster'da sürücü düğmeleri bulunmaz ve Windows'taki eşleştirmeler içe aktarılamaz.
 - **Mikrofon:** Uygulamanızda mikrofon olarak **BlueCaster Microphone** cihazını seçin. Kulaklığın mikrofonu yalnızca bir uygulama kayıt yaparken açılır. BlueCaster'ın [bağdaştırıcıya doğrudan erişmesi](setup#linux-microphone) gerekir.
-- **Kısayol tuşları:** Masaüstünüzün, uygulamaların kısayol kaydetmesine izin vermesi gerekir. GNOME 48 ve sonraki sürümler ile KDE Plasma 6 buna izin verir. Diğer masaüstlerinde **Ayarlar** bölümünde **Kısayollar** sekmesi bulunmaz. Win yerine Super kullanılır. Masaüstünüz kısayolları onaylamanızı isteyebilir. Kısayolları masaüstünüzün ayarlarından da değiştirebilirsiniz.
+- **Kısayol tuşları:** Masaüstünüzün, uygulamaların kısayol kaydetmesine izin vermesi gerekir. GNOME ve KDE Plasma'nın güncel sürümleri buna izin verir. Diğer masaüstlerinde **Ayarlar** bölümünde **Kısayollar** sekmesi bulunmaz. Win yerine Super kullanılır. Masaüstünüz kısayolları onaylamanızı isteyebilir. Kısayolları masaüstünüzün ayarlarından da değiştirebilirsiniz.
 
 ## macOS (Deneysel) {#macos}
 

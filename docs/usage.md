@@ -405,7 +405,7 @@ On Linux, the following is different from Windows:
 - **Settings folder:** BlueCaster keeps its settings in `~/.config/bluecaster`.
 - **Drivers:** Linux needs no driver, so BlueCaster has no driver buttons and cannot import pairings from Windows.
 - **Microphone:** Choose **BlueCaster Microphone** as the microphone in your app. The headphones' microphone turns on only while an app is recording. BlueCaster needs [direct access to the adapter](setup#linux-microphone).
-- **Shortcut keys:** Your desktop must let apps register shortcuts, as GNOME 48 and later and KDE Plasma 6 do. On other desktops, **Settings** has no **Shortcuts** tab. Use Super instead of Win. Your desktop may ask you to confirm the shortcuts. You can also change them in your desktop's settings.
+- **Shortcut keys:** Your desktop must let apps register shortcuts, as current versions of GNOME and KDE Plasma do. On other desktops, **Settings** has no **Shortcuts** tab. Use Super instead of Win. Your desktop may ask you to confirm the shortcuts. You can also change them in your desktop's settings.
 
 ## macOS (Experimental) {#macos}
 
