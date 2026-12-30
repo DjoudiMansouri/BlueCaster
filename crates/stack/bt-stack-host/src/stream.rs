@@ -190,7 +190,10 @@ impl A2dpSource for StackHost {
             // Measured on Realtek's; not tried on other makers' controllers
             let quiet = busy.is_some() && self.stack.controller().manufacturer == REALTEK;
             self.stack.set_quiet_scan(quiet && not_turned_off("BLUECASTER_QUIET_SCAN"));
-            let leaves = self.rtl8761bu && busy.is_some_and(|b| b.leave_bad_channels);
+            // Developer mode's, until it has been tried on an adapter
+            let leaves = self.rtl8761bu
+                && bt_api::media_tuning::leave_bad_channels()
+                && busy.is_some_and(|b| b.leave_bad_channels);
             self.stack.leave_bad_channels(leaves && not_turned_off("BLUECASTER_AFH_LEARN"));
             if busy.is_some_and(|b| !self.wait_for_afh(addr, b.afh_wait)) {
                 tracing::debug!("start stream: connection lost or cancelled while waiting for AFH");

@@ -2464,6 +2464,10 @@ pub struct DevOverrides {
     /// offers. Applies to the next stream
     #[serde(default)]
     pub low_latency_capture: bool,
+    /// BlueCaster's own Bluetooth stack takes busy streams off the channels
+    /// that lose packets. Applies to the next stream
+    #[serde(default)]
+    pub leave_bad_channels: bool,
 }
 
 /// le_mode "both": one device's choices (Settings.device_modes)

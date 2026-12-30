@@ -772,7 +772,12 @@ fn another_makers_controller_is_not_waited_for() {
 fn channels_change_while_the_media_rests() {
     const READ_MAP: u16 = 0x1406;
     const CLASSIFY: u16 = 0x0C3F;
-    for rtl8761bu in [true, false] {
+    let switch = |on| {
+        let t = bt_api::media_tuning::MediaTuning { leave_bad_channels: on, ..Default::default() };
+        bt_api::media_tuning::set(t);
+    };
+    for (rtl8761bu, developer) in [(true, true), (true, false), (false, true)] {
+        switch(developer);
         let fake = Fake::new(Behaviour { channels: Some((1, FEWER)), ..paired() });
         let mut config = HostConfig { rtl8761bu, ..config() };
         config.channels = Some(Box::new(|policy: &str, _: &ControllerHistory| {
@@ -791,7 +796,7 @@ fn channels_change_while_the_media_rests() {
         let before = fake.world().commands.len();
         host.set_afh_policy("1");
         let since = |c: u16| fake.world().commands[before..].contains(&c);
-        if !rtl8761bu {
+        if !(rtl8761bu && developer) {
             until("the channels at once", || since(CLASSIFY));
             continue;
         }

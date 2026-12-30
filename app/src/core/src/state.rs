@@ -970,6 +970,7 @@ fn to_ipc_settings(s: &CoreSettings) -> Settings {
             opus05_bitrate_kbps: s.dev_overrides.opus05_bitrate_kbps,
             media_flush_off: s.dev_overrides.media_flush_off,
             low_latency_capture: s.dev_overrides.low_latency_capture,
+            leave_bad_channels: s.dev_overrides.leave_bad_channels,
         },
         dev_vendors: s
             .dev_vendors
@@ -1292,6 +1293,7 @@ fn merge_settings(base: &CoreSettings, s: &Settings) -> CoreSettings {
         opus05_bitrate_kbps: codec::dev::clamp_kbps(s.dev_overrides.opus05_bitrate_kbps, codec::dev::OPUS_KBPS),
         media_flush_off: s.dev_overrides.media_flush_off,
         low_latency_capture: s.dev_overrides.low_latency_capture,
+        leave_bad_channels: s.dev_overrides.leave_bad_channels,
     };
     // Known vendors and options only, defaults left out
     c.dev_vendors = s

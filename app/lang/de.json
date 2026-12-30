@@ -712,6 +712,8 @@
   "ui.dev.silence_behind_hint": "Verhindert zusätzliche Verzögerung, wenn die Wiedergabe fortgesetzt wird. Für den nächsten Stream.",
   "ui.dev.low_latency_capture": "Kürzeste Aufnahmeperiode für Aufnahmegeräte verwenden",
   "ui.dev.low_latency_capture_hint": "Senkt die Latenz, wenn der Audiotreiber das unterstützt. Kann Aussetzer verursachen. Für den nächsten Stream.",
+  "ui.dev.leave_bad_channels": "Kanäle mit Paketverlusten meiden",
+  "ui.dev.leave_bad_channels_hint": "Nur für RTL8761BU-Adapter. Kann beim Kanalwechsel kurze Aussetzer verursachen. Für den nächsten Stream.",
   "ui.dev.media_flush_off": "Verspätete Audiodaten senden statt verwerfen",
   "ui.dev.media_flush_off_hint": "Verspätete Audiodaten verursachen eine Verzögerung, die bis zum Neustart des Streams bleibt. Wird bei der nächsten Verbindung des Kopfhörers wirksam.",
   "ui.dev.encode_at_send": "Erst beim Senden kodieren",

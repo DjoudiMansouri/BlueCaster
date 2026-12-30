@@ -712,6 +712,8 @@
   "ui.dev.silence_behind_hint": "再生再開時に遅延が増えるのを防ぎます。次のストリームから。",
   "ui.dev.low_latency_capture": "録音デバイスを最短周期でキャプチャする",
   "ui.dev.low_latency_capture_hint": "オーディオ ドライバーが対応していれば遅延が減ります。音切れすることがあります。次のストリームから。",
+  "ui.dev.leave_bad_channels": "パケット損失の多いチャネルを回避",
+  "ui.dev.leave_bad_channels_hint": "RTL8761BU アダプターのみ。チャネルの切り替え時に短い音切れが起きることがあります。次のストリームから。",
   "ui.dev.media_flush_off": "遅れた音声を破棄せずに送る",
   "ui.dev.media_flush_off_hint": "遅れた音声の分だけ遅延が増え、ストリームが再開するまで解消されません。次回のヘッドホン接続から適用されます。",
   "ui.dev.encode_at_send": "送信時にエンコード",
