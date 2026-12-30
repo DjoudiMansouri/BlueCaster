@@ -262,13 +262,13 @@ function Test-Service {
     Test-That 'Windows'' log names the place' (@($events | Where-Object { ($_.Properties.Value -join ' ') -like "*$aside*" }).Count -gt 0)
     Test-That 'the window can name it too' (Test-Path -LiteralPath (Join-Path $serviceData 'data_set_aside.json'))
     Test-That 'users cannot open the new one' (-not ((icacls $serviceData) -match 'S-1-5-32-545|\\Users:'))
-    Remove-Item -Recurse -Force -LiteralPath $aside
     $service = Get-Service BlueCaster -ErrorAction Ignore
     Test-That 'the service runs' ($service -and $service.Status -eq 'Running') "$(if ($service) { $service.Status })"
     $command = (Get-CimInstance Win32_Service -Filter "Name='BlueCaster'")?.PathName
     Test-That 'it runs from its own folder' ("$command" -like "*$serviceFolder\bluecaster-core.exe*") "$command"
 
     Test-RecordedAdapters
+    Test-That 'the data moved aside went with the data' (-not (Test-Path -LiteralPath $aside))
     Add-Service
 
     Write-Host "`n--- The uninstaller, while the service runs"

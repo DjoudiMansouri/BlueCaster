@@ -954,7 +954,8 @@ own prompt.
   - Each copy is read back and compared before it replaces the old file.
   - A failed step undoes what the run did.
 - **Remove**: the tool stops the service, deletes it and deletes the service folder.
-- `--remove-data` also deletes `%ProgramData%\BlueCaster`. The tool secures
+- `--remove-data` also deletes `%ProgramData%\BlueCaster` and the
+  `BlueCaster.untrusted-<n>` folders beside it. The tool secures
   the folder first, as the core does at every start. If that fails, the tool
   deletes no data and exits with code 22, or 26 with `--restore-adapters`.
 - `--restore-adapters` returns to Windows the adapters that were assigned while

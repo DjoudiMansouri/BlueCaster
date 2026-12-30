@@ -925,6 +925,24 @@ impl Setup<'_> {
         }
     }
 
+    /// Deletes the folders that data was moved aside to: pairing keys can be
+    /// in them. Any user can make something with such a name: a link or a
+    /// file stays, and is not followed. False: some folder is left.
+    fn delete_set_aside(&self, data: &Path) -> bool {
+        let folders: Vec<PathBuf> = match win_sys::acl::aside_of(data) {
+            Ok(all) => all.into_iter().filter(|p| hold_folder(p).is_ok()).collect(),
+            Err(e) => {
+                (self.say)(&format!("the data that was moved aside was not found: {}", io_kind(&e)));
+                return false;
+            }
+        };
+        let deleted = folders.iter().filter(|p| delete_tree(p).is_ok()).count();
+        if !folders.is_empty() {
+            (self.say)(&format!("{deleted} of {} folders with data that was moved aside were deleted", folders.len()));
+        }
+        deleted == folders.len()
+    }
+
     pub fn remove(&self, adapters: bool, data: bool) -> Result<(), Failure> {
         let stopped = self.scm.stop().map_err(|e| fail(EXIT_SERVICE_FAILED, io_kind(&e)))?;
         if stopped {
@@ -977,11 +995,18 @@ impl Setup<'_> {
                 (self.say)("the service's data was deleted, except the adapters' driver records");
             }
         }
+        let set_aside_gone = match &self.data {
+            Some(d) if data && secured.is_ok() => self.delete_set_aside(d),
+            _ => true,
+        };
         if !restored {
             return Err(fail(EXIT_ADAPTERS_LEFT, "the service was removed, but not every adapter was given back"));
         }
         if data && let Err(f) = secured {
             return Err(fail(f.code, "the service was removed, but its data was not deleted"));
+        }
+        if !set_aside_gone {
+            return Err(fail(EXIT_FAILED, "the service was removed, but data that was moved aside is left"));
         }
         Ok(())
     }
@@ -1064,6 +1089,7 @@ pub fn run(args: &[String]) -> i32 {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    use std::os::windows::process::CommandExt;
 
     fn a(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()
@@ -1289,6 +1315,40 @@ mod tests {
                 None => assert_eq!(installed.unwrap_err().code, EXIT_TARGET_UNSAFE),
             }
         }
+    }
+
+    /// `--remove-data` takes what was moved aside earlier too, and nothing
+    /// that a link with such a name leads to
+    #[test]
+    fn data_moved_aside_is_deleted_with_the_data() {
+        let d = Dirs::new("set-aside");
+        let beside = |tail: &str| d.root.join(format!("ProgramData-BlueCaster.untrusted-{tail}"));
+        for tail in ["1", "27", "mine"] {
+            std::fs::create_dir_all(beside(tail).join("pairing")).unwrap();
+            std::fs::write(beside(tail).join("pairing").join("link_keys.txt"), "x").unwrap();
+        }
+        let elsewhere = d.root.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("theirs"), "x").unwrap();
+        for link in [beside("3"), beside("1").join("logs")] {
+            let made = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .args([&link, &elsewhere])
+                .creation_flags(0x0800_0000)
+                .output()
+                .unwrap();
+            assert!(made.status.success());
+        }
+        std::fs::write(beside("4"), "a file").unwrap();
+        let (scm, v) = (FakeScm::default(), FakeVerifier(Signature::Unsigned));
+        // Only when the data is to go
+        setup(&d, &scm, &v, Policy::Unchecked).remove(false, false).unwrap();
+        assert!(beside("1").is_dir());
+        setup(&d, &scm, &v, Policy::Unchecked).remove(false, true).unwrap();
+        assert!(!beside("1").exists() && !beside("27").exists());
+        assert!(beside("mine").is_dir() && beside("4").is_file());
+        assert_eq!(read(elsewhere.join("theirs")), "x");
+        let _ = std::fs::remove_dir(beside("3"));
     }
 
     /// The data folder is there, with its access rules, before the files are
