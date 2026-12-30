@@ -39,6 +39,20 @@ fn session() -> Option<MutexGuard<'static, ()>> {
     Some(one)
 }
 
+/// Every `block` of `side` has `hz` at half of full scale, and at most `most`
+/// of its power in anything else. Err: what the first other one has.
+fn is_tone(side: &[f32], hz: f64, block: usize, most: f64) -> Result<(), String> {
+    side.chunks_exact(block).try_for_each(|side| {
+        let heard = amplitude(side, hz);
+        let power = side.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>() / side.len() as f64;
+        let rest = (power - heard.powi(2) / 2.0).abs() / power.max(1e-9);
+        if (heard - 0.5).abs() < 0.01 && rest < most {
+            return Ok(());
+        }
+        Err(format!("{hz} Hz at {heard:.3}, share of the rest {rest:.2e}"))
+    })
+}
+
 struct Recorder(Arc<Mutex<[Vec<f32>; 2]>>);
 
 impl Sink for Recorder {
@@ -110,17 +124,9 @@ impl Recording {
         let end = Instant::now() + WAIT;
         while Instant::now() < end {
             let sides = self.next();
-            let clean = sides.iter().zip(tones).all(|(side, hz)| {
-                side.chunks_exact(block).all(|side| {
-                    let heard = amplitude(side, hz);
-                    let power = side.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>() / side.len() as f64;
-                    let rest = (power - heard.powi(2) / 2.0).abs() / power.max(1e-9);
-                    last = format!("{hz} Hz at {heard:.3}, share of the rest {rest:.2e}");
-                    (heard - 0.5).abs() < 0.01 && rest < most
-                })
-            });
-            if clean {
-                return;
+            match sides.iter().zip(tones).try_for_each(|(side, hz)| is_tone(side, hz, block, most)) {
+                Ok(()) => return,
+                Err(e) => last = e,
             }
         }
         panic!("no clean {tones:?}: {last}\n{}", pw("pw-link", &["--links"]));
@@ -378,9 +384,12 @@ fn pw_record(target: Option<&str>) -> Vec<f32> {
     file[44..].as_chunks::<2>().0.iter().map(|&b| f32::from(i16::from_le_bytes(b)) / 32_768.0).collect()
 }
 
-/// Whether some half second of `heard` is a 1 kHz tone at half of full scale
+/// Whether some half second of `heard` is a 1 kHz tone at half of full scale,
+/// without a gap or a click. In blocks of 10 ms, as in
+/// [`Recording::plays_stereo`]: the microphone changes its speed slightly, too.
 fn has_tone(heard: &[f32]) -> bool {
-    heard.as_chunks::<{ RATE as usize / 2 }>().0.iter().any(|part| (amplitude(part, 1000.0) - 0.5).abs() < 0.02)
+    let halves = heard.as_chunks::<{ RATE as usize / 2 }>().0;
+    halves.iter().any(|part| is_tone(part, 1000.0, RATE as usize / 100, 1e-2).is_ok())
 }
 
 fn microphone_exists() -> bool {
