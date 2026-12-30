@@ -404,6 +404,14 @@ pub fn create_read_only_dir(dir: &Path) -> io::Result<()> {
     if create_dir_with(dir, &sd)? { Ok(()) } else { Err(io::Error::from(io::ErrorKind::AlreadyExists)) }
 }
 
+/// [`create_read_only_dir`] for files that no other user may read either:
+/// only SYSTEM, the Administrators and this process's account have access
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+    let own = crate::pipe::current_user_sid()?;
+    let sd = Descriptor::from_sddl(&format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{own})"))?;
+    if create_dir_with(dir, &sd)? { Ok(()) } else { Err(io::Error::from(io::ErrorKind::AlreadyExists)) }
+}
+
 /// Creates `dir` with the owner and DACL of `sd`; false: something has that
 /// name already
 fn create_dir_with(dir: &Path, sd: &Descriptor) -> io::Result<bool> {
