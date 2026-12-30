@@ -33,6 +33,11 @@ pub const CASES: &[(&str, HearingAidCase)] = &[
         "asha-bimodal-slider",
         HearingAidCase { layout: Layout::BesideHeadphones, volume: true, change: Change::Volume, ..LEFT },
     ),
+    // The setting still belongs to where the headphones were at first
+    (
+        "asha-bimodal-restart",
+        HearingAidCase { layout: Layout::BesideHeadphones, volume: true, change: Change::Volume, again: true, ..LEFT },
+    ),
     ("asha-retry", HearingAidCase { behavior: Behavior::DropsFirst, ..LEFT }),
     ("asha-retry-new-address", HearingAidCase { behavior: Behavior::DropsFirstPrivately, ..LEFT }),
     ("asha-new-address", HearingAidCase { behavior: Behavior::NewAddress, ..LEFT }),
