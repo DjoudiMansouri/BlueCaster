@@ -84,6 +84,10 @@ static void bluecaster_realtek_name_files(void) {
 }
 
 static void bluecaster_realtek_init(const void *config) {
+    /* A start that ended during the download left the firmware here, and the
+     * driver's next load_firmware_and_config asserts that there is none */
+    free(patch_buffer);
+    patch_buffer = NULL;
     chipset_init(config);
     bluecaster_realtek_name_files();
 }
