@@ -490,4 +490,25 @@ mod tests {
         assert_eq!(parse(&std::fs::read_to_string(&file).unwrap()), Some(vec![other]));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    mod fuzz {
+        use proptest::prelude::*;
+
+        use super::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+            /// Any lines; what is taken is written so that it is read the same
+            #[test]
+            fn any_services(text in prop_oneof![
+                3 => "(D ([0-9A-F]{2}:){5}[0-9A-F]{2} [01] (-|[0-9a-f]{32})\n(S [0-9a-f]{4} [0-9a-f]{32} [0-9a-f]{1,4} [0-9a-f]{4} [ps] 0\n(C [0-9a-f]{4} [0-9a-f]{32} [0-9a-f]{4} 1 2 [0-9a-f]{1,5}\n){0,3}){0,3}){0,3}",
+                1 => "([DSC] ){0,2}[ -~é\n]{0,120}",
+            ]) {
+                if let Some(dbs) = parse(&text) {
+                    prop_assert_eq!(parse(&format(&dbs)), Some(dbs));
+                }
+            }
+        }
+    }
 }

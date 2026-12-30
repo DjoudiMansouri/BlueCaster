@@ -2,6 +2,7 @@
 
 mod earbud;
 mod fake;
+mod fuzz;
 mod headset;
 mod hid;
 mod keyboard;

@@ -6621,8 +6621,8 @@ impl CoreState {
         Ok(Value::Null)
     }
 
-    /// Asks the headphones for this volume (0..127): AVRCP, or VCP for LE
-    /// Audio. Nothing without a stream.
+    /// Asks the device that plays for this volume (0..127)
+    /// ([`Service::request_volume`]). Nothing without a stream.
     fn request_volume(&self, volume: u8) {
         // A broadcast's level: its receivers have no volume of ours
         if bluecaster_core::broadcast_volume::live() {
@@ -6630,12 +6630,7 @@ impl CoreState {
             self.remember_broadcast_volume();
             return;
         }
-        if let Some(h) = self.service.host() {
-            // LE Audio: through VCP, not AVRCP (issue #86)
-            if self.service.le_stream().is_none() || !h.le_request_volume(volume.min(127)) {
-                h.request_volume(volume.min(127));
-            }
-        }
+        self.service.request_volume(volume);
     }
 
     /// measure.mic_open: the headset microphone of the stream's profile on
