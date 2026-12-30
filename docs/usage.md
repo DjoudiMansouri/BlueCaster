@@ -290,7 +290,7 @@ In developer mode, **All audio devices** also has a **Developer** tab, where you
 - Bundles are saved in `logs\bundles\` of the settings folder. The newest 3 are kept.
 
 {: .note }
-Leave HCI captures off unless you were asked for them. HCI captures keep Bluetooth addresses and device names, but not the pairing keys.
+Leave HCI captures off unless you were asked for them. HCI captures in the bundle contain no audio, Bluetooth addresses, device names or pairing keys. If you include HCI captures and have used **Read chip info** in developer mode, the bundle also contains that report, with the adapter's address.
 
 #### Always recorded {#always-recorded}
 
@@ -337,7 +337,7 @@ An adapter BlueCaster cannot use (some MediaTek, Qualcomm and Realtek models) ke
 | Tab | Settings |
 |:--------|:---------|
 | General | Appearance: Language, theme (System / Light / Dark), device order (By name / By date added)<br>Startup: **Start with Windows** and **Start in the tray** (see [Start with Windows](#autostart)), **Minimize to System Tray** and **Open the tray window from** (see [Tray and Flyout](#tray))<br>Notifications: **Notify when a device connects** (on by default); **Notify when the battery is low**: **Below 20%** (the default), **Below 10%**, **Below 5%** or **Never**, once per connection<br>**Ask me to report when a device works well** (on by default): Home asks after 30 minutes of trouble-free playback over at least two days. The report opens in your browser, and nothing is sent until you submit it |
-| Shortcuts | Shortcuts for **Connect or disconnect**, **Disconnect**, **Switch to the next device**, **Mute or unmute the microphone**, **Turn the equalizer on or off**, **Open BlueCaster**, **Open or close the tray window** and **Reset audio delay** (see [Delay that grows](#growing-delay)). |
+| Shortcuts | Shortcuts for **Connect or disconnect**, **Disconnect**, **Switch to the next device**, **Volume up**, **Volume down**, **Mute or unmute the microphone**, **Switch the headset microphone mode**, **Turn the equalizer on or off**, **Open BlueCaster**, **Open or close the tray window** and **Reset audio delay** (see [Delay that grows](#growing-delay)). |
 | Updates | **Check for Updates**, **Check for Updates on Startup**, **Include Pre-releases in Update Checks**, **Update now** (see [Updates](#updates)) |
 | Advanced | **Developer mode** (see [Advanced and Developer Mode](advanced#developer-mode)), **Open Settings Folder**, **Run setup**, **Back up**, **Restore**, **Reset all settings** |
 
@@ -356,7 +356,7 @@ The **Setup Wizard** opens on the first start, until you finish or skip it once.
 
 - **Left-click** the tray icon to open the flyout.
 - **Right-click** for the menu: **Open BlueCaster**, your devices (click one to connect it; if you have more than 10, the rest are under **More devices**), the **Noise control** modes while streaming to earbuds with noise control, **Disconnect** and **Exit**.
-- While you're streaming, the menu can also show **Mute microphone** (if a headset microphone is set up), **Equalizer** (if the device has an [equalizer](#equalizer) set up) and **Reset audio delay** (see [Delay that grows](#growing-delay)).
+- While you're streaming, the menu can also show **Volume** (if the headphones report their volume), **Headset microphone** with its modes (if **Microphone for apps** is set up), **Equalizer** (if the device has an [equalizer](#equalizer) set up) and **Reset audio delay** (see [Delay that grows](#growing-delay)).
 - To see the battery level of the device you're streaming to as a number on the tray icon, turn on **Developer > Features > Show battery level on the tray icon** in developer mode. If the device doesn't report a battery level, the tray icon keeps the BlueCaster logo.
 
 ### Switching the adapter from the tray {#tray-adapter}
@@ -412,7 +412,7 @@ BlueCaster for macOS has not been tested with real Bluetooth adapters or headpho
 
 On a Mac, the following is different from Windows:
 
-- **Menu bar:** BlueCaster has a menu bar item instead of a tray icon and flyout. The menu shows the connection status and the battery level. From the menu you can also connect or disconnect a device, mute the microphone, reset the audio delay, turn the equalizer on or off, change noise control, open BlueCaster and quit.
+- **Menu bar:** BlueCaster has a menu bar item instead of a tray icon and flyout. The menu shows the connection status and the battery level. From the menu you can also connect or disconnect a device, change the volume, switch the headset microphone mode, reset the audio delay, turn the equalizer on or off, change noise control, open BlueCaster and quit.
 - **Closing the window:** The audio continues and BlueCaster stays in the Dock. Click the Dock icon to open the window again. To stop BlueCaster, choose **Quit BlueCaster** or press Cmd+Q.
 - **Starting automatically:** Turn on **Settings > General > Start at sign-in**. The BlueCaster window opens each time you sign in to your Mac.
 - **Settings:** You can also choose **BlueCaster > Settings…** in the menu bar or press Cmd+, (comma).
