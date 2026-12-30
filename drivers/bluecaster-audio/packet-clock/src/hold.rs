@@ -117,6 +117,8 @@ impl Hold {
             self.waiting = self.waiting.map(|since| since + quiet.saturating_sub(step));
         }
         let unreported = self.recording.as_ref().and_then(|c| Some(c.packet_start(self.reported + 1)? + slack(c)));
+        // With several recordings, it may be past the last one's packet already
+        let unreported = unreported.map(|limit| limit.max(self.last));
         if let Some(limit) = unreported.filter(|limit| counter.saturating_sub(self.held) > *limit) {
             self.held = counter.saturating_sub(limit);
         }
@@ -137,7 +139,8 @@ impl Hold {
         // The time may be past the player's audio already: nobody waited for
         // it while a program wrote. It stops where it is then.
         let limit = limit.max(self.last);
-        if time <= limit {
+        // Two looks at the same moment must not end a wait and begin another
+        if time < limit || (time == limit && self.waiting.is_none()) {
             self.waiting = None;
             return time;
         }
@@ -226,7 +229,8 @@ impl Hold {
     /// The stream with this clock has reported this many packets.
     pub(crate) fn reported(&mut self, clock: &PacketClock, packets: u64) {
         if self.recording.as_ref() == Some(clock) {
-            self.reported = packets;
+            // Another stream with an equal clock may be further
+            self.reported = self.reported.max(packets);
         }
     }
 
@@ -323,6 +327,42 @@ mod tests {
         (0..100).for_each(|_| hold.wrote(PACKET, false));
         hold.time(1500 * MS);
         assert!(hold.waits());
+    }
+
+    /// The timers of the two ends can look at the same moment, and one timer
+    /// looks several times in a row
+    #[test]
+    fn looks_at_the_same_moment_do_not_prolong_the_wait() {
+        for looks in 1..4 {
+            let mut hold = Hold::default();
+            hold.player_starts(running());
+            hold.wrote(PACKET, false);
+            for ms in 1..=1000 {
+                let time = hold.time(ms * MS);
+                assert!((1..looks).all(|_| hold.time(ms * MS) == time));
+            }
+            assert_eq!(hold.last, 900 * MS - 1, "{looks}");
+        }
+    }
+
+    /// Two recordings that started at the same time of the cable: the stream
+    /// that is behind looked at the time before the other one reported
+    #[test]
+    fn a_stale_report_does_not_turn_the_time_back() {
+        let mut hold = Hold::default();
+        hold.recorder_starts(running(), 0);
+        ask(&mut hold, 1, 10);
+        hold.reported(&running(), 1);
+        ask(&mut hold, 11, 20);
+        hold.reported(&running(), 2);
+        assert_eq!(ask(&mut hold, 21, 29), 29 * MS);
+        hold.reported(&running(), 1);
+        assert_eq!(ask(&mut hold, 29, 30), 30 * MS);
+        // Or it starts only now, and has reported nothing yet
+        hold.recorder_starts(running(), 0);
+        assert_eq!(ask(&mut hold, 30, 40), 30 * MS);
+        hold.reported(&running(), 3);
+        assert_eq!(ask(&mut hold, 41, 45), 35 * MS);
     }
 
     #[test]
