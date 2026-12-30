@@ -259,21 +259,6 @@ fn all_settings(s: &Settings, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
         (
             true,
             ui::toggle(
-                "le-relink-via-classic",
-                t("settings.le_relink_via_classic"),
-                Some(t("settings.le_relink_via_classic_hint").into()),
-                s.le_relink_via_classic,
-                false,
-                |v, _, cx| {
-                    let v = *v;
-                    app::save_settings(move |s| s.le_relink_via_classic = v, cx);
-                },
-                cx,
-            ),
-        ),
-        (
-            true,
-            ui::toggle(
                 "connect-at-startup",
                 t("settings.connect_at_startup"),
                 None,
@@ -293,7 +278,7 @@ fn all_settings(s: &Settings, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
 /// The Developer tab: the pages for headphones out of range after the quick
 /// attempts (everyone else gets about 9 minutes of them, as the core keeps);
 /// how often and how many times under the mode they belong to
-fn away_reconnect(s: &Settings, cx: &gpui_kit::App) -> [gpui_kit::Div; 3] {
+fn away_reconnect(s: &Settings, cx: &gpui_kit::App) -> [gpui_kit::Div; 4] {
     let off = !s.auto_reconnect;
     let mode = s.away_reconnect_mode.clone();
     let modes = [
@@ -366,6 +351,20 @@ fn away_reconnect(s: &Settings, cx: &gpui_kit::App) -> [gpui_kit::Div; 3] {
                 ),
                 cx,
             ),
+        ),
+        // Recovery for a stuck LE device: briefly reset it over classic, then
+        // retry LE (a developer-mode toggle; defaults on).
+        ui::toggle(
+            "le-relink-via-classic",
+            t("settings.le_relink_via_classic"),
+            Some(t("settings.le_relink_via_classic_hint").into()),
+            s.le_relink_via_classic,
+            false,
+            |v, _, cx| {
+                let v = *v;
+                app::save_settings(move |s| s.le_relink_via_classic = v, cx);
+            },
+            cx,
         ),
     ]
 }

@@ -2352,8 +2352,15 @@ impl Render for CodecTest {
         let devices = self.devices(cx);
         let palette = *cx.palette();
         // Device picker ("Receiver"), shown at the right edge of the top row.
+        // Cap the shown device name: the select button has no width of its own
+        // and a very long name would run past the frame (real names are short).
+        let elide = |name: &str| -> String {
+            let mut chars = name.chars();
+            let short: String = chars.by_ref().take(40).collect();
+            if chars.next().is_some() { format!("{short}…") } else { short }
+        };
         let choices: Vec<Choice<String>> =
-            devices.iter().map(|(address, name)| Choice::new(address.clone(), name.clone())).collect();
+            devices.iter().map(|(address, name)| Choice::new(address.clone(), elide(name))).collect();
         let has_devices = !choices.is_empty();
         let device_select = ui::select(
             "codec-test-device",
@@ -2461,7 +2468,7 @@ impl Render for CodecTest {
             .justify_between()
             .flex_wrap()
             .gap(theme::S3)
-            .child(div().flex().items_center().flex_wrap().gap(theme::S3).child(buttons).child(adapter_mid))
+            .child(div().flex().items_center().flex_wrap().gap(theme::S3).min_w_0().child(buttons).child(adapter_mid))
             .child(picker_group);
 
         let intro = ui::banner(BannerKind::Info, Some(t("ui.codec_test.intro").into()), None, None, None, cx);
