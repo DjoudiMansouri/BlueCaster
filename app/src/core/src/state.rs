@@ -9478,10 +9478,10 @@ impl CoreState {
             }
             Method::CodecTestMicLevel => {
                 self.developer_only()?;
-                Ok(json(&pipeline::mic_monitor::mic_level().map(|l| ipc::CodecMicLevel {
-                    peak_dbfs: l.peak_dbfs,
-                    rms_dbfs: l.rms_dbfs,
-                })))
+                Ok(json(
+                    &pipeline::mic_monitor::mic_level()
+                        .map(|l| ipc::CodecMicLevel { peak_dbfs: l.peak_dbfs, rms_dbfs: l.rms_dbfs }),
+                ))
             }
             Method::CodecTestMicOutput { device } => {
                 self.developer_only()?;
@@ -9720,11 +9720,11 @@ impl CoreState {
         // the chosen Windows output (another sound card) instead of the profile's
         // own device. Applied before the mic-routing block below reads
         // `mic_device_id`; empty keeps the normal routing.
-        if let Some(dev) = self.tester_mic_out.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            if !dev.trim().is_empty() {
-                p.mic_device_id = dev;
-                p.mic_device_name = String::new();
-            }
+        if let Some(dev) = self.tester_mic_out.lock().unwrap_or_else(|e| e.into_inner()).clone()
+            && !dev.trim().is_empty()
+        {
+            p.mic_device_id = dev;
+            p.mic_device_name = String::new();
         }
         match target {
             ipc::CodecTestTarget::Classic { codec } => {
