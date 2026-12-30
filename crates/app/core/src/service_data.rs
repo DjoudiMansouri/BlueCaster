@@ -37,8 +37,11 @@
 //! process add a keyboard that types into the sign-in screen); they need
 //! the elevated confirmation instead. Neither are the inputs of the
 //! elevated helpers (driver records, Windows' replaced keys) nor firmware
-//! (code the adapter runs). Headphones' pairing keys are moved: a forged
-//! key can at worst let a device connect as headphones.
+//! (code the adapter runs). Pairing keys are moved, but never those of a
+//! device on the service's keyboard and mouse list ([`keeping_listed`]): a
+//! service added again over its old data may have one, and with a forged key
+//! another device could connect as that keyboard. Any other forged key can
+//! at worst let a device connect as headphones.
 //!
 //! settings.json and profiles.json move without what the service would ask
 //! an administrator for or refuse ([`SETTINGS`], [`profiles`]).
@@ -251,8 +254,8 @@ fn adapter_name(file: &Path) -> Option<String> {
 /// without its data): the move runs again with the next agent, and the
 /// user's files replace the old ones, because the user has worked in their
 /// own folder since. Files the user has no copy of stay, and so do the
-/// keyboard and mouse list and the elevated helpers' inputs, which the
-/// move never takes. Nothing to do while the move has not run.
+/// keyboard and mouse list with those devices' keys and the elevated
+/// helpers' inputs, which the move never takes. Nothing to do while the move has not run.
 pub fn move_again(root: &Path) -> std::io::Result<bool> {
     if !root.join(MARKER).exists() {
         return Ok(false);
@@ -317,6 +320,7 @@ pub fn migrate<C: Into<Collected>>(
     let replaceable = |name: &str| before.as_ref().is_some_and(|b| !b.iter().any(|n| n == name));
     let Collected { entries, adapter_le_bonds } = collect()?.into();
     let mut out = Outcome::default();
+    let listed = crate::hid::listed_addresses(root);
     let mut seen = Vec::new();
     for e in entries {
         // One answer per item: a second one is not trusted either
@@ -347,6 +351,7 @@ pub fn migrate<C: Into<Collected>>(
             out.refused += 1;
             continue;
         };
+        let checked = keeping_listed(e.item, checked, &path, &listed);
         write(&path, e.item.secret(), &checked)
             .map_err(|err| format!("cannot write the {} file: {}", e.item.name(), err.kind()))?;
         out.taken += 1;
@@ -390,6 +395,7 @@ pub fn migrate<C: Into<Collected>>(
             out.refused += 1;
             continue;
         };
+        let checked = keeping_listed(Item::LeBonds, checked, &path, &listed);
         write(&path, true, &checked)
             .map_err(|err| format!("cannot write an adapter's LE bonds file: {}", err.kind()))?;
         out.taken += 1;
@@ -405,6 +411,36 @@ pub fn migrate<C: Into<Collected>>(
         .map_err(|err| format!("cannot record the move: {}", err.kind()))?;
     let _ = std::fs::remove_file(root.join(PENDING));
     Ok(out)
+}
+
+/// `checked`, the user's file for `path`, with the keys of the keyboards
+/// and mice `listed` as the service's own file has them, or none
+fn keeping_listed(item: Item, checked: Vec<u8>, path: &Path, listed: &[[u8; 6]]) -> Vec<u8> {
+    if listed.is_empty() {
+        return checked;
+    }
+    let own = || crate::os_hooks::os().read_secret(path).unwrap_or_default();
+    match item {
+        Item::LeBonds => bt_store::le_bond_file::keeping_bonds_of(&checked, &own(), listed),
+        // A line names its devices by their addresses, among its fields
+        Item::LinkKeys | Item::WindowsLeKeys => {
+            let own = own();
+            let (new, own) = (String::from_utf8_lossy(&checked), String::from_utf8_lossy(&own));
+            let theirs =
+                |line: &&str| line.split_whitespace().filter_map(bt_api::parse_addr).any(|a| listed.contains(&a));
+            let lines = new.lines().filter(|l| !theirs(l)).chain(own.lines().filter(theirs));
+            lines.flat_map(|l| [l, "\n"]).collect::<String>().into_bytes()
+        }
+        Item::Settings
+        | Item::Profiles
+        | Item::EqPresets
+        | Item::Devices
+        | Item::LeDevices
+        | Item::LeSets
+        | Item::DeviceCodecs
+        | Item::DeviceServices
+        | Item::LeCsip => checked,
+    }
 }
 
 /// The item's file below `root`
@@ -1180,6 +1216,84 @@ mod tests {
         for i in [1, 2] {
             assert_eq!(v["profiles"][i], data["profiles"][i]);
         }
+    }
+
+    /// The service was removed without its data and added again: no key for
+    /// a keyboard on its list comes from the user's files
+    #[test]
+    fn the_keys_of_listed_keyboards_never_come_from_the_user() {
+        crate::os_hooks::os();
+        let t = TempDir::new("listed-keys");
+        let root = &t.0;
+        const KEYBOARD: [u8; 6] = [0x00, 0xA2, 0xD0, 0x00, 0x00, 0x02];
+        const BUDS: [u8; 6] = [0x00, 0xA2, 0xD0, 0x00, 0x00, 0x03];
+        let bond = |addr: [u8; 6], ltk: u8| {
+            let mut v = vec![0u8; 60];
+            v[8..14].copy_from_slice(&addr);
+            v[30..46].fill(ltk);
+            v[56] = 16;
+            v
+        };
+        let bonds = |list: &[Vec<u8>]| {
+            let mut out = b"BTstack\0".to_vec();
+            for (i, v) in (0u8..).zip(list) {
+                out.extend([b'B', b'T', b'D', i, 0, 0, 0, v.len() as u8]);
+                out.extend(v);
+            }
+            out
+        };
+        let adapter = |list: &[Vec<u8>]| AdapterLeBonds {
+            adapter: "A1B2C3D4E5F6".into(),
+            found: Found::Data { hex: to_hex(&bonds(list)) },
+        };
+        let waiting = |last: &str, ltk: u8| {
+            format!(
+                "00:A2:D0:00:00:{last} 1 C0:11:22:33:44:55 {} {} 16 0 {} 1 1\n",
+                "07".repeat(16),
+                format!("{ltk:02x}").repeat(16),
+                "00".repeat(8)
+            )
+        };
+        let first = Collected {
+            entries: vec![
+                data(Item::LinkKeys, KEY_LINE.as_bytes()),
+                data(Item::LeBonds, &bonds(&[bond(KEYBOARD, 0x11)])),
+                data(Item::WindowsLeKeys, waiting("02", 0x11).as_bytes()),
+            ],
+            adapter_le_bonds: vec![adapter(&[bond(KEYBOARD, 0x11)])],
+        };
+        migrate(root, || Ok(first)).unwrap();
+        std::fs::create_dir_all(paths::devices_dir(root)).unwrap();
+        std::fs::write(crate::hid::devices_file(root), "00:a2:d0:00:00:02|Keyboard|a later kind\n").unwrap();
+        assert!(move_again(root).unwrap());
+        let forged = format!("{}00:A2:D0:00:00:03 {} 4\n", KEY_LINE.replace("0011", "ffff"), "ab".repeat(16));
+        let again = Collected {
+            entries: vec![
+                data(Item::LinkKeys, forged.as_bytes()),
+                data(Item::LeBonds, &bonds(&[bond(BUDS, 0x33), bond(KEYBOARD, 0xFF)])),
+                data(Item::WindowsLeKeys, (waiting("02", 0xFF) + &waiting("03", 0x33)).as_bytes()),
+            ],
+            adapter_le_bonds: vec![adapter(&[bond(KEYBOARD, 0xFF), bond(BUDS, 0x33)])],
+        };
+        assert_eq!(migrate(root, || Ok(again)).unwrap().replaced, 4);
+
+        let keys = bt_store::link_keys::FileLinkKeyStore::open(&paths::link_keys_file(root));
+        let key = |addr| keys.entries().iter().filter(|e| e.addr == addr).map(|e| e.key[0]).collect::<Vec<_>>();
+        assert_eq!((key(KEYBOARD), key(BUDS)), (vec![0x00], vec![0xAB]));
+        let shared = paths::le_bonds_file(root);
+        let own = bt_store::le_bond_file::adapter_file(&shared, &[0xA1, 0xB2, 0xC3, 0xD4, 0xE5, 0xF6]);
+        for file in [shared, own] {
+            let mut bonds: Vec<_> =
+                bt_store::le_bond_file::read(&file).unwrap().iter().map(|b| (b.addr, b.ltk[0])).collect();
+            bonds.sort_unstable();
+            assert_eq!(bonds, [(KEYBOARD, 0x11), (BUDS, 0x33)]);
+        }
+        let mut waiting: Vec<_> = bt_store::le_import::load(&paths::windows_le_keys_file(root))
+            .iter()
+            .map(|p| (p.classic, p.bond.ltk[0]))
+            .collect();
+        waiting.sort_unstable();
+        assert_eq!(waiting, [(KEYBOARD, 0x11), (BUDS, 0x33)]);
     }
 
     #[test]
