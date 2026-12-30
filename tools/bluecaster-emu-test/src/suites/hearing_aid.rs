@@ -9,6 +9,11 @@ const LEFT: HearingAidCase =
 
 pub const CASES: &[(&str, HearingAidCase)] = &[
     ("asha-pair", HearingAidCase { layout: Layout::Pair, ..LEFT }),
+    ("asha-pair-returns", HearingAidCase { layout: Layout::Pair, behavior: Behavior::Returns, ..LEFT }),
+    (
+        "asha-pair-returns-new-address",
+        HearingAidCase { layout: Layout::Pair, behavior: Behavior::ReturnsPrivately, ..LEFT },
+    ),
     ("asha-left", HearingAidCase { volume: true, ..LEFT }),
     ("asha-bimodal", HearingAidCase { layout: Layout::BesideHeadphones, volume: true, ..LEFT }),
     ("asha-retry", HearingAidCase { behavior: Behavior::DropsFirst, ..LEFT }),

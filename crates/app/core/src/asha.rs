@@ -11,8 +11,8 @@
 //!   the other). The A2DP stream is untouched; the hearing aid's audio can
 //!   be delayed so both arrive together.
 
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicU8;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use audio_capture::{Format, Running};
@@ -22,7 +22,7 @@ use bt_api::{
 use media_queue::LinkStats;
 use pipeline::CaptureInput;
 pub use pipeline::asha::MAX_DELAY_MS;
-use pipeline::asha::{ASHA_RATE, AshaChannel, AshaPipeline, AshaPipelineConfig};
+use pipeline::asha::{ASHA_RATE, AshaChannel, AshaPart, AshaPipeline, AshaPipelineConfig};
 
 use crate::capture_path::{CapturePath, Overrides, encode};
 use crate::stream::SourceRequest;
@@ -62,6 +62,8 @@ const CODEC_G722: u8 = 1;
 /// Start: the audio type Android sends for everything (unknown; 3 would be
 /// media)
 const AUDIO_TYPE_UNKNOWN: u8 = 0;
+/// Status: the other side of the pair went away
+const STATUS_OTHER_DISCONNECTED: u8 = 0;
 /// Status: the other side of the pair connected
 const STATUS_OTHER_CONNECTED: u8 = 1;
 /// Status: the connection parameters changed, followed by the new interval
@@ -94,7 +96,68 @@ pub struct HearingAid {
 
 impl HearingAid {
     pub fn side(&self) -> &'static str {
-        if self.right { "right" } else { "left" }
+        side_name(self.right)
+    }
+
+    /// The other one of its pair
+    pub fn other_side(&self) -> PairSide {
+        PairSide { right: !self.right, hi_sync_id: self.hi_sync_id }
+    }
+}
+
+fn side_name(right: bool) -> &'static str {
+    if right { "right" } else { "left" }
+}
+
+/// One side of a pair, whether it is there or not
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PairSide {
+    pub right: bool,
+    pub hi_sync_id: [u8; 8],
+}
+
+impl PairSide {
+    pub fn is(&self, aid: &HearingAid) -> bool {
+        aid.binaural && aid.right == self.right && aid.hi_sync_id == self.hi_sync_id
+    }
+
+    /// What it advertises
+    fn advert(&self) -> HearingAidAdvert {
+        let [a, b, c, d, ..] = self.hi_sync_id;
+        HearingAidAdvert { right: self.right, binaural: true, set: [a, b, c, d] }
+    }
+
+    /// Looks for it before anything plays, as [`PairSide::find_quietly`]
+    pub fn find(&self, host: &dyn HearingAidHost, time: Duration, stopped: &dyn Fn() -> bool) -> Option<[u8; 6]> {
+        host.le_scan_start().then(|| self.heard(host, time, stopped)).flatten()
+    }
+
+    /// Looks for it beside a hearing aid that plays, with a scan that leaves
+    /// that one most of the radio time. The address it advertises with now;
+    /// None when it does not show up within `time` (or `stopped`).
+    pub fn find_quietly(
+        &self,
+        host: &dyn HearingAidHost,
+        time: Duration,
+        stopped: &dyn Fn() -> bool,
+    ) -> Option<[u8; 6]> {
+        host.le_scan_start_quietly().then(|| self.heard(host, time, stopped)).flatten()
+    }
+
+    /// Waits for it in the results of the running scan, then ends that
+    fn heard(&self, host: &dyn HearingAidHost, time: Duration, stopped: &dyn Fn() -> bool) -> Option<[u8; 6]> {
+        let until = Instant::now() + time;
+        let mut found = None;
+        while found.is_none() && Instant::now() < until && !stopped() {
+            std::thread::sleep(Duration::from_millis(200));
+            found = host
+                .le_scan_results()
+                .into_iter()
+                .find(|r| r.connectable && r.hearing_aid == Some(self.advert()))
+                .map(|r| r.addr.addr);
+        }
+        host.le_scan_stop();
+        found
     }
 }
 
@@ -287,8 +350,9 @@ fn is_resolvable_private(addr: LeAddr) -> bool {
 }
 
 /// Finds and connects a hearing aid, secures the link (pairing when needed)
-/// and reads its ASHA service. Err: why, for the user.
-pub fn connect(host: &dyn HearingAidHost, address: [u8; 6]) -> Result<HearingAid, String> {
+/// and reads its ASHA service. Given up between two steps once `stopped`.
+/// Err: why, for the user.
+pub fn connect(host: &dyn HearingAidHost, address: [u8; 6], stopped: &dyn Fn() -> bool) -> Result<HearingAid, String> {
     let seen = remembered(address);
     let mut advert = seen.map(|(_, a)| a);
     // A link that fails to be established (0x3E) is looked for again: a
@@ -297,6 +361,10 @@ pub fn connect(host: &dyn HearingAidHost, address: [u8; 6]) -> Result<HearingAid
     let mut until = started + SETUP_RETRY_FOR;
     let mut tries = 0u32;
     let (device, addr) = loop {
+        // The search below would forget a stop from before it
+        if stopped() {
+            return Err("cancelled".into());
+        }
         tries += 1;
         let again = tries > 1;
         let (addr, name, within) = match host.le_find_hearing_aid(address, advert, FIND_TIMEOUT) {
@@ -334,6 +402,18 @@ pub fn connect(host: &dyn HearingAidHost, address: [u8; 6]) -> Result<HearingAid
             Err((e, _)) => return Err(e),
         }
     };
+    let requested = seen.map_or(LeAddr { addr: address, addr_type: addr.addr_type }, |(a, _)| a);
+    set_up_connected(host, device, requested, addr)
+}
+
+/// Reads the ASHA service of a hearing aid just connected at `addr`, the
+/// one saved as `requested`. On an error it is disconnected.
+fn set_up_connected(
+    host: &dyn HearingAidHost,
+    device: LeDeviceId,
+    requested: LeAddr,
+    addr: LeAddr,
+) -> Result<HearingAid, String> {
     // In the background while its service is read: the connection update
     // as Android sends it, the 2M PHY and long link layer PDUs
     host.asha_prepare_link(device);
@@ -387,7 +467,6 @@ pub fn connect(host: &dyn HearingAidHost, address: [u8; 6]) -> Result<HearingAid
     // with and the one it connected with
     let advert =
         HearingAidAdvert { right, binaural, set: [hi_sync_id[0], hi_sync_id[1], hi_sync_id[2], hi_sync_id[3]] };
-    let requested = seen.map_or(LeAddr { addr: address, addr_type: addr.addr_type }, |(a, _)| a);
     remember(requested, advert);
     remember(addr, advert);
     // Also after a restart (the address a saved hearing aid is saved with)
@@ -407,10 +486,13 @@ pub fn connect(host: &dyn HearingAidHost, address: [u8; 6]) -> Result<HearingAid
 
 /// What each hearing aid of a stream plays: its side of the stereo sound
 /// when there are two of them or `own_side` is set (bimodal: the other ear
-/// has another device), else both sides mixed
-fn channels(aids: &[HearingAid], own_side: bool) -> Vec<AshaChannel> {
-    aids.iter()
-        .map(|a| match (aids.len() > 1 || own_side, a.right) {
+/// has another device), else both sides mixed. `right`: the sides they
+/// are for.
+fn channels(right: &[bool], own_side: bool) -> Vec<AshaChannel> {
+    let sides = right.len();
+    right
+        .iter()
+        .map(|right| match (sides > 1 || own_side, right) {
             (false, _) => AshaChannel::Mono,
             (true, false) => AshaChannel::Left,
             (true, true) => AshaChannel::Right,
@@ -418,10 +500,110 @@ fn channels(aids: &[HearingAid], own_side: bool) -> Vec<AshaChannel> {
         .collect()
 }
 
+/// Opens the audio channel of a connected hearing aid
+fn open_channel(host: &dyn HearingAidHost, aid: &HearingAid) -> Result<Arc<dyn AshaLink>, String> {
+    host.asha_open(aid.device, aid.psm, CHANNEL_TIMEOUT).map_err(|e| format!("{} hearing aid: {e}", aid.side()))
+}
+
+/// Waits until the link of `aid` has the 20 ms interval, at most until
+/// `until`. False (and a warning): it does not have it.
+fn has_interval(host: &dyn HearingAidHost, aid: &HearingAid, until: Instant) -> bool {
+    let mut interval = host.asha_link_interval(aid.device);
+    while interval != Some(bt_api::asha::INTERVAL_20_MS) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+        interval = host.asha_link_interval(aid.device);
+    }
+    let there = interval == Some(bt_api::asha::INTERVAL_20_MS);
+    if !there {
+        tracing::warn!(
+            "ASHA: {} hearing aid: the connection interval is {:?} x 1.25 ms, not 20 ms; the sound may break up",
+            aid.side(),
+            interval
+        );
+    }
+    there
+}
+
+/// Status to one hearing aid (without an answer)
+fn tell(host: &dyn HearingAidHost, aid: &HearingAid, status: &[u8]) {
+    let _ = host.le_write_command(aid.device, aid.control, [&[OP_STATUS], status].concat());
+}
+
+const NEW_INTERVAL: [u8; 2] = [STATUS_CONNECTION_UPDATE, bt_api::asha::INTERVAL_20_MS as u8];
+
+/// Tells one hearing aid to play. `other`: the other side streams already
+fn start_one(host: &dyn HearingAidHost, aid: &HearingAid, volume: i8, other: bool) -> Result<(), String> {
+    // Old notifications are not this start's answer
+    if let Some(rx) = &aid.status {
+        while rx.try_recv().is_ok() {}
+    }
+    let start = vec![OP_START, CODEC_G722, AUDIO_TYPE_UNKNOWN, volume as u8, u8::from(other)];
+    host.le_write(aid.device, aid.control, start)
+        .map_err(|status| format!("{} hearing aid: the start was refused (0x{status:02x})", aid.side()))?;
+    if let Some(rx) = &aid.status {
+        match rx.recv_timeout(STATUS_TIMEOUT) {
+            Ok(v) if v.first() == Some(&0) => {}
+            Ok(v) => {
+                return Err(format!(
+                    "{} hearing aid: it did not start ({:?})",
+                    aid.side(),
+                    v.first().map(|b| *b as i8)
+                ));
+            }
+            Err(_) => tracing::warn!("ASHA: {} hearing aid: no answer to the start, going on", aid.side()),
+        }
+    }
+    Ok(())
+}
+
+/// Stops one hearing aid and closes its channel (it stays connected)
+fn stop_one(host: &dyn HearingAidHost, aid: &HearingAid, sink: &dyn AshaLink) {
+    if !sink.closed() {
+        let _ = host.le_write(aid.device, aid.control, vec![OP_STOP]);
+    }
+    host.asha_close(sink);
+}
+
+/// A hearing aid that was started while the other one of its pair plays,
+/// for [`AshaStream::join`]
+pub struct Started {
+    aid: HearingAid,
+    sink: Arc<dyn AshaLink>,
+}
+
+impl Started {
+    /// Opens the channel of a connected hearing aid and starts it at
+    /// `volume`, without touching the one that plays. On an error it is
+    /// disconnected.
+    pub fn start(host: &dyn HearingAidHost, aid: HearingAid, volume: i8) -> Result<Started, String> {
+        let sink = open_channel(host, &aid).inspect_err(|_| host.le_disconnect(aid.device))?;
+        if has_interval(host, &aid, Instant::now() + INTERVAL_TIMEOUT) {
+            tell(host, &aid, &NEW_INTERVAL);
+        }
+        let started = Started { aid, sink };
+        match start_one(host, &started.aid, volume, true) {
+            Ok(()) => Ok(started),
+            Err(e) => {
+                started.end(host);
+                Err(e)
+            }
+        }
+    }
+
+    /// It is not wanted any more: stopped and disconnected
+    pub fn end(self, host: &dyn HearingAidHost) {
+        stop_one(host, &self.aid, &*self.sink);
+        host.le_disconnect(self.aid.device);
+    }
+}
+
 /// A started ASHA stream: the hearing aids play what their sinks get
 pub struct AshaStream {
     aids: Vec<(HearingAid, Arc<dyn AshaLink>)>,
-    channels: Vec<AshaChannel>,
+    /// A single hearing aid plays its side only
+    own_side: bool,
+    /// The SDUs' counter, whatever encode thread sends them
+    sequence: Arc<AtomicU8>,
     /// How much later the hearing aids get the audio (bimodal)
     pub delay_ms: u32,
 }
@@ -437,75 +619,82 @@ impl AshaStream {
         own_side: bool,
         delay_ms: u32,
     ) -> Result<AshaStream, String> {
-        let channels = channels(&aids, own_side);
-        let mut open = Vec::new();
+        let mut stream = AshaStream { aids: Vec::new(), own_side, sequence: Arc::default(), delay_ms };
         for aid in aids {
-            match host.asha_open(aid.device, aid.psm, CHANNEL_TIMEOUT) {
-                Ok(sink) => open.push((aid, sink)),
+            match open_channel(host, &aid) {
+                Ok(sink) => stream.aids.push((aid, sink)),
                 Err(e) => {
-                    let side = aid.side();
-                    for (_, sink) in open {
+                    for (_, sink) in stream.aids {
                         host.asha_close(&*sink);
                     }
-                    return Err(format!("{side} hearing aid: {e}"));
+                    return Err(e);
                 }
             }
         }
-        let stream = AshaStream { aids: open, channels, delay_ms };
         // The connection update is done before the start (the specification's
         // order); each hearing aid is told the interval, as Android does
         let until = Instant::now() + INTERVAL_TIMEOUT;
-        for (aid, _) in &stream.aids {
-            let mut interval = host.asha_link_interval(aid.device);
-            while interval != Some(bt_api::asha::INTERVAL_20_MS) && Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(50));
-                interval = host.asha_link_interval(aid.device);
-            }
-            match interval {
-                Some(bt_api::asha::INTERVAL_20_MS) => {
-                    let update = vec![OP_STATUS, STATUS_CONNECTION_UPDATE, bt_api::asha::INTERVAL_20_MS as u8];
-                    for (each, _) in &stream.aids {
-                        let _ = host.le_write_command(each.device, each.control, update.clone());
-                    }
-                }
-                other => tracing::warn!(
-                    "ASHA: {} hearing aid: the connection interval is {:?} x 1.25 ms, not 20 ms; the sound may break up",
-                    aid.side(),
-                    other
-                ),
+        for aid in stream.aids() {
+            if has_interval(host, aid, until) {
+                stream.aids().for_each(|each| tell(host, each, &NEW_INTERVAL));
             }
         }
         for (index, (aid, _)) in stream.aids.iter().enumerate() {
-            // Old notifications are not this start's answer
-            if let Some(rx) = &aid.status {
-                while rx.try_recv().is_ok() {}
-            }
-            // The last byte: the other side streams already (the side
-            // started first is told below)
-            let start = vec![OP_START, CODEC_G722, AUDIO_TYPE_UNKNOWN, volume as u8, u8::from(index > 0)];
-            if let Err(status) = host.le_write(aid.device, aid.control, start) {
-                let e = format!("{} hearing aid: the start was refused (0x{status:02x})", aid.side());
+            if let Err(e) = start_one(host, aid, volume, index > 0) {
                 stream.stop(host);
                 return Err(e);
             }
-            if let Some(rx) = &aid.status {
-                match rx.recv_timeout(STATUS_TIMEOUT) {
-                    Ok(v) if v.first() == Some(&0) => {}
-                    Ok(v) => {
-                        let e =
-                            format!("{} hearing aid: it did not start ({:?})", aid.side(), v.first().map(|b| *b as i8));
-                        stream.stop(host);
-                        return Err(e);
-                    }
-                    Err(_) => tracing::warn!("ASHA: {} hearing aid: no answer to the start, going on", aid.side()),
-                }
-            }
             // The sides that stream already learn that this one is there
-            for (earlier, _) in &stream.aids[..index] {
-                let _ = host.le_write_command(earlier.device, earlier.control, vec![OP_STATUS, STATUS_OTHER_CONNECTED]);
-            }
+            stream.aids().take(index).for_each(|earlier| tell(host, earlier, &[STATUS_OTHER_CONNECTED]));
         }
         Ok(stream)
+    }
+
+    /// What each hearing aid plays
+    fn channels(&self) -> Vec<AshaChannel> {
+        let sides: Vec<bool> = self.aids().map(|a| a.right).collect();
+        channels(&sides, self.own_side)
+    }
+
+    /// One of a pair is gone and the other one plays: takes it out and tells
+    /// the other one. What the encode thread is to change
+    /// ([`AshaPipeline::change`]) and the side that is gone.
+    pub fn drop_gone(&mut self, host: &dyn HearingAidHost) -> Option<(Vec<AshaPart>, PairSide)> {
+        if self.ended() {
+            return None;
+        }
+        let at = self.aids.iter().position(|(_, sink)| sink.closed())?;
+        let (gone, sink) = self.aids.remove(at);
+        tracing::info!(
+            "ASHA: the {} hearing aid went away after {} SDUs, the other one plays on",
+            gone.side(),
+            sink.sent()
+        );
+        for aid in self.aids() {
+            tell(host, aid, &[STATUS_OTHER_DISCONNECTED]);
+        }
+        host.asha_close(&*sink);
+        // Its channel may be gone and its link still there
+        if host.le_connected(gone.device) {
+            host.le_disconnect(gone.device);
+        }
+        let before = |now: usize| if now < at { now } else { now + 1 };
+        let parts = self.channels().into_iter().enumerate().map(|(n, c)| AshaPart::Stays(before(n), c)).collect();
+        Some((parts, PairSide { right: gone.right, hi_sync_id: gone.hi_sync_id }))
+    }
+
+    /// The other one of the pair plays too from now on: tells the one that
+    /// played alone. What the encode thread is to change.
+    pub fn join(&mut self, host: &dyn HearingAidHost, joining: Started) -> Vec<AshaPart> {
+        let Started { aid, sink } = joining;
+        tracing::info!("ASHA: the {} hearing aid plays too", aid.side());
+        for playing in self.aids() {
+            tell(host, playing, &[STATUS_OTHER_CONNECTED]);
+        }
+        let played = self.aids.len();
+        self.aids.push((aid, sink));
+        let parts = |(n, c)| if n < played { AshaPart::Stays(n, c) } else { AshaPart::Joins(c, self.aids[n].1.out()) };
+        self.channels().into_iter().enumerate().map(parts).collect()
     }
 
     pub fn aids(&self) -> impl Iterator<Item = &HearingAid> {
@@ -540,13 +729,14 @@ impl AshaStream {
         input: pipeline::InputFormat,
         stats: Arc<LinkStats>,
     ) -> Result<(AshaPipeline, CaptureInput), String> {
-        let outs = self.aids.iter().zip(&self.channels).map(|((_, sink), channel)| (*channel, sink.out())).collect();
-        AshaPipeline::start(AshaPipelineConfig { input, delay_ms: self.delay_ms }, outs, stats)
+        let outs = self.aids.iter().zip(self.channels()).map(|((_, sink), channel)| (channel, sink.out())).collect();
+        let config = AshaPipelineConfig { input, delay_ms: self.delay_ms, sequence: self.sequence.clone() };
+        AshaPipeline::start(config, outs, stats)
     }
 
-    /// A hearing aid's channel or link is gone
-    pub fn lost(&self) -> bool {
-        self.aids.iter().any(|(_, sink)| sink.closed())
+    /// The channel or link of every hearing aid is gone
+    pub fn ended(&self) -> bool {
+        self.aids.iter().all(|(_, sink)| sink.closed())
     }
 
     /// "left 250 sent, 0 dropped; right ..."
@@ -562,10 +752,7 @@ impl AshaStream {
     /// connected)
     pub fn stop(self, host: &dyn HearingAidHost) {
         for (aid, sink) in self.aids {
-            if !sink.closed() {
-                let _ = host.le_write(aid.device, aid.control, vec![OP_STOP]);
-            }
-            host.asha_close(&*sink);
+            stop_one(host, &aid, &*sink);
         }
     }
 }
@@ -586,6 +773,13 @@ impl AshaAudioPath {
         self.0.format()
     }
 
+    /// The hearing aids changed ([`AshaStream::drop_gone`], [`AshaStream::join`])
+    pub fn change(&self, parts: Vec<AshaPart>) {
+        if let Some(p) = self.0.pipeline() {
+            p.change(parts);
+        }
+    }
+
     /// The capture ended on its own (its device went away)
     pub fn ended(&self) -> bool {
         self.0.running().is_none_or(Running::ended)
@@ -602,6 +796,7 @@ impl AshaAudioPath {
 struct Tap {
     outs: Vec<(AshaChannel, Arc<dyn AshaLink>)>,
     delay_ms: u32,
+    sequence: Arc<AtomicU8>,
     /// Its own counters: the A2DP stream's count that capture once
     stats: Arc<LinkStats>,
     running: Option<(Format, AshaPipeline, CaptureInput)>,
@@ -613,9 +808,15 @@ static TAP: Mutex<Option<Tap>> = Mutex::new(None);
 /// From now on the hearing aids of `stream` also get what the A2DP stream
 /// captures ([`clear_tap`] ends it)
 pub fn set_tap(stream: &AshaStream) {
-    let outs = stream.aids.iter().zip(&stream.channels).map(|((_, sink), c)| (*c, sink.clone())).collect();
-    *TAP.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(Tap { outs, delay_ms: stream.delay_ms, stats: Arc::default(), running: None, started: Instant::now() });
+    let outs = stream.aids.iter().zip(stream.channels()).map(|((_, sink), c)| (c, sink.clone())).collect();
+    *TAP.lock().unwrap_or_else(|e| e.into_inner()) = Some(Tap {
+        outs,
+        delay_ms: stream.delay_ms,
+        sequence: stream.sequence.clone(),
+        stats: Arc::default(),
+        running: None,
+        started: Instant::now(),
+    });
 }
 
 pub fn clear_tap() {
@@ -746,7 +947,8 @@ impl Beside {
         let mut failures = 0u32;
         while !stopped() {
             let (mut volume, mut delay_ms) = beside_settings();
-            let started = connect(host, aid).and_then(|aid| AshaStream::start(host, vec![aid], volume, true, delay_ms));
+            let started =
+                connect(host, aid, stopped).and_then(|aid| AshaStream::start(host, vec![aid], volume, true, delay_ms));
             let mut stream = match started {
                 Ok(s) => s,
                 Err(e) => {
@@ -764,7 +966,7 @@ impl Beside {
             tracing::info!("ASHA: a hearing aid plays beside this stream, {delay_ms} ms later");
             set_tap(&stream);
             set(BesideState::Playing);
-            while !stopped() && !stream.lost() {
+            while !stopped() && !stream.ended() {
                 std::thread::sleep(Duration::from_millis(100));
                 // Another volume or delay saved while it plays
                 let (v, d) = beside_settings();
@@ -826,7 +1028,11 @@ fn with_tap(format: Format, f: impl FnOnce(&mut CaptureInput)) {
     }
     if tap.running.is_none() {
         let outs = tap.outs.iter().map(|(c, sink)| (*c, sink.out())).collect();
-        let config = AshaPipelineConfig { input: crate::stream::input_format(format), delay_ms: tap.delay_ms };
+        let config = AshaPipelineConfig {
+            input: crate::stream::input_format(format),
+            delay_ms: tap.delay_ms,
+            sequence: tap.sequence.clone(),
+        };
         match AshaPipeline::start(config, outs, tap.stats.clone()) {
             Ok((pipeline, input)) => {
                 tracing::info!(
@@ -952,9 +1158,21 @@ mod tests {
 
     #[test]
     fn a_pair_plays_stereo_and_one_hearing_aid_both_sides() {
-        assert_eq!(channels(&[aid(false), aid(true)], false), [AshaChannel::Left, AshaChannel::Right]);
-        assert_eq!(channels(&[aid(true)], false), [AshaChannel::Mono]);
-        assert_eq!(channels(&[aid(true)], true), [AshaChannel::Right]);
-        assert_eq!(channels(&[aid(false)], true), [AshaChannel::Left]);
+        assert_eq!(channels(&[false, true], false), [AshaChannel::Left, AshaChannel::Right]);
+        assert_eq!(channels(&[true], false), [AshaChannel::Mono]);
+        assert_eq!(channels(&[true], true), [AshaChannel::Right]);
+        assert_eq!(channels(&[false], true), [AshaChannel::Left]);
+    }
+
+    #[test]
+    fn the_other_side_of_a_pair_is_told_by_its_whole_id() {
+        let left = aid(false);
+        let wanted = left.other_side();
+        assert_eq!(wanted.advert(), HearingAidAdvert { right: true, binaural: true, set: [0; 4] });
+        assert!(wanted.is(&aid(true)) && !wanted.is(&left));
+        // The part that is advertised is the same, the rest is not
+        let stranger = HearingAid { hi_sync_id: [0, 0, 0, 0, 0, 0, 0, 1], ..aid(true) };
+        assert!(!wanted.is(&stranger));
+        assert!(!wanted.is(&HearingAid { binaural: false, ..aid(true) }));
     }
 }

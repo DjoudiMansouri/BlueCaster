@@ -55,6 +55,10 @@ If BlueCaster does not find the other side within 4 seconds:
 - the connected hearing aid plays both sides mixed
 - the status shows that only one is connected
 
+The same happens when one hearing aid of a pair disconnects during playback.
+The other one keeps playing. With auto-reconnect on, BlueCaster searches for
+the missing hearing aid and adds it to the stream when it is back.
+
 Other controls:
 
 - The volume slider and Windows Volume Sync set the hearing aids' own volume.
@@ -202,6 +206,27 @@ Fallbacks:
 - If the interval does not reach 20 ms within 3 seconds, BlueCaster
   logs a warning and starts anyway.
 
+### When one of a pair disconnects
+
+1. BlueCaster tells the remaining hearing aid that the other side is gone
+   (status 0). Its channel stays open. From the next frame on, it gets both
+   sides mixed.
+2. A separate thread searches for the missing hearing aid by its side and
+   HiSyncId.
+   - Each search takes up to 5 seconds. The pause between two searches grows
+     from 2 to 30 seconds.
+   - The scan uses little radio time, because the other hearing aid is
+     playing.
+3. When the hearing aid is back, the thread connects it, opens its audio
+   channel and starts it. Start says that the other side is already
+   streaming.
+4. BlueCaster tells the hearing aid that kept playing that the other side is
+   back (status 1). Each one plays its own side again. The returning hearing
+   aid starts at the current SDU counter, with a new G.722 encoder.
+
+When both hearing aids are gone, the stream ends. With auto-reconnect on,
+BlueCaster tries to set it up again up to 3 times.
+
 ### Private addresses
 
 Many hearing aids advertise with a private address that changes every few
@@ -241,11 +266,14 @@ keep up, BlueCaster drops the oldest SDU, so the sound never falls behind.
 target/release/bluecaster-emu-test "asha/*"
 ```
 
-This runs eight cases against emulated hearing aids
+This runs ten cases against emulated hearing aids
 (`tools/bluecaster-emu-hearing-aid`). The [test runner note](emu-test-dev.md)
 explains how to build the programs. The cases are:
 
 - a pair
+- a pair in which the right one disconnects during playback and returns after
+  3 seconds
+- the same with private addresses: the hearing aid returns with a new one
 - a single hearing aid
 - a hearing aid alongside an A2DP sink
 - a hearing aid that drops its first link (0x3E)
@@ -264,13 +292,14 @@ Each case checks:
 - that every link starts at 20 ms, latency 10 and a 1 s supervision timeout
   (an emulated hearing aid drops every link that does not start at 20 ms)
 
+When one of a pair returns, the case also checks that the other one played
+without a gap, which status values it got, and that it played both sides only
+while it was alone.
+
 ## Not done yet
 
 - **Testing with real hearing aids.** Expect differences in pairing, private
   addresses and connection parameters.
-- **Telling one side when the other side disconnects (status 0).** When a
-  hearing aid disconnects, BlueCaster sets up the whole stream again instead
-  (up to 3 times, with auto-reconnect on).
 - **Remembering the pair.** BlueCaster searches for the other side at every
   connection.
 - **Bimodal volume.** The hearing aid's volume is a setting on the device's

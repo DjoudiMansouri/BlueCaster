@@ -1,5 +1,7 @@
 //! What must be true after a case with hearing aids.
 
+mod pair;
+
 use super::{BESIDE_SECONDS, Behavior, Ear, HearingAidCase, Left, USUAL_VOLUME, VOLUME};
 use crate::pklg::{self, COMMAND};
 use crate::stage::Outcome;
@@ -74,6 +76,9 @@ fn asked(capture: &[u8]) -> Asked {
 }
 
 pub fn judge(case: &HearingAidCase, left: &Left) -> Outcome {
+    if case.behavior.returns() {
+        return pair::judge(case, left);
+    }
     let mut outcome = Outcome::default();
     let mut details = Vec::new();
     for (index, (ear, audio)) in case.ears().iter().zip(&left.audio).enumerate() {
@@ -83,21 +88,24 @@ pub fn judge(case: &HearingAidCase, left: &Left) -> Outcome {
         }
     }
     judge_links(case, left, &mut outcome.failures);
-    let text = &left.bluecaster;
-    // BlueCaster's own counts, as it printed them last
-    let line = regex(r"(?m)ASHA: (?:left|right) \d+ sent, .*$");
-    match line.find_iter(text).last().map(|l| l.as_str()) {
-        None => outcome.failures.push("no \"ASHA: ... sent\" line (see bluecaster.log)".into()),
-        Some(line) if regex(r"\d+ sent, [1-9]\d* dropped").is_match(line) => {
-            outcome.failures.push(format!("BlueCaster dropped SDUs: {line}"));
-        }
-        Some(_) => {}
-    }
+    judge_counts(&left.bluecaster, &mut outcome.failures);
     if case.beside() {
-        details.extend(judge_headphones(text, &mut outcome.failures));
+        details.extend(judge_headphones(&left.bluecaster, &mut outcome.failures));
     }
     outcome.detail = if details.is_empty() { "nothing received".into() } else { details.join(", ") };
     outcome
+}
+
+/// BlueCaster's own counts, as it printed them last
+fn judge_counts(text: &str, failures: &mut Vec<String>) {
+    let line = regex(r"(?m)ASHA: (?:left|right) \d+ sent, .*$");
+    match line.find_iter(text).last().map(|l| l.as_str()) {
+        None => failures.push("no \"ASHA: ... sent\" line (see bluecaster.log)".into()),
+        Some(line) if regex(r"\d+ sent, [1-9]\d* dropped").is_match(line) => {
+            failures.push(format!("BlueCaster dropped SDUs: {line}"));
+        }
+        Some(_) => {}
+    }
 }
 
 /// Err: there is nothing more to look at
@@ -247,7 +255,7 @@ mod tests {
         numbers.iter().flat_map(|n| n.to_le_bytes()).collect()
     }
 
-    fn capture(interval: u16) -> Vec<u8> {
+    pub fn capture(interval: u16) -> Vec<u8> {
         let connect = [&[0; 13][..], &numbers(&[interval, interval, 10, 100, 0, 0])].concat();
         let update = numbers(&[1, 16, 16, 10, 100, 12, 12]);
         let commands = [(0x200D, &connect[..]), (0x2013, &update), (0x2032, &[1, 0, 0, 2, 2, 0, 0])];

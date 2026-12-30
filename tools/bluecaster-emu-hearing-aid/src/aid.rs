@@ -5,6 +5,7 @@
 
 use std::fs::File;
 use std::io::Write;
+use std::time::{Duration, Instant};
 
 use bluecaster_emu_host::data::{self, FLAGS, NAME};
 use bluecaster_emu_host::gatt_server::{Characteristic, Service, property};
@@ -148,8 +149,22 @@ impl Counts {
     }
 }
 
+/// It goes away once while it plays, and comes back
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Leave {
+    /// How long after its start
+    pub after: Duration,
+    /// How long it cannot be found then
+    pub away: Duration,
+}
+
 pub struct Aid {
     description: Description,
+    leave: Option<Leave>,
+    /// When it leaves
+    leaves_at: Option<Instant>,
+    /// When it can be found again
+    back_at: Option<Instant>,
     handles: Handles,
     channel: Option<ChannelId>,
     counts: Counts,
@@ -159,9 +174,30 @@ pub struct Aid {
 }
 
 impl Aid {
-    pub fn new(description: Description, audio: Option<File>) -> Aid {
-        let handles = Handles::default();
-        Aid { description, handles, channel: None, counts: Counts::default(), audio, interval: 0 }
+    pub fn new(description: Description, audio: Option<File>, leave: Option<Leave>) -> Aid {
+        let (handles, counts) = (Handles::default(), Counts::default());
+        let (leaves_at, back_at) = (None, None);
+        Aid { description, leave, leaves_at, back_at, handles, channel: None, counts, audio, interval: 0 }
+    }
+
+    /// What is due by now, called again and again
+    pub fn on_time(&mut self, host: &mut Host) {
+        let due = |at: &mut Instant| *at <= Instant::now();
+        if self.leaves_at.take_if(due).is_some()
+            && let Some(leave) = self.leave.take()
+        {
+            self.say("leaves");
+            self.back_at = Some(Instant::now() + leave.away);
+            let links: Vec<Link> = host.links().copied().collect();
+            for link in links {
+                let ticket = host.disconnect(link.handle, USER_ENDED);
+                host.forget(ticket);
+            }
+        }
+        if self.back_at.take_if(due).is_some() {
+            self.say("is back");
+            self.appear(host);
+        }
     }
 
     fn say(&self, text: &str) {
@@ -230,6 +266,7 @@ impl Aid {
                 self.counts = Counts::default();
                 let volume = volume as i8;
                 self.say(&format!("start codec={codec} type={kind} volume={volume} other={other}"));
+                self.leaves_at = self.leave.map(|leave| Instant::now() + leave.after);
             }
             [opcode::STOP, ..] => self.report("stop"),
             // The other side came (1) or went (0), or the connection has new
@@ -259,7 +296,10 @@ impl Application for Aid {
             Event::Connected(link) => self.connected(host, link),
             Event::Disconnected { .. } => {
                 self.report("link down");
-                host.start_advertising(&self.description.advertising());
+                self.leaves_at = None;
+                if self.back_at.is_none() {
+                    self.appear(host);
+                }
             }
             Event::Written { link, handle, value } if handle == self.handles.control_point => {
                 self.on_control_point(host, link, &value);

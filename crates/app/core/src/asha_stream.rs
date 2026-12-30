@@ -11,16 +11,21 @@
 //! the one, status.hearing_aid_one); start them ([`AshaStream::start`]);
 //! capture at 16 kHz into the ASHA encode thread; the volume slider and
 //! VolumeSync through `le_remote_volume` / `le_request_volume`, which the
-//! ASHA module answers while its hearing aids stream. A hearing aid that
-//! goes away ends the stream; with auto-reconnect it is set up again, a few
-//! times.
+//! ASHA module answers while its hearing aids stream.
+//!
+//! When one of a pair goes away, the other one plays on, both sides mixed.
+//! With auto-reconnect the missing one is looked for on a thread of its own
+//! ([`Search`]) and joins the stream; the one that plays is not started
+//! again. When none is left the stream ends; with auto-reconnect it is set
+//! up again, a few times.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use bt_api::{GattClient, Host};
+use bt_api::{HearingAidHost, Host};
 
-use crate::asha::{AshaAudioPath, AshaStream, HearingAid};
+use crate::asha::{AshaAudioPath, AshaStream, HearingAid, PairSide, Started};
 use crate::messages::Msg;
 use crate::mute_output::OutputMute;
 use crate::report::SessionReport;
@@ -40,63 +45,165 @@ const START_VOLUME: i8 = -20;
 /// Set-ups after a hearing aid went away
 const RECONNECT_ATTEMPTS: u32 = 3;
 const RECONNECT_WAIT: Duration = Duration::from_secs(3);
+/// The missing one of a pair: how long one search takes, and the pause
+/// before the next one, which doubles up to the longest
+const SEARCH_FOR: Duration = Duration::from_secs(5);
+const SEARCH_PAUSE: Duration = Duration::from_secs(2);
+const SEARCH_PAUSE_MAX: Duration = Duration::from_secs(30);
 
 /// A stream that plays
 struct Playing {
     stream: AshaStream,
     audio: AshaAudioPath,
-    /// One of a pair plays alone: the other side was not found
-    alone: bool,
+    /// One of a pair plays alone: this side was not found, or went away
+    missing: Option<PairSide>,
     _default: DefaultDeviceGuard,
 }
 
-/// The other side of `aid`'s pair, by what both advertise; None when it
-/// does not show up in time (or `stopped`)
-fn find_partner(host: &dyn GattClient, aid: &HearingAid, stopped: &dyn Fn() -> bool) -> Option<[u8; 6]> {
-    if !host.le_scan_start() {
+impl Playing {
+    /// One of the pair went away: the other one plays on. False: nothing
+    /// changed.
+    fn drop_gone(&mut self, host: &dyn Host, muted: bool) -> bool {
+        let Some((parts, side)) = self.stream.drop_gone(host) else { return false };
+        self.audio.change(parts);
+        self.missing = Some(side);
+        self.keep_volume(host, muted);
+        true
+    }
+
+    /// The one that was missing plays too
+    fn join(&mut self, host: &dyn Host, joining: Started, muted: bool) {
+        let parts = self.stream.join(host, joining);
+        self.audio.change(parts);
+        self.missing = None;
+        self.keep_volume(host, muted);
+    }
+
+    /// The volume is that of the hearing aids that play now, as loud as
+    /// before
+    fn keep_volume(&self, host: &dyn Host, muted: bool) {
+        let level = host.le_remote_volume();
+        host.asha_volume_targets(self.stream.volume_targets(), current_volume(host));
+        if muted {
+            host.asha_mute(true);
+        } else if let Some(level) = level {
+            // One that joined may have started before the last change
+            host.le_request_volume(level);
+        }
+    }
+}
+
+/// The volume the hearing aids play at
+fn current_volume(host: &dyn HearingAidHost) -> i8 {
+    host.le_remote_volume().map_or(START_VOLUME, bt_api::asha::volume_of_level)
+}
+
+/// Looks for the missing one of a pair while the other one plays, and
+/// starts it
+struct Search {
+    stop: Arc<AtomicBool>,
+    started: mpsc::Receiver<Started>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Search {
+    fn start(host: &Arc<dyn Host>, side: PairSide) -> Search {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tell, started) = mpsc::channel();
+        let (host, stopped) = (host.clone(), stop.clone());
+        let thread = std::thread::Builder::new()
+            .name("asha-search".into())
+            .spawn(move || {
+                if let Some(s) = Search::run(&*host, side, &|| stopped.load(Ordering::Acquire)) {
+                    // The session takes it, or ends it with the search
+                    let _ = tell.send(s);
+                }
+            })
+            .inspect_err(|e| tracing::warn!("ASHA: no thread to look for the missing hearing aid: {e}"))
+            .ok();
+        Search { stop, started, thread }
+    }
+
+    fn run(host: &dyn HearingAidHost, side: PairSide, stopped: &dyn Fn() -> bool) -> Option<Started> {
+        let mut pause = SEARCH_PAUSE;
+        let mut failures = 0u32;
+        while !stopped() {
+            if let Some(address) = side.find_quietly(host, SEARCH_FOR, stopped) {
+                let started = crate::asha::connect(host, address, stopped).and_then(|aid| {
+                    if !side.is(&aid) {
+                        host.le_disconnect(aid.device);
+                        return Err("it is not the other side of the pair".into());
+                    }
+                    Started::start(host, aid, current_volume(host))
+                });
+                match started {
+                    Ok(s) => return Some(s),
+                    Err(e) if failures == 0 && !stopped() => {
+                        tracing::warn!("ASHA: the missing hearing aid does not play yet: {e}");
+                    }
+                    Err(_) => {}
+                }
+                failures += 1;
+            }
+            let until = Instant::now() + pause;
+            while Instant::now() < until && !stopped() {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            pause = (pause * 2).min(SEARCH_PAUSE_MAX);
+        }
+        None
+    }
+
+    /// The missing one, once it was started
+    fn started(&self) -> Option<Started> {
+        self.started.try_recv().ok()
+    }
+
+    /// Ends the search; one that was started and not taken is stopped
+    fn end(mut self, host: &dyn Host) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+        if let Some(s) = self.started() {
+            s.end(host);
+        }
+    }
+}
+
+/// Finds and connects the other side of `aid`'s pair, by what both
+/// advertise; None when it does not show up in time (or `stopped`)
+fn connect_partner(host: &dyn HearingAidHost, aid: &HearingAid, stopped: &dyn Fn() -> bool) -> Option<HearingAid> {
+    let side = aid.other_side();
+    let Some(address) = side.find(host, PARTNER_SCAN, stopped) else {
+        tracing::info!("ASHA: the other side of the pair was not found, playing to one");
         return None;
+    };
+    match crate::asha::connect(host, address, stopped) {
+        Ok(other) if side.is(&other) => Some(other),
+        Ok(other) => {
+            tracing::warn!("ASHA: the hearing aid found is not the other side of the pair, left out");
+            host.le_disconnect(other.device);
+            None
+        }
+        Err(e) => {
+            tracing::warn!("ASHA: the other side of the pair did not connect ({e}), playing to one");
+            None
+        }
     }
-    let until = Instant::now() + PARTNER_SCAN;
-    let mut found = None;
-    while found.is_none() && Instant::now() < until && !stopped() {
-        std::thread::sleep(Duration::from_millis(200));
-        found = host.le_scan_results().into_iter().find_map(|r| {
-            let seen = r.hearing_aid?;
-            (r.connectable && seen.binaural && seen.set == aid.hi_sync_id[..4] && seen.right != aid.right)
-                .then_some(r.addr.addr)
-        });
-    }
-    host.le_scan_stop();
-    found
 }
 
 /// Connects the hearing aid of `req`, the other side of its pair when there
 /// is one, and starts them
 fn set_up(host: &Arc<dyn Host>, req: &StreamRequest, stopped: &dyn Fn() -> bool) -> Result<Playing, Msg> {
     let connect_error = |e: String| Msg::with("error.hearing_aid_connect", &[&e]);
-    let first = crate::asha::connect(&**host, req.device).map_err(connect_error)?;
+    let first = crate::asha::connect(&**host, req.device, stopped).map_err(connect_error)?;
+    let mut missing = None;
     let mut aids = vec![first];
-    let mut alone = false;
     if aids[0].binaural && !stopped() {
-        match find_partner(&**host, &aids[0], stopped) {
-            Some(address) => match crate::asha::connect(&**host, address) {
-                Ok(other) if other.hi_sync_id == aids[0].hi_sync_id && other.right != aids[0].right => {
-                    aids.push(other);
-                }
-                Ok(other) => {
-                    tracing::warn!("ASHA: the hearing aid found is not the other side of the pair, left out");
-                    host.le_disconnect(other.device);
-                    alone = true;
-                }
-                Err(e) => {
-                    tracing::warn!("ASHA: the other side of the pair did not connect ({e}), playing to one");
-                    alone = true;
-                }
-            },
-            None => {
-                tracing::info!("ASHA: the other side of the pair was not found, playing to one");
-                alone = true;
-            }
+        match connect_partner(&**host, &aids[0], stopped) {
+            Some(other) => aids.push(other),
+            None => missing = Some(aids[0].other_side()),
         }
     }
     // Left first, as Android starts them
@@ -114,7 +221,7 @@ fn set_up(host: &Arc<dyn Host>, req: &StreamRequest, stopped: &dyn Fn() -> bool)
         None => DefaultDeviceGuard(None),
     };
     match AshaAudioPath::start(&req.source, &stream, host.stats().clone()) {
-        Ok(audio) => Ok(Playing { stream, audio, alone, _default: default }),
+        Ok(audio) => Ok(Playing { stream, audio, missing, _default: default }),
         Err(e) => {
             tracing::error!("ASHA: audio capture: {e}");
             host.asha_volume_targets(Vec::new(), 0);
@@ -175,7 +282,7 @@ pub(crate) fn run(inner: &Arc<Inner>, req: StreamRequest) {
         let aids = p.stream.aids().count() as u32;
         inner.notify(
             StreamState::Streaming,
-            Msg::new(if p.alone { "status.hearing_aid_one" } else { "status.connected" }),
+            Msg::new(if p.missing.is_some() { "status.hearing_aid_one" } else { "status.connected" }),
         );
         let format = p.audio.format();
         inner.stream_info(StreamInfo {
@@ -210,6 +317,8 @@ pub(crate) fn run(inner: &Arc<Inner>, req: StreamRequest) {
     let mut shown_volume = None;
     // The hearing aids are muted for Windows' mute
     let mut muted = false;
+    // For the missing one of a pair
+    let mut search: Option<Search> = None;
     // The end was reported already (the hearing aids are off, or could not
     // be reached again)
     let mut reported = false;
@@ -236,11 +345,28 @@ pub(crate) fn run(inner: &Arc<Inner>, req: StreamRequest) {
             host.asha_mute(muted);
             tracing::info!("ASHA: hearing aids {}", if muted { "muted" } else { "unmuted" });
         }
-        if playing.as_ref().is_some_and(|p| !p.stream.lost() && !p.audio.ended()) {
+        if let Some(p) = playing.as_mut().filter(|p| !p.stream.ended() && !p.audio.ended()) {
+            if p.drop_gone(&*host, muted) {
+                report(p);
+            }
+            if let Some(joining) = search.as_ref().and_then(Search::started) {
+                p.join(&*host, joining, muted);
+                report(p);
+            }
+            let wanted = p.missing.filter(|_| inner.reconnects(req.device));
+            match (wanted, search.take()) {
+                (Some(_), Some(running)) => search = Some(running),
+                (Some(side), None) => search = Some(Search::start(&host, side)),
+                (None, Some(done)) => done.end(&*host),
+                (None, None) => {}
+            }
             continue;
         }
-        // A hearing aid (or the capture) went away
+        // The hearing aids (or the capture) went away
         tracing::warn!("ASHA: the stream was lost");
+        if let Some(s) = search.take() {
+            s.end(&*host);
+        }
         if let Some(p) = playing.take() {
             tear_down(&host, p);
         }
@@ -290,6 +416,9 @@ pub(crate) fn run(inner: &Arc<Inner>, req: StreamRequest) {
                 break 'session;
             }
         }
+    }
+    if let Some(s) = search.take() {
+        s.end(&*host);
     }
     if let Some(p) = playing.take() {
         tear_down(&host, p);

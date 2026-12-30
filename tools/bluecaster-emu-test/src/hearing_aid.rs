@@ -3,6 +3,7 @@
 //!
 //! - this file: what a case is, and how it runs
 //! - `judge.rs`: what must be true afterwards
+//! - `judge/pair.rs`: the same for one of a pair that goes away and returns
 
 mod judge;
 
@@ -20,6 +21,11 @@ pub const RIGHT: &str = "00:A2:D0:00:00:23";
 /// aid joins them later
 const SECONDS: u32 = 6;
 const BESIDE_SECONDS: u32 = 12;
+/// How long a case streams in which one of a pair goes away, when that one
+/// leaves, and how long it stays away
+const RETURN_SECONDS: u32 = 16;
+const LEAVES_AFTER: &str = "3";
+const STAYS_AWAY: &str = "3";
 /// How long the second run of a case streams
 const AGAIN_SECONDS: u32 = 2;
 /// The volume of `--asha-volume`
@@ -51,6 +57,10 @@ pub enum Behavior {
     /// The same while BlueCaster looks for it to connect: the address found
     /// is gone already
     LateNewAddress,
+    /// The right one of a pair goes away while both play, and returns
+    Returns,
+    /// The same with private addresses: it returns with a new one
+    ReturnsPrivately,
 }
 
 impl Behavior {
@@ -59,7 +69,17 @@ impl Behavior {
     }
 
     fn private(self) -> bool {
-        matches!(self, Behavior::DropsFirstPrivately | Behavior::NewAddress | Behavior::LateNewAddress)
+        matches!(
+            self,
+            Behavior::DropsFirstPrivately
+                | Behavior::NewAddress
+                | Behavior::LateNewAddress
+                | Behavior::ReturnsPrivately
+        )
+    }
+
+    fn returns(self) -> bool {
+        matches!(self, Behavior::Returns | Behavior::ReturnsPrivately)
     }
 }
 
@@ -101,7 +121,11 @@ impl HearingAidCase {
     }
 
     fn seconds(&self) -> u32 {
-        if self.beside() { BESIDE_SECONDS } else { SECONDS }
+        match self.layout {
+            Layout::BesideHeadphones => BESIDE_SECONDS,
+            _ if self.behavior.returns() => RETURN_SECONDS,
+            _ => SECONDS,
+        }
     }
 
     /// BlueCaster's arguments for the hearing aids, `{aid}` for the address
@@ -148,6 +172,9 @@ impl HearingAidCase {
             // Turned on once the headphones stream: BlueCaster looks for it a
             // while, and says so
             args.extend(["--appears-after", "3"]);
+        }
+        if self.behavior.returns() && ear.side == RIGHT_EAR.side {
+            args.extend(["--leave-after", LEAVES_AFTER, "--away", STAYS_AWAY]);
         }
         if self.behavior == Behavior::NewAddress {
             args.push("--new-address");
