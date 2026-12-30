@@ -3,6 +3,9 @@
 //! its minimum over a window (the trough, just before the next burst of
 //! input arrives) is compared with the target, and when it is off by more
 //! than the tolerance a few samples are dropped or repeated.
+//!
+//! Each of those is a click. voice-link's uplink still reads through this;
+//! the renders do not ([`crate::VoiceFeed`], `clock`).
 
 /// Window over which the trough is taken, in milliseconds of pulled audio
 const WINDOW_MS: usize = 200;

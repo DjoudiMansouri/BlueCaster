@@ -26,6 +26,7 @@ const fn on(codec: VoiceCodec) -> VoiceCase {
         pc_link: false,
         link_policy_late: None,
         own_microphone: false,
+        clock_ppm: None,
     }
 }
 
@@ -42,6 +43,9 @@ pub const CASES: &[(&str, VoiceCase)] = &[
     ("msbc-reopen", VoiceCase { mode: TWICE, link_policy_late: Some(0.05), ..on(Msbc) }),
     ("cvsd-auto", VoiceCase { mode: Mode::Auto, ..on(Cvsd) }),
     ("msbc-own-microphone", VoiceCase { mode: Mode::Auto, own_microphone: true, ..on(Msbc) }),
+    ("msbc-clock-fast", VoiceCase { clock_ppm: Some(2000), ..on(Msbc) }),
+    ("msbc-clock-slow", VoiceCase { clock_ppm: Some(-2000), ..on(Msbc) }),
+    ("cvsd-clock-slow", VoiceCase { clock_ppm: Some(-2000), ..on(Cvsd) }),
     ("lc3swb-msbc", chosen(Lc3Swb, Msbc)),
     ("lc3swb-cvsd", chosen(Lc3Swb, Cvsd)),
     ("msbc-gain", VoiceCase { gain_db: 6, ..on(Msbc) }),

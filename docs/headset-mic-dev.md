@@ -523,11 +523,9 @@ impl MicOutput {
     "running". Level meters (`stream.monitor`, `resample.peaks`), such as the
     one in a desktop's sound settings, do not count.
   - `session-host` (`portable/own_microphone.rs`) plays the voice to the
-    device: silence until the prefill is there, then a speed that follows the
-    queue's level (at most 0.5 % faster or slower), because the headphones and
-    PipeWire have separate clocks. No sample is repeated or left out for that,
-    which would click. After a restart of PipeWire, the watcher adds the device
-    again.
+    device through audio-render's `VoiceFeed`, which output devices use too
+    (see **Following the device's clock** under **voice-link** below). After a
+    restart of PipeWire, the watcher adds the device again.
 
 ## SCO transport (crates `hci-transport`, `win-sys`, `btstack-sys`)
 
@@ -858,10 +856,23 @@ both speeds.
 
 - **`Renderer` queue**: max(4 x prefill, 250 ms).
 - **`RenderStats`**: `{ frames_written, silence_frames, underruns, overflow,
-  dropped, duplicated, queued }` (frames = mono samples at the voice rate).
-- **Drift control** (audio-render's `drift.rs`, renderer and uplink alike):
+  dropped, duplicated, queued, ratio_ppm }` (frames = mono samples at the voice
+  rate). `dropped` counts the frames that came too late to play. `duplicated`
+  is always 0.
+- **Following the device's clock** (audio-render's `voice_feed.rs`, the same on
+  every system). The headphones and the output device have separate clocks, so
+  the renderer adjusts the playback speed:
+  - The voice plays up to 0.5 % faster or slower, through a band-limited
+    resampler. Clock differences never drop or repeat a sample.
+  - The speed control keeps the lowest queue level of each 200 ms at the
+    prefill. It corrects small errors in a few seconds.
+  - If the device pauses and the queue grows more than 60 ms past the prefill,
+    the renderer skips the backlog once, with a crossfade of 5 ms.
+  - Until 2026-12-31, the renderer used the uplink's drift control below. Each
+    of its steps was a click.
+- **Drift control of the uplink** (audio-render's `drift.rs`):
   - compares the trough of the queue level over 200 ms against the prefill,
-    ± the tolerance (renderer: one device period; uplink: 10 ms);
+    ± 10 ms;
   - at most 0.25 % correction per window;
   - a trough more than twice the tolerance below the prefill triggers one
     re-prime (`Adjust::Reprime`);
@@ -1043,7 +1054,9 @@ The `voice` suite runs `--headset-mic --mic-output <out>/mic.wav`. It checks:
 - the sink's verdict on what BlueCaster sent. cvsd: the test tone mixed to
   mono in 90 % of the 20 ms blocks of the last 3 s. msbc / lc3swb: H2 frames
   in sequence;
-- that mic.wav contains the HF's 1.5 kHz tone.
+- that mic.wav contains the HF's 1.5 kHz tone without a break from its first
+  sound to its last. At 8 and 16 kHz, a single dropped or repeated sample fails
+  the case.
 
 `cvsd-roundtrip` runs `--headset-mic-toggle 3,6`. It also checks:
 
@@ -1062,6 +1075,7 @@ The other cases:
 | `cvsd-auto` | `--headset-mic auto` |
 | `lc3swb-msbc`, `lc3swb-cvsd` | `--voice-codec` picks a lower codec than the HF offers |
 | `msbc-gain` | `--mic-gain 6` |
+| `msbc-clock-fast`, `msbc-clock-slow`, `cvsd-clock-slow` | mic.wav is written as an output device would play the microphone, with a clock 2000 ppm faster or slower than the headphones' (`BLUECASTER_WAV_CLOCK_PPM`). Up to two silent gaps are allowed, because a busy PC can cause them |
 | `cvsd-noise-suppression` | `--mic-noise-suppression`, with synthetic speech and constant background noise instead of the tone. The speech in mic.wav must match the source. The noise in the pauses must be at least 12 dB quieter |
 | `msbc-agent`, `cvsd-agent-killed` | The microphone output runs in the session agent, and the agent is killed |
 | `msbc-pc-link`, `msbc-pc-link-agent` | A paired sending PC uses the microphone |
@@ -1329,8 +1343,8 @@ Still open, in this order:
 
 14. The microphone in a real virtual cable (VB-CABLE "CABLE Input"):
     audible in an app recording "CABLE Output", no clicks. Over an hour, the
-    drift control's dropped / repeated counts stay near the clock difference
-    ("voice link: render last 10 s" debug lines).
+    speed stays near the clock difference and nothing is left out ("voice link:
+    render last 10 s" debug lines).
 15. The feedback-loop refusal with the cable captured (Virtual Device
     source), and with System Loopback while the cable is the default output.
 16. The render device removed while in use: the classic session goes back to
@@ -1366,8 +1380,8 @@ Still open, in this order:
   those would need a call state from the AG.
 - **CCP**: the LE conversational stream does not follow CCP's call state.
 - **Clock drift**: an LE headset's clock difference is absorbed only by the
-  renderer's drift control (the le-decode thread has no clock). A WAV file
-  has no drift control at all: it records whatever arrives.
+  renderer, which follows the device's clock (the le-decode thread has no
+  clock). A WAV file does not do that: it records whatever arrives.
 
 ## UI: Off / Auto / On and the mute chip
 
@@ -1584,8 +1598,8 @@ Easy-MIC-Booster (same author, MIT OR Apache-2.0).
 
 - `PcmProducer::set_processing` hands the chain (`voice_link::mic_processing`)
   to whoever reads the queue:
-  - the render thread (`Feeder::step`, after the prefill / drift control,
-    before `upmix`);
+  - the render thread (`VoiceFeed`, as it reads the queue, before the change
+    of speed);
   - or the WAV writer (`PcmConsumer::pop`).
 - Not on the pushing thread: on the BTstack thread the SCO sends wait for it.
   Noise suppression there cost about 2 % of the packets sent (emulator, msbc:

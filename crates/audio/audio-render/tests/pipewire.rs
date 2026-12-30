@@ -24,8 +24,7 @@ use test_signal::Signal;
 
 /// The output device the session starts with
 const SPEAKERS: &str = "test-speakers";
-/// Long, for a busy machine: after a stall of 100 ms the microphone's drift
-/// control takes 40 s to bring the queue back, dropping a few samples at a time
+/// Long, for a busy machine
 const WAIT: Duration = Duration::from_secs(60);
 
 /// One test at a time: they share the default device. None outside a session.
@@ -91,11 +90,11 @@ impl Recording {
     /// gap or a click
     #[track_caller]
     fn plays(&self, hz: f64) {
-        self.plays_in([hz, hz], RATE as usize / 2, 1e-4);
+        self.plays_stereo([hz, hz]);
     }
 
     /// The same with a tone per channel, looked at in blocks of 10 ms: the
-    /// stereo playout corrects the clock by changing the speed slightly, so
+    /// renders follow the device's clock by changing the speed slightly, so
     /// the tone does not keep its phase for half a second
     #[track_caller]
     fn plays_stereo(&self, tones: [f64; 2]) {

@@ -62,6 +62,9 @@ pub struct VoiceCase {
     /// A program records from BlueCaster's own microphone (Linux), in a
     /// PipeWire session of the case's
     pub own_microphone: bool,
+    /// The microphone's file is what an output device would play whose clock
+    /// is this much faster than the headphones' (ppm)
+    pub clock_ppm: Option<i32>,
 }
 
 /// The name of that microphone in PipeWire
@@ -116,6 +119,7 @@ impl VoiceCase {
             (Mode::Toggled(seconds), _) if seconds.len() > 2 => 15,
             (Mode::Toggled(_), _) | (_, Some(Agent::KilledAfter(_))) => 10,
             _ if self.own_microphone => 10,
+            _ if self.clock_ppm.is_some() => 12,
             _ => 6,
         }
     }
@@ -156,6 +160,10 @@ pub fn run_over(
     }
     if case.pc_link {
         env.push(LOOPBACK);
+    }
+    let clock = case.clock_ppm.map(|ppm| ppm.to_string());
+    if let Some(clock) = &clock {
+        env.push(("BLUECASTER_WAV_CLOCK_PPM", clock));
     }
     let mut outcome = Outcome::default();
     let session = case.own_microphone.then(|| Session::start(&stage.out)).transpose()?;

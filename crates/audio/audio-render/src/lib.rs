@@ -16,10 +16,12 @@
 //!   is read (the render thread, the WAV writer;
 //!   [`PcmProducer::set_processing`]), before the tap: the microphone's
 //!   chain, which the caller brings.
-//! - [`drift`]: the queue between two clocks that the renderers and
-//!   voice-link's uplink read through.
-//! - `clock`: the same for stereo music, without dropping or repeating a
-//!   sample (the A2DP sink tool's playback).
+//! - [`VoiceFeed`]: the queue between the headphones' clock and the output
+//!   device's, read a little faster or slower: no sample is dropped or
+//!   repeated for the clocks' sake.
+//! - `clock`: the same for stereo music (the A2DP sink tool's playback).
+//! - [`drift`]: the queue in the other direction, which voice-link's uplink
+//!   reads through. It still drops and repeats samples.
 //! - `pull`: fills the buffers of a device that asks for audio (Core Audio,
 //!   PipeWire).
 //!
@@ -56,8 +58,8 @@ mod wav;
 #[cfg(target_os = "linux")]
 pub use audio_devices::{OWN_MICROPHONE, OWN_MICROPHONE_NAME};
 pub use render::{
-    PcmConsumer, PcmCopy, PcmProducer, Processing, RenderError, RenderStats, Renderer, StereoFrame, StereoProducer,
-    StereoRenderer, pcm_channel,
+    PcmConsumer, PcmCopy, PcmProducer, Processing, RenderCounters, RenderError, RenderStats, Renderer, StereoFrame,
+    StereoProducer, StereoRenderer, VoiceFeed, pcm_channel,
 };
 pub use signal_out::SignalPlayer;
 pub use tap::MicTap;
