@@ -1533,6 +1533,8 @@
   "ui.radio.in_use": "%d von 79 belegt",
   "ui.radio.legend_on": "Belegt",
   "ui.radio.legend_off": "Vom Adapter gemieden",
+  "ui.radio.legend_avoided": "Wegen WLAN gemieden",
+  "ui.radio.avoid_width": "Jeder WLAN-Kanal ist etwa 22 MHz breit. Deshalb umfasst der gemiedene Bereich auch Teile der Nachbarkanäle.",
   "ui.radio.axis": "Die Zahlen sind WLAN-Kanäle",
   "ui.radio.busy_near": "Die meisten Störungen liegen um WLAN-Kanal %d.",
   "ui.radio.tips": "Tipps",

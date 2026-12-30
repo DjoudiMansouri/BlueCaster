@@ -1533,6 +1533,8 @@
   "ui.radio.in_use": "79 チャネル中 %d を使用中",
   "ui.radio.legend_on": "使用中",
   "ui.radio.legend_off": "アダプターが回避中",
+  "ui.radio.legend_avoided": "Wi-Fi 対策で回避",
+  "ui.radio.avoid_width": "Wi-Fi の 1 チャネルは約 22 MHz の幅があるため、回避する範囲は隣のチャネルの一部にも及びます。",
   "ui.radio.axis": "数字は Wi-Fi チャネル",
   "ui.radio.busy_near": "Wi-Fi チャネル %d 付近の干渉が多いようです。",
   "ui.radio.tips": "改善のヒント",

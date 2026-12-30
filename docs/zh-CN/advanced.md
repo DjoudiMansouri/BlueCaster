@@ -454,7 +454,7 @@ bluecaster_decode "%APPDATA%\BlueCaster\hci_20260925_120000.pklg" -o C:\temp\che
 
 - 红色信道是适配器自身的 AFH 排除的信道。在 RTL8761BU 适配器上以固定的 900 或 1000 kbps 使用 LHDC V5 时，BlueCaster 还会排除数据包持续传输失败的信道。
 - 某个 Wi-Fi 信道宽度的大部分为红色时，选项卡会指出该信道。
-- BlueCaster 要求适配器避开的信道（“自动”或“手动”，请参阅[避开 Wi-Fi 信道](usage#avoid-wifi)）带有边框。
+- 带边框的灰色信道是 BlueCaster 要求适配器避开的信道（“自动”或“手动”，请参阅[避开 Wi-Fi 信道](usage#avoid-wifi)），对应的 Wi-Fi 信道编号也会突出显示。一个 Wi-Fi 信道宽约 22 MHz，而相邻编号只相差 5 MHz，因此避开 4 到 9 时，大约 2 到 11 都会显示为灰色。
 
 在开发者模式下，**扫描**会请 Windows 重新扫描 Wi-Fi，并把每个 2.4 GHz 网络画在频段上，信号越强位置越高。
 
