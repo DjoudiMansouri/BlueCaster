@@ -352,10 +352,10 @@ microphone, and BlueCaster's own code.
 
 ### Lost audio in the VM
 
-**Lost audio is now much rarer, but still happens on a busy host.** A recording
+**Lost audio is now much rarer, but still happens, even on an idle host.** A recording
 program that is late while the rest of the PC runs normally still loses packets. In
 three hours on a busy host, the loss was 0.3 s of audio. An hour on an idle host
-lost nothing. With a 3 ms period, the program has less time, so losses are more
+lost nothing, but on 2026-12-31 a run of 30 minutes on an idle host lost 10 ms. With a 3 ms period, the program has less time, so losses are more
 common. [Cable time](../../docs/virtual-audio-driver-dev.md#cable-time)
 explains why. Before the cable could wait, event-driven runs of 20 s or more often
 lost audio in the VM. No sample ever had a wrong value. Some samples arrived too
@@ -377,7 +377,7 @@ seconds earlier. Pausing the VM for 3 s stops the test with the same message, so
 whole VM probably stalled. Afterwards, the cable worked again without a restart.
 
 The VM itself stalls at times. `audio-check stalls` measures this without
-any audio. Each time, all four processors stop together.
+any audio. Often all four processors stop together, but sometimes only one does.
 
 | `stalls` | 10 ms or more | Longest |
 |---|---|---|
