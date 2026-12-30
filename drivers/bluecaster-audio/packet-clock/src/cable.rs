@@ -267,7 +267,7 @@ impl Cable {
     }
 
     /// How far the program that writes is ahead at `now`, and what happened to
-    /// it so far
+    /// it so far. Only [`Self::write`] tells what the cable catches up with.
     pub fn written(&self, now: u64) -> Written {
         let recording = self.recording.map_or(0, |f| f.sample_rate);
         self.writer.as_ref().map_or(Written { recording, ..Written::default() }, |w| Written {
@@ -275,7 +275,7 @@ impl Cable {
             recording,
             restarts: w.restarts,
             skipped: w.skipped,
-            catching_up: saturating(w.clock.frames_in(self.hold.behind()).cast_signed()).cast_unsigned(),
+            catching_up: 0,
         })
     }
 

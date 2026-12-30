@@ -989,6 +989,26 @@ fn a_late_program_starts_anew() {
     assert_all(&h.sim.heard(7, DEFAULT), 21_000);
 }
 
+/// The cable has still to catch up when the program's audio runs out: there is
+/// nothing left to catch up with
+#[test]
+fn a_program_that_is_late_after_a_stall_starts_anew() {
+    let mut h = Headset::new(DEFAULT, 0.0);
+    h.write(0);
+    let mut recorder = Recorder::new(clock(DEFAULT, 480), DEFAULT, 2).unwrap();
+    recorder.start(h.sim.cable.hold.time(0), &mut h.sim.cable);
+    // Nothing runs for 150 ms, and the program not for another 70
+    let mut now = 0;
+    for ms in 150..220 {
+        now = h.sim.cable.hold.time(ms * MS);
+        recorder.complete(now, &mut h.sim.cable);
+    }
+    assert!(h.sim.cable.hold.behind() > 50 * MS);
+    h.write(now);
+    assert!(h.answer.fill < 0, "{}", h.answer.fill);
+    assert_eq!((h.answer.restarts, h.answer.catching_up), (1, 0));
+}
+
 #[test]
 fn too_much_audio_is_left_out() {
     let mut h = Headset::new(DEFAULT, 0.0);
@@ -997,8 +1017,17 @@ fn too_much_audio_is_left_out() {
     // A lump, as after a stall of the program that did not hold up the cable
     let now = h.due(50);
     h.sim.run(now);
-    (0..9).for_each(|_| h.write(now));
+    let answers: Vec<Written> = (0..9)
+        .map(|_| {
+            h.write(now);
+            h.answer
+        })
+        .collect();
     assert_eq!(h.answer.restarts, 0);
+    // The answer tells how much had waited, and that only the target stays
+    let left_out = answers.iter().find(|a| a.skipped > 0).unwrap();
+    assert!(left_out.fill > 4_800, "{}", left_out.fill);
+    assert_eq!(left_out.lasting(), 1_920);
     // Back from more than 100 ms to 40
     assert!((2_880..4_000).contains(&h.answer.skipped), "{}", h.answer.skipped);
     assert!(h.answer.fill <= 4_800);

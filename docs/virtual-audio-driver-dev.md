@@ -260,6 +260,9 @@ microphone to the cable's speaker, as it does with every other device.
   ignores the frames that the cable catches up with after a stall. When BlueCaster still counted
   them, a stall of 50 ms was enough to push the correction to its limit of 1000 ppm. With an
   older driver, BlueCaster still counts them, because that driver does not report them.
+- **When a stall loses audio:** the correction stays steady only if the delayed audio still
+  arrives. If the audio is lost, the correction slows the microphone down, by up to 1000 ppm,
+  because the cable's buffer would otherwise run empty.
 - **Delay:** 40 ms, the same as with other output devices. Shorter values are untested.
 - **When it is used:** the microphone's output device is one of our cables, the cable is
   turned on in developer mode, and BlueCaster runs as a service or as administrator.

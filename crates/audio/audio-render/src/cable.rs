@@ -146,16 +146,11 @@ impl CableFeeder {
         } else {
             self.frames.extend(self.mono[..n].iter().map(|&s| [s; 2]));
         }
-        let mut told = Written::default();
-        for (i, part) in self.frames.chunks(MOST).enumerate() {
-            let answer = cable.write(self.to, self.target_us, part)?;
-            // How much waited before all of this
-            told = if i == 0 { answer } else { Written { fill: told.fill, catching_up: told.catching_up, ..answer } };
-        }
         if self.frames.is_empty() {
             // The resampler kept it all back
             return Ok(None);
         }
+        let told = cable.write(self.to, self.target_us, &self.frames)?;
         shared.frames_written.fetch_add(n as u64, Ordering::Relaxed);
         let first = *self.first.get_or_insert(told.restarts);
         shared.underruns.store(u64::from(told.restarts.saturating_sub(first)), Ordering::Relaxed);
@@ -266,6 +261,8 @@ mod tests {
     struct Fake {
         writes: RefCell<Vec<Write>>,
         answer: Cell<Written>,
+        /// What is written waits, and the next answer says so
+        fills_up: Cell<bool>,
         rates: RefCell<Vec<i32>>,
         gone: Cell<bool>,
     }
@@ -278,7 +275,11 @@ mod tests {
                 return Err("gone");
             }
             self.writes.borrow_mut().push((sample_rate, target_us, frames.to_vec()));
-            Ok(self.answer.get())
+            let answer = self.answer.get();
+            if self.fills_up.get() {
+                self.answer.set(Written { fill: answer.fill + frames.len() as i32, ..answer });
+            }
+            Ok(answer)
         }
 
         fn set_rate(&self, ppb: i32) -> Result<(), &'static str> {
@@ -379,6 +380,44 @@ mod tests {
         assert_eq!(rate(8_640), 0);
         // An older driver does not say so
         assert_eq!(rate(0), audio_driver_proto::rate::MAX_PPB);
+    }
+
+    /// Two blocks come at once, and only after both does the target wait
+    #[test]
+    fn only_the_last_block_of_several_sets_the_rate() {
+        let (mut producer, mut queue) = pcm_channel(48_000);
+        let mut cable = Fake::default();
+        let mut feeder = CableFeeder::new(48_000, 40_000);
+        feeder.begin(&mut cable).unwrap();
+        cable.fills_up.set(true);
+        for _ in 0..2 {
+            cable.answer.set(Written::default());
+            producer.push(&[1; 1_920]);
+            feeder.step(&mut cable, &mut queue).unwrap();
+            feeder.start -= Duration::from_millis(1100);
+        }
+        assert_eq!(cable.writes.borrow()[1..].iter().map(|w| w.2.len()).collect::<Vec<_>>(), [960; 4]);
+        assert_eq!(cable.rates.borrow()[..], [0]);
+    }
+
+    /// The driver refuses longer ones
+    #[test]
+    fn a_block_fits_into_one_write_at_every_rate() {
+        for from in [8_000_u32, 16_000, 24_000, 32_000, 44_100, 48_000, 96_000] {
+            for to in audio_driver_proto::cable::RATES {
+                let (mut producer, mut queue) = pcm_channel(from as usize);
+                let mut cable = Fake::default();
+                cable.answer.set(Written { recording: to, ..Written::default() });
+                let mut feeder = CableFeeder::new(from, 40_000);
+                feeder.begin(&mut cable).unwrap();
+                for _ in 0..10 {
+                    producer.push(&vec![1; from as usize / 10]);
+                    feeder.step(&mut cable, &mut queue).unwrap();
+                }
+                assert!(cable.frames(to).len() > to as usize * 9 / 10, "{from} {to}");
+                assert!(cable.writes.borrow().iter().all(|w| w.2.len() <= MOST), "{from} {to}");
+            }
+        }
     }
 
     #[test]
