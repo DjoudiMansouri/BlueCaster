@@ -57,6 +57,7 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use win_sys::authenticode::{Policy, Signature};
+use win_sys::handle_path::final_path;
 use win_sys::service::InstallConfig;
 
 /// The argument that runs the tool
@@ -526,7 +527,8 @@ fn delete_tree_within(dir: &Path, wait: Duration) -> Result<bool, Failure> {
 }
 
 /// Opens the folder `dir` so that nobody can move, delete or replace it, or
-/// a folder above it, while the handle is open. A link is an error.
+/// a folder above it, while the handle is open. A link is an error. An empty
+/// folder can still be made a link in its place.
 fn hold_folder(dir: &Path) -> io::Result<File> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     const FILE_LIST_DIRECTORY: u32 = 0x1;
@@ -543,16 +545,41 @@ fn hold_folder(dir: &Path) -> io::Result<File> {
     // Of the handle, not of whatever has the name by now
     let meta = folder.metadata()?;
     if is_reparse(&meta) || meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY == 0 {
-        return Err(io::Error::other("the folder is a link"));
+        return Err(io::Error::new(io::ErrorKind::NotADirectory, "the folder is a link"));
     }
     Ok(folder)
 }
 
 /// Empties `dir` but for the folder `keep` inside it, which stays with its
-/// protected access rules. Links are removed, never followed: each folder is
-/// held open while its entries go (std's remove_dir_all goes by handles).
+/// protected access rules. Links are removed, never followed.
+///
+/// An open handle keeps a folder in its place, but an empty folder can still
+/// become a link there. One with something in it cannot, and `keep`, held
+/// open, cannot leave: so every folder from `dir` down to it stays what it
+/// is. All other folders are removed by std's remove_dir_all, which goes by
+/// handles.
 fn delete_all_but(dir: &Path, keep: &Path) -> io::Result<()> {
-    let _held = hold_folder(dir)?;
+    let held = hold_folder(dir)?;
+    let kept = match hold_folder(keep) {
+        Ok(kept) => kept,
+        // Nothing to keep: not there, or a link
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
+            drop(held);
+            return std::fs::remove_dir_all(dir);
+        }
+        Err(e) => return Err(e),
+    };
+    let inside = keep.strip_prefix(dir).map_err(io::Error::other)?;
+    // Not one that a link led to
+    let (is, wanted) = (final_path(&kept)?, final_path(&held)?.join(inside));
+    if !is.as_os_str().eq_ignore_ascii_case(wanted.as_os_str()) {
+        return Err(io::Error::from(io::ErrorKind::NotADirectory));
+    }
+    delete_beside(dir, keep)
+}
+
+/// Deletes all of `dir` that is not on the way to `keep`, which is held
+fn delete_beside(dir: &Path, keep: &Path) -> io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         let meta = std::fs::symlink_metadata(&path)?;
@@ -564,7 +591,7 @@ fn delete_all_but(dir: &Path, keep: &Path) -> io::Result<()> {
         };
         match (folder, is_reparse(&meta)) {
             (true, false) if path == keep => {}
-            (true, false) if keep.starts_with(&path) => delete_all_but(&path, keep)?,
+            (true, false) if keep.starts_with(&path) => delete_beside(&path, keep)?,
             (true, false) => std::fs::remove_dir_all(&path)?,
             (true, true) => std::fs::remove_dir(&path)?,
             (false, _) => std::fs::remove_file(&path)?,
@@ -1485,6 +1512,49 @@ mod tests {
         std::fs::write(d.data().join("file"), "x").unwrap();
         assert!(hold_folder(&d.data().join("file")).is_err());
         assert!(hold_folder(&inner).is_err());
+    }
+
+    /// The kept folder and what is in it stay, everything else goes, and no
+    /// link is followed
+    #[test]
+    fn all_but_the_kept_folder_is_deleted() {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let d = Dirs::new("all-but");
+        let (dir, elsewhere) = (d.data(), d.root.join("elsewhere"));
+        let link = |at: &Path, to: &Path| {
+            let made = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .args([at, to])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .unwrap();
+            assert!(made.status.success());
+        };
+        let keep = dir.join("adapters").join("driver");
+        for folder in [&keep, &dir.join("logs").join("old"), &elsewhere.join("driver")] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("record.json"), "x").unwrap();
+        }
+        std::fs::write(dir.join("settings.json"), "x").unwrap();
+        std::fs::write(dir.join("adapters").join("other"), "x").unwrap();
+        link(&dir.join("adapters").join("link"), &elsewhere);
+        delete_all_but(&dir, &keep).unwrap();
+        assert_eq!(read(keep.join("record.json")), "x");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(dir.join("adapters")).unwrap().count(), 1);
+        assert_eq!(read(elsewhere.join("driver").join("record.json")), "x");
+        // A link on the way to it: nothing is deleted
+        std::fs::remove_dir_all(dir.join("adapters")).unwrap();
+        link(&dir.join("adapters"), &elsewhere);
+        std::fs::write(dir.join("settings.json"), "x").unwrap();
+        assert!(delete_all_but(&dir, &keep).is_err());
+        assert!(dir.join("settings.json").is_file());
+        assert_eq!(read(elsewhere.join("driver").join("record.json")), "x");
+        // Nothing to keep: all of it goes
+        std::fs::remove_dir(dir.join("adapters")).unwrap();
+        delete_all_but(&dir, &keep).unwrap();
+        assert!(!dir.exists());
+        assert!(elsewhere.join("driver").is_dir());
     }
 
     /// No test here changes a driver
