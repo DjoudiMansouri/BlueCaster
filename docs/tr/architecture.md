@@ -142,6 +142,7 @@ USB aktarımı, gerçek bağdaştırıcıların v1'de ihtiyaç duyduğu kurtarma
 BlueCaster'ın kendi yığını (`bt-stack-host`) aynı USB aktarımını kullanır. Windows dışındaki tek yığın budur. Windows'ta `BLUECASTER_STACK=rust` ortam değişkeni, geliştirme için bu yığını seçer.
 
 - **Linux**: Aktarım, bağdaştırıcıyı usbfs üzerinden Linux çekirdeğinin Bluetooth sürücüsünden devralır ve kapanırken bağdaştırıcıyı bu sürücüye geri verir. Kulaklık seti mikrofonu izokron transferleri kullanır. BlueCaster ile gelen `nusb` kopyasına bu transferlerin desteği eklenmiştir.
+- **macOS**: Aktarım, bağdaştırıcıya IOKit üzerinden erişir. Kulaklık seti mikrofonu, Linux'ta olduğu gibi izokron transferleri kullanır. Mikrofon henüz bir bağdaştırıcıyla test edilmedi.
 - **Üretici yazılımı**: `bt-stack`, denetleyiciyi kurmadan önce `bt-chips` içindeki yonga yükleyicilerini çalıştırır. `realtek_common` çoğu Realtek yongasını (RTL8761B ve diğerleri) kapsar. `bt-stack`, yükleyicisi olmayan Realtek yongalarını reddeder.
 - **Paket sırası**: Olaylar ve ACL verileri farklı USB uç noktalarından gelir, bu nedenle sırasız gelebilir. `bt-engine`, yeni bir bağlantının verilerini o bağlantıyı bildiren olay gelene kadar bekletir.
 - **LE Audio**: `bt-stack-host` ayrıca LE Audio, Auracast yayınları ve işitme cihazları (ASHA) üzerinden ses çalmayı destekler. LE Audio alıcısı aracı da bu yığında çalışır. Bu bölüm şimdiye kadar yalnızca emülatörle çalıştırıldı. `bt-engine`, bulk kanalından alınan ISO verilerini akış tanıtıcısından (handle) tanır.
@@ -264,7 +265,7 @@ Diğer crate'ler, işletim sisteminden gerekenleri bir hook veya trait aracılı
 | `crates/transport` | `bt-hci` | Yığın ile HCI aktarımları arasındaki sözleşme: paketler, USB denetim istekleri, yığına dönüş yolu; HCI yakalama (`.pklg`) |
 | `crates/transport` | `hci-transport` | `nusb` ile (WinUSB, macOS'ta IOKit, Linux'ta usbfs) veya BlueCaster'ın kendi Windows sürücüsü üzerinden USB HCI ("H2"), sanal bir denetleyiciye (`tools/bluecaster-emu`) TCP üzerinden H4 ve Linux'ta `bluecaster-hci-open` programının açtığı ham yuva üzerinden HCI. Ayrıca bir bağdaştırıcıyı sistemin kendi Bluetooth yığınıyla paylaşır (`shared`, deneysel) |
 | `crates/transport` | `bt-chips` | HCI başlatmasından önce denetleyiciyi hazırlama: yonga yükleyicileri (`bringup`), üretici yazılımı arama, yonga yoklaması ve yonga betikleri, yonga algılama |
-| `crates/transport` | `hci-socket-sys` | Bir denetleyiciyi Linux çekirdeğinin Bluetooth sürücüsünden devralan Linux sistem çağrıları: yuvayı açma, denetleyiciyi kapatma, bağlama (bind). Yalnızca `bluecaster-hci-open` kullanır |
+| `crates/transport` | `hci-socket-sys` | Bir denetleyiciyi Linux çekirdeğinin Bluetooth sürücüsünden devralan Linux sistem çağrıları: yuvayı açma, denetleyiciyi kapatma, bağlama (bind). `bluecaster-hci-open` ve test alıcısı `bluecaster-sink` kullanır |
 | `crates/transport` | `hci-open-proto` | BlueCaster çekirdeğinin `bluecaster-hci-open` programına verdiği bağımsız değişkenler ve yardımcı programın yanıtları |
 | `crates/transport` | `driver-proto` | Uygulama ile BlueCaster'ın kendi USB sürücüsü arasındaki iletiler |
 | `crates/transport` | `driver-logic` | BlueCaster'ın kendi USB sürücüsünün Windows'u çağırmadan verdiği kararlar. Böylece bu kararlar sürücü geliştirme seti olmadan test edilebilir. Yalnızca sürücü kullanır |
@@ -751,6 +752,7 @@ Her şey ayarlar klasöründe saklanır: Windows'ta `%APPDATA%\BlueCaster`, Linu
 | `eq_presets.json` | Ekolayzerin kayıtlı ön ayarları, tüm cihazlar için ortak |
 | `devices\devices.txt` | Bilinen cihazlar |
 | `devices\le_audio_devices.txt` | LE Audio: cihaz listesindeki LE Audio girdileri |
+| `devices\play_record.json` | Her cihazın hangi codec ve bağdaştırıcı modeliyle ne kadar süre sorunsuz çaldığı; cihaz raporu sorusu için kullanılır ve yalnızca bilgisayarda tutulur |
 | `devices\le_audio_sets.txt` | LE Audio: kaydedilen cihazların koordineli kümeleri (yalnızca üye adresleri; bir çiftin iki kulaklığı tek bir cihazdır) |
 | `devices\device_codecs.json` | Her klasik cihazın son bağlantısında sundukları (ayrıca OPPO kulaklıktan Hi-Res istenip istenmediği, cihazda LE Audio denetimi yapılıp yapılmadığı ve bir üretici ayarının hangi codec'leri getirmediği) |
 | `pairing\link_keys.txt` | Bağlantı anahtarları: v1 veya 2.0.x ile eşleştirilmiş kulaklıklar yeniden eşleştirme olmadan bağlanır |
@@ -760,7 +762,7 @@ Her şey ayarlar klasöründe saklanır: Windows'ta `%APPDATA%\BlueCaster`, Linu
 | `adapters\driver\<instance id>.json` | BlueCaster'ın sürücüsünü değiştirdiği her bağdaştırıcının önceki sürücüsü |
 | `firmware\` | Üretici yazılımı dosyaları (`*.bin`, `*.hcd`, `ibt-*`; Intel'in dosyaları linux-firmware düzeninde `firmware\intel\` içinde de bulunur); önceki sürümlerin doğrudan ayarlar klasöründe tuttuğu dosyalar buraya taşınır |
 | `logs\<YYYY-MM-DD>\core.log`, `ui.log`, `driver.log` | Çekirdeğin, pencerenin ve sürücü yardımcı programının günlükleri, gün başına bir klasör (UTC); maskelenmez |
-| `hci_<date>_<time>.pklg` | Kendiniz başlattığınız HCI yakalamaları (Tanılama). Eşleştirme anahtarlarını içerdikleri için tanılama paketlerine eklenmezler |
+| `hci_<date>_<time>.pklg` | Kendiniz başlattığınız HCI yakalamaları (Tanılama). Tanılama paketlerine yalnızca maskelenmiş yakalamalar eklenir: ses, adres, ad, anahtar, klavye veya fare girişi içermezler |
 | `logs\hci\*.pklg` | HCI yakalamaları: bir akış başarısız olduğunda veya bağlantı koptuğunda uçuş kaydedicisinin yazdıkları (en yeni 10 tanesi) |
 | `logs\probe\` | Yonga yoklaması ve yonga betiği raporları (en yeni 10 tanesi) |
 | `logs\crash\` | Kilitlenme raporları: her kilitlenme için bir metin dosyası, Windows'ta ayrıca bir minidump (`*.dmp`) (her program için en yeni 5 tanesi) |

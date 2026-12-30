@@ -435,8 +435,8 @@ Das Werkzeug verfolgt die AVDTP-Signalisierung (SET_CONFIGURATION / RECONFIGURE 
 | Codec | Was geprüft wird | Ausgabe |
 |:------|:-----------------|:--------|
 | SBC, SBC XQ, FastStream, AAC, aptX, aptX HD, aptX LL, Opus, Opus 05, SSC | Vollständige Dekodierung mit den Referenzdecodern; Frame-Parameter gegen Konfiguration; Frame-Anzahl im Header der Mediennutzdaten | `<prefix>.<n>.<codec>.wav` zum Anhören |
-| LDAC | Nur Frame-Header (Sync-Wort, Abtastrate, Kanalmodus, Frame-Länge), Frame-Anzahl, Bitrate. Es gibt keinen Open-Source-LDAC-Decoder | Nur Bericht |
-| LHDC V5 | Nur Frame-Header (Frame-Anzahl im Header der Mediennutzdaten, Sequenznummern), Bitrate. Es gibt keinen Open-Source-Decoder | Nur Bericht |
+| LDAC | Nur Frame-Header (Sync-Wort, Abtastrate, Kanalmodus, Frame-Länge), Frame-Anzahl, Bitrate. `bluecaster_decode` enthält keinen LDAC-Decoder | Nur Bericht |
+| LHDC V5 | Nur Frame-Header (Frame-Anzahl im Header der Mediennutzdaten, Sequenznummern), Bitrate. `bluecaster_decode` enthält keinen LHDC-V5-Decoder | Nur Bericht |
 | aptX Adaptive | Nur sein eigener RTP-Header (Zeitstempel als Sample-Zähler, Latenzmodus) und der Header der Codec-Pakete. Es gibt keinen Open-Source-Decoder | Nur Bericht |
 
 - `bluecaster_decode --le-audio` macht dasselbe für eine LE-Audio-Aufzeichnung (LC3 über CIS).
@@ -452,7 +452,7 @@ Dies zeigt, was BlueCaster gesendet hat und dass es für den ausgehandelten Code
 
 **Diagnose > Funk** zeichnet die Kanalkarte, die der Adapter für die Verbindung meldet (Read AFH Channel Map). So sehen Sie, wo die Verbindung auf Störungen trifft, auch auf einem PC ohne WLAN.
 
-- Rote Kanäle hat das eigene AFH des Adapters ausgelassen.
+- Rote Kanäle hat das eigene AFH des Adapters ausgelassen. Bei LHDC V5 mit fest eingestellten 900 oder 1000 kbps auf einem RTL8761BU-Adapter lässt BlueCaster zusätzlich Kanäle aus, auf denen immer wieder Pakete fehlschlagen.
 - Ist der Großteil eines WLAN-Kanals rot, nennt die Registerkarte diesen Kanal.
 - Kanäle, die der Adapter auf Anweisung von BlueCaster meidet (Automatisch oder Manuell, siehe [WLAN-Kanäle meiden](usage#avoid-wifi)), sind umrandet.
 
@@ -546,7 +546,7 @@ Hinweise:
 
 ## A2DP-Sink {#a2dp-sink}
 
-Ein Smartphone oder ein anderer PC streamt an BlueCaster, und der Ton kommt aus einer Windows-Ausgabe.
+Ein Smartphone oder ein anderer PC streamt an BlueCaster, und der Ton kommt aus dem Ausgabegerät Ihrer Wahl.
 
 - Öffnen Sie **Tools > Tools auswählen** und schalten Sie **A2DP-Sink** ein. Schalten Sie dann unter **Tools > A2DP-Sink** die Option **Audio empfangen** ein.
 - 3 Minuten lang finden andere Geräte den PC als Audioempfänger. Koppeln und verbinden Sie ihn vom Smartphone aus. Ein bereits gekoppeltes Gerät kann sich auch später verbinden, solange das Tool an ist.
@@ -608,9 +608,9 @@ Auf der Befehlszeile: Ergänzen Sie `--sink-adapter <Instanz-ID>` bei `--a2dp-si
 
 ## LE-Audio-Sink {#le-audio-sink}
 
-Ein Smartphone oder ein anderer PC streamt über LE Audio an BlueCaster, und der Ton kommt aus einer Windows-Ausgabe.
+Ein Smartphone oder ein anderer PC streamt über LE Audio an BlueCaster, und der Ton kommt aus dem Ausgabegerät Ihrer Wahl.
 
-- Der Adapter muss LE Audio unterstützen (siehe [LE Audio](usage#le-audio)), und **LE Audio** muss eingeschaltet sein.
+- Der Adapter muss LE Audio unterstützen (siehe [LE Audio](usage#le-audio)). Solange unter **Tools > Peripheriegeräte** die Freigabe an Windows eingerichtet ist, funktioniert das Tool nicht.
 - Öffnen Sie **Tools > Tools auswählen** und schalten Sie **LE-Audio-Sink** ein. Schalten Sie dann unter **Tools > LE-Audio-Sink** die Option **Audio empfangen** ein.
 - Koppeln Sie das Smartphone mit **BlueCaster**. Der PC ist sichtbar, solange das Tool an ist.
 - Der Codec ist LC3 mit bis zu 48 kHz in Stereo. Das Mikrofon des PCs kann das Smartphone nicht nutzen.

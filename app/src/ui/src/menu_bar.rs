@@ -92,6 +92,8 @@ mod tests {
             "-",
             "[x] Buds",
             "WH-1000XM5",
+            "-",
+            "(More devices)",
             "Speaker",
             "-",
             "(Noise control)",
