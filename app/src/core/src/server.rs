@@ -326,7 +326,7 @@ async fn while_starting<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
 ) -> Option<Arc<CoreState>> {
     /// What tells the requests apart, without the memory their parameters
     /// would take
-    #[derive(serde::Deserialize)]
+    #[derive(Default, serde::Deserialize)]
     struct Head {
         id: Option<u64>,
         method: Option<String>,
@@ -339,7 +339,8 @@ async fn while_starting<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
             state = &mut ready => return state,
             frame = early_frame(frames) => frame.ok()??,
         };
-        let head: Head = serde_json::from_slice(&json).ok()?;
+        // One that does not read is kept too: [`parse`] decides about it
+        let head: Head = serde_json::from_slice(&json).unwrap_or_default();
         if let Some(quit) = quit
             && let (Some(id), Some("app.quit"), false) = (head.id, head.method.as_deref(), early.quit.is_some())
         {
@@ -831,6 +832,34 @@ mod tests {
             }
         };
         rt.block_on(async { tokio::time::timeout(Duration::from_secs(20), talk).await.expect("an answer") });
+        rt.shutdown_background();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A request that does not read is answered after the start as at any
+    /// other time, and the connection stays
+    #[test]
+    fn a_malformed_request_during_the_start_is_answered() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let (start, starting) = Starting::new();
+        let (state, dir) = state("malformed");
+        let talk = async {
+            let (mut client, _served) = welcomed(&starting, 1 << 20).await;
+            let malformed = serde_json::json!({"type": "request", "id": 1, "method": 5});
+            write_frame(&mut client, &malformed).await.unwrap();
+            write_frame(&mut client, &ClientMessage::Request { id: 2, call: Method::HidStatus }).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            start.done(&state);
+            let mut codes = std::collections::BTreeMap::new();
+            while codes.len() < 2 {
+                let m: serde_json::Value = read_frame(&mut client).await.unwrap().unwrap();
+                if m["type"] == "response" {
+                    codes.insert(m["id"].as_u64(), m["error"]["code"].as_str().map(str::to_owned));
+                }
+            }
+            assert_eq!(codes.into_values().collect::<Vec<_>>(), [Some("ipc.bad_request".to_owned()), None]);
+        };
+        rt.block_on(async { tokio::time::timeout(Duration::from_secs(20), talk).await.expect("the answers") });
         rt.shutdown_background();
         let _ = std::fs::remove_dir_all(&dir);
     }
