@@ -732,12 +732,15 @@ impl Setup<'_> {
             let what = if e.kind() == io::ErrorKind::InvalidInput {
                 "the service's data folder is a link: delete the link and try again".into()
             } else {
-                format!("the service's data folder cannot be secured ({}): rename or delete it", io_kind(&e))
+                format!(
+                    "the service's data folder cannot be secured ({}): rename or delete the folder and try again",
+                    io_kind(&e)
+                )
             };
             fail(EXIT_TARGET_UNSAFE, what)
         })?;
         if moved.any() {
-            (self.say)("other accounts could change the service's data: it was moved aside");
+            (self.say)("other accounts could change some of the service's data, so that data was moved aside");
         }
         Ok(moved.any())
     }

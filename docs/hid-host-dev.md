@@ -561,7 +561,7 @@ core keeps all its data in that folder instead of the user's folder.
   account owns the folder or can change it, the core moves it to
   `BlueCaster.untrusted-1` (or the next free number) and starts with a new,
   empty folder.
-- The core checks each file and folder inside in the same way and moves only
+- The core checks every file and folder inside the same way and moves only
   the ones that another account could change. The log says how many it moved.
 - If the folder is a link or cannot be secured, the service does not start.
   Windows' Application log then says what an administrator can do.
@@ -589,7 +589,8 @@ through the agent (group `migration`):
 - Any program that the user runs can change the user's files, but the service
   runs as SYSTEM for every user of the PC. The move therefore resets these settings,
   and an administrator can turn them on again in the service:
-  - developer mode, because the service then lets every user use its tools
+  - developer mode, because the service then lets every user use the
+    developer tools
   - the BlueCaster driver, sharing the adapter with Windows, and the network
     receiver
   - the PC audio link with its paired PCs, whose keys are not moved
@@ -598,7 +599,7 @@ through the agent (group `migration`):
   - developer features that receive audio, accept other devices, send raw
     commands or change pairing keys, the adapter or a cable
   - settings that this version does not know
-- The choice of tools in developer mode stays, so **Peripherals** is there again
+- The choice of tools in developer mode stays, so **Peripherals** comes back
   once developer mode is on.
 - The adapter's chip, firmware and channel (AFH) choices go back to automatic.
   The firmware files stay with the user, so an adapter with a chosen file would
@@ -606,7 +607,7 @@ through the agent (group `migration`):
   firmware folder and choose the chip again.
 - A profile whose microphone output is a `.wav` file loses that output. The
   service does not write files that a user names.
-- The tables in `service_data.rs` (`SETTINGS`, `PROFILE` and the ones they
+- The tables in `service_data.rs` (`SETTINGS`, `PROFILE` and the tables they
   name) have a row for every value of the settings and the profiles. A new
   value without a row does not compile. Keys that this version does not know
   are left out.
@@ -936,7 +937,7 @@ own prompt.
   copies the user's files again when the first agent connects, because the
   user worked in their own folder in the meantime (`service_data::move_again`).
   Files the user has no copy of stay, including the keyboard and mouse list.
-  The pairing keys of the devices on that list also stay as the service has them.
+  The service also keeps its own pairing keys for the devices on that list.
 - The tool refuses to install or update from the service folder itself.
 - Stage 4's `--install-service` and `--uninstall-service` now run install and
   remove the same way.

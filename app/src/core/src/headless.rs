@@ -99,11 +99,11 @@ fn log_moved_aside() {
     let moved = std::mem::take(&mut *MOVED_ASIDE.lock().unwrap_or_else(|e| e.into_inner()));
     if moved.folder {
         tracing::warn!(
-            "service data: other accounts could change the folder; it was moved aside, and the service starts with a new one"
+            "service data: other accounts could change the folder, so it was moved aside and the service starts with a new one"
         );
     } else if moved.any() {
         tracing::warn!(
-            "service data: other accounts could change {} files or folders; they were moved aside",
+            "service data: other accounts could change {} files or folders, so these were moved aside",
             moved.items
         );
     }
