@@ -788,6 +788,24 @@ impl Default for Settings {
 pub const RESYNC_HOTKEY: &str = "resync";
 
 impl Settings {
+    /// Every choice of the adapter `from` (an instance ID) is `to`'s now:
+    /// it was plugged in elsewhere. False: none was.
+    pub fn move_adapter(&mut self, from: &str, to: &str) -> bool {
+        let mut moved = false;
+        for id in [&mut self.adapter_id, &mut self.auracast_adapter_id, &mut self.auracast_assist_adapter_id] {
+            if id.trim().eq_ignore_ascii_case(from) {
+                *id = to.to_owned();
+                moved = true;
+            }
+        }
+        let named = self.adapter_labels.keys().find(|k| k.eq_ignore_ascii_case(from)).cloned();
+        if let Some(label) = named.and_then(|k| self.adapter_labels.remove(&k)) {
+            self.adapter_labels.entry(to.to_owned()).or_insert(label);
+            moved = true;
+        }
+        moved
+    }
+
     /// The stream restart key of `resync_hotkey` into `hotkeys`. Both are
     /// written alike, so a difference is an older version's change: it wins.
     fn take_old_resync_hotkey(&mut self) {
@@ -981,6 +999,17 @@ impl Settings {
     /// may be a stream's source: developer mode with Choose tools > A2DP sink on
     pub fn a2dp_sink(&self) -> bool {
         self.debug_mode && self.dev_features.a2dp_sink
+    }
+
+    /// The headphones' buttons act as media keys. On macOS that needs
+    /// developer mode with Features > media keys on as well: it has not run on
+    /// a Mac yet, and takes a permission of the user's.
+    pub fn media_keys(&self) -> bool {
+        self.media_keys && (!cfg!(target_os = "macos") || self.media_keys_feature())
+    }
+
+    fn media_keys_feature(&self) -> bool {
+        self.debug_mode && self.dev_features.media_keys
     }
 
     /// BlueCaster's own virtual audio cable may be a stream's source, read
@@ -1397,6 +1426,21 @@ mod tests {
         s.debug_mode = false;
         assert_eq!(s.source_in_force(cable.clone()), SourceRequest::SystemLoopback);
         assert_eq!(s.received_source(cable), SourceRequest::SystemLoopback);
+    }
+
+    /// Untested on a Mac, and it takes a permission there
+    #[test]
+    fn the_headphones_buttons_take_developer_mode_on_a_mac_only() {
+        let mac = cfg!(target_os = "macos");
+        let mut s = Settings::default();
+        assert!(s.media_keys && !s.dev_features.media_keys, "the defaults");
+        assert_eq!(s.media_keys(), !mac);
+        s.dev_features.media_keys = true;
+        assert_eq!(s.media_keys(), !mac, "developer mode is off");
+        s.debug_mode = true;
+        assert!(s.media_keys());
+        s.media_keys = false;
+        assert!(!s.media_keys(), "turned off for every system");
     }
 
     #[test]

@@ -676,6 +676,7 @@ version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "audio-capture",
  "audio-devices",
+ "audio-driver-proto",
  "cpal",
  "dsp",
  "pipewire",
@@ -5976,6 +5977,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-core-audio",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-core-wlan",
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
@@ -10613,6 +10615,7 @@ name = "voice-link"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "audio-capture",
+ "audio-driver-proto",
  "audio-render",
  "dsp",
  "lc3-sys",

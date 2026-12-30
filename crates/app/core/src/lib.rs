@@ -38,6 +38,7 @@ pub mod le_sets;
 pub mod le_sink;
 mod le_stream;
 pub mod link;
+mod link_clock_rate;
 pub mod matrix_mix;
 pub mod measure;
 pub mod measure_mic;
@@ -81,7 +82,7 @@ pub use le_stream::{
 pub use messages::{CodecStop, CodecStopKind, Msg};
 pub use service::{
     IdleListen, LeCliOptions, NamedController, OUTPUT_IS_STREAM, ScannedDevice, Service, ServiceEvent, ServiceOptions,
-    VoiceChange, is_start_error, preflight_remedy,
+    SettingsTx, VoiceChange, is_start_error, preflight_remedy,
 };
 pub use stack::realtek_usb_firmware;
 pub use stream::{
