@@ -342,8 +342,10 @@ fn patch_hci_repeated_reset(source: &mut String) {
 /// BTstack sends the first HCI Reset of a start again when its answer does not
 /// come, but not the one after a driver's commands before HCI init (Realtek),
 /// nor the one after the PatchRAM upload (Broadcom). Each was sent once, and
-/// HCI init waited for good when that one was lost. Both now have the same
-/// timer as the first one.
+/// HCI init waited for good when that one was lost. Realtek's now has the
+/// timer of the first one. Broadcom's is sent again after 1 s: the chip is
+/// starting its new firmware, and a second command while it does may fail on
+/// USB, which ends the start.
 fn patch_hci_chip_reset(source: &mut String) {
     const FILE: &str = "hci.c";
     let pre_init = "                if (hci_stack->substate == HCI_INIT_CUSTOM_PRE_INIT){\n\
@@ -373,7 +375,8 @@ fn patch_hci_chip_reset(source: &mut String) {
          \x20           /* fall through */\n\
          \x20       case HCI_INIT_W4_CUSTOM_INIT_BCM_DELAY:\n\
          \x20           hci_stack->substate = HCI_INIT_W4_CUSTOM_INIT_BCM_RESET;\n\
-         \x20           btstack_run_loop_set_timer(&hci_stack->timeout, HCI_RESET_RESEND_TIMEOUT_MS);\n\
+         \x20           /* 1 s, not the 200 ms of the first Reset: the chip starts its new firmware */\n\
+         \x20           btstack_run_loop_set_timer(&hci_stack->timeout, 1000);\n\
          \x20           btstack_run_loop_add_timer(&hci_stack->timeout);\n",
     );
     let answered = "        case HCI_INIT_W4_CUSTOM_INIT_BCM_RESET:\n\
@@ -970,7 +973,7 @@ fn replace_once(source: &mut String, file: &str, from: &str, to: &str) {
 /// then sent that many bytes of the file's start.
 fn patched_realtek(btstack: &Path) -> PathBuf {
     const FILE: &str = "btstack_chipset_realtek.c";
-    let mut source = std::fs::read_to_string(btstack.join("chipset/realtek").join(FILE)).unwrap();
+    let mut source = std::fs::read_to_string(btstack.join("chipset/realtek").join(FILE)).unwrap().replace("\r\n", "\n");
     source.insert_str(0, "/* BlueCaster: patched by btstack-sys build.rs (patched_realtek) */\n");
     replace_once(
         &mut source,
@@ -1008,7 +1011,7 @@ fn patched_realtek(btstack: &Path) -> PathBuf {
 fn patched_bcm(btstack: &Path) -> PathBuf {
     const FILE: &str = "btstack_chipset_bcm.c";
     let original = btstack.join("chipset/bcm").join(FILE);
-    let mut source = std::fs::read_to_string(&original).unwrap();
+    let mut source = std::fs::read_to_string(&original).unwrap().replace("\r\n", "\n");
     source.insert_str(0, "/* BlueCaster: patched by btstack-sys build.rs (patched_bcm) */\n");
     let init = "    init_script_offset = 0;\n    hcd_file = NULL;\n";
     replace_once(
