@@ -107,7 +107,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
         Some(c) => tracing::info!("IPC: {client} connected (elevated {})", c.is_elevated()),
         None => tracing::info!("IPC: {client} connected"),
     }
-    lock_clients().push(client.clone());
+    let _listed = Listed::new(&client);
     // Service mode: BlueCaster's window started again after an Exit brings
     // the tray icon back
     if caller.is_some() && client.starts_with("bluecaster-ui/") {
@@ -280,12 +280,6 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
     set_subscribed(&state.link_subscribers, &mut link, false);
     set_subscribed(&state.receiver_subscribers, &mut receiver, false);
     tracing::info!("IPC: {client} disconnected");
-    {
-        let mut clients = lock_clients();
-        if let Some(i) = clients.iter().position(|c| *c == client) {
-            clients.remove(i);
-        }
-    }
     result
 }
 
@@ -335,6 +329,25 @@ fn lock_clients() -> std::sync::MutexGuard<'static, Vec<String>> {
 
 pub(crate) fn clients() -> Vec<String> {
     lock_clients().clone()
+}
+
+/// A client's place in [`CLIENTS`], until its session ends in any way
+struct Listed(String);
+
+impl Listed {
+    fn new(client: &str) -> Listed {
+        lock_clients().push(client.to_owned());
+        Listed(client.to_owned())
+    }
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        let mut clients = lock_clients();
+        if let Some(i) = clients.iter().position(|c| *c == self.0) {
+            clients.remove(i);
+        }
+    }
 }
 
 /// A client's frame after the hello
@@ -563,6 +576,28 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
         });
         rt.shutdown_background();
+    }
+
+    /// A client that leaves while the core starts is not listed any more
+    /// (Linux: the window would never open when the desktop has no tray)
+    #[test]
+    fn a_client_that_leaves_during_the_start_is_not_listed() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let (_start, starting) = Starting::new();
+            let (mut client, server) = tokio::io::duplex(1 << 16);
+            let served = tokio::spawn(session(starting, server, None));
+            let hello = ClientMessage::Hello { protocol: PROTOCOL_VERSION, client: "leaves/1".into() };
+            write_frame(&mut client, &hello).await.unwrap();
+            let m: serde_json::Value = read_frame(&mut client).await.unwrap().unwrap();
+            assert_eq!(m["type"], "welcome");
+            let listed = || clients().iter().any(|c| c == "leaves/1");
+            assert!(listed());
+            drop(client);
+            let ended = tokio::time::timeout(Duration::from_secs(20), served).await;
+            ended.expect("the session ends").unwrap().unwrap();
+            assert!(!listed());
+        });
     }
 
     /// A core that ends while it starts closes the connection of its clients
