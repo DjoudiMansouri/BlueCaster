@@ -172,6 +172,8 @@ pub const CLASSIFICATION: &[DataFile] = &[
     f("adapters/driver/", Place::Machine, Moved::No),
     // Code the adapter runs: downloaded again
     f("firmware/", Place::Machine, Moved::No),
+    // Downloads kept for the next time (outside the service: in %TEMP%)
+    f("cache/", Place::Machine, Moved::No),
     // The window's log and crash reports (before the core's, which they
     // would otherwise match)
     f("logs/<day>/ui.log", Place::User, Moved::No),
