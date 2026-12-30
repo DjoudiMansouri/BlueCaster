@@ -199,8 +199,9 @@ impl AgentVoice {
                 pump.run();
             })
             .map_err(|e| format!("cannot start the render thread: {e}"))?;
-        // Until then it may be as late as any other: nothing is queued before
-        let _ = runs.recv();
+        // Until then it may be as late as any other: nothing is queued before.
+        // Not for ever: a priority that never comes is no reason for no voice
+        let _ = runs.recv_timeout(Duration::from_secs(1));
         tracing::info!("voice render: the microphone output runs in the session agent ({rate} Hz)");
         Ok(AgentVoice { shared, producer: Some(producer), endpoint, thread: Some(thread) })
     }
