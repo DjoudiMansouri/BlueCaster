@@ -556,6 +556,15 @@ core keeps all its data in that folder instead of the user's folder.
 - The service will pass `%ProgramData%\BlueCaster`.
 - Only SYSTEM, the Administrators and the service's own account can open the
   folder (`win-sys/src/acl.rs`).
+- Any user can create a folder in `%ProgramData%`, even before the service is
+  added. The core therefore checks the folder at every start. If another
+  account owns the folder or can change it, the core moves it to
+  `BlueCaster.untrusted-1` (or the next free number) and starts with a new,
+  empty folder.
+- The core checks each file and folder inside in the same way and moves only
+  the ones that another account could change. The log says how many it moved.
+- If the folder is a link or cannot be secured, the service does not start.
+  Windows' Application log then says what an administrator can do.
 - In service mode, the core encrypts the pairing keys for its own account
   (`dpapi::Scope::Service`).
 - The window keeps its log in the user's folder.
@@ -589,8 +598,8 @@ through the agent (group `migration`):
   once developer mode is on.
 - The adapter's chip, firmware and channel (AFH) choices go back to automatic.
   The firmware files stay with the user, so an adapter with a chosen file would
-  start without firmware. An administrator can add the file and choose the chip
-  again in the service.
+  start without firmware. An administrator can copy the file into the service's
+  firmware folder and choose the chip again.
 - A profile whose microphone output is a `.wav` file loses that output. The
   service does not write files that a user names.
 - The tables in `service_data.rs` (`SETTINGS`, `PROFILE` and the ones they
@@ -936,7 +945,7 @@ own prompt.
 | 5 | not elevated |
 | 20 | a file to copy is missing |
 | 21 | a program is not signed by the tool's publisher |
-| 22 | the service folder or something in it is a link |
+| 22 | the service folder or something in it is a link, or the data folder is a link or cannot be secured |
 | 23 | a copy failed |
 | 24 | the service could not be registered, stopped, started or deleted |
 | 25 | run from the service folder |

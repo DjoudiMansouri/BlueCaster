@@ -82,7 +82,8 @@ pub const EXIT_FILES_MISSING: i32 = 20;
 /// A program to copy is not signed by this program's publisher (or this
 /// program's own signature is broken)
 pub const EXIT_SOURCE_UNTRUSTED: i32 = 21;
-/// The service folder, or something in it, is a link or not a folder
+/// The service folder, or something in it, is a link or not a folder; or
+/// the service's data folder is, or cannot be secured
 pub const EXIT_TARGET_UNSAFE: i32 = 22;
 /// Writing or checking a copy failed
 pub const EXIT_COPY_FAILED: i32 = 23;
@@ -594,6 +595,10 @@ impl Scm for RealScm {
 pub trait Folder {
     /// Creates `dir` with the service folder's DACL, or sets it again
     fn protect(&self, dir: &Path) -> io::Result<()>;
+
+    /// The service's existing data folder with what others could have put
+    /// there moved aside (win_sys::acl::secure_service_dir)
+    fn secure_data(&self, dir: &Path) -> io::Result<win_sys::acl::MovedAside>;
 }
 
 pub struct ProtectedFolder;
@@ -601,6 +606,10 @@ pub struct ProtectedFolder;
 impl Folder for ProtectedFolder {
     fn protect(&self, dir: &Path) -> io::Result<()> {
         win_sys::service_files::protect_service_folder(dir)
+    }
+
+    fn secure_data(&self, dir: &Path) -> io::Result<win_sys::acl::MovedAside> {
+        win_sys::acl::secure_service_dir(dir)
     }
 }
 
@@ -713,12 +722,38 @@ impl Setup<'_> {
         (self.say)("the files were put back");
     }
 
+    /// The data folder, if there is one, made one that only administrators
+    /// can have written to: before anything in it is used here. The service
+    /// must not run. True: something was moved aside.
+    fn secure_data(&self) -> Result<bool, Failure> {
+        let there = |d: &&PathBuf| std::fs::symlink_metadata(d).is_ok();
+        let Some(d) = self.data.as_ref().filter(there) else { return Ok(false) };
+        let moved = self.folder.secure_data(d).map_err(|e| {
+            let what = if e.kind() == io::ErrorKind::InvalidInput {
+                "the service's data folder is a link: delete the link and try again".into()
+            } else {
+                format!("the service's data folder cannot be secured ({}): rename or delete it", io_kind(&e))
+            };
+            fail(EXIT_TARGET_UNSAFE, what)
+        })?;
+        if moved.any() {
+            (self.say)("other accounts could change the service's data: it was moved aside");
+        }
+        Ok(moved.any())
+    }
+
     pub fn install(&self) -> Result<(), Failure> {
         let sources = self.sources()?;
         let existing = self.scm.command_line().map_err(|e| fail(EXIT_SERVICE_FAILED, io_kind(&e)))?;
         if existing.is_some() {
             self.scm.stop().map_err(|e| fail(EXIT_SERVICE_FAILED, io_kind(&e)))?;
             (self.say)("the service was stopped");
+        }
+        if let Err(f) = self.secure_data() {
+            if existing.is_some() {
+                let _ = self.scm.start();
+            }
+            return Err(f);
         }
         let (committed, made) = self.copy(&sources)?;
         // Added again over an earlier service's data: the user's files
@@ -807,6 +842,16 @@ impl Setup<'_> {
     /// Gives the adapters recorded in the service's data folder back to
     /// Windows. False: not all of them.
     fn restore_adapters(&self) -> bool {
+        // The helper does what the records say, as an administrator
+        match self.secure_data() {
+            Ok(false) => {}
+            // The records may be among what was moved
+            Ok(true) => return false,
+            Err(f) => {
+                (self.say)(&f.what);
+                return false;
+            }
+        }
         let Some(records) = self.data.as_deref().map(bluecaster_core::paths::driver_records_dir) else { return true };
         let recorded = std::fs::read_dir(&records)
             .into_iter()
@@ -1131,6 +1176,45 @@ mod tests {
     impl Folder for PlainFolder {
         fn protect(&self, dir: &Path) -> io::Result<()> {
             std::fs::create_dir_all(dir)
+        }
+        fn secure_data(&self, _: &Path) -> io::Result<win_sys::acl::MovedAside> {
+            Ok(win_sys::acl::MovedAside::default())
+        }
+    }
+
+    /// As [`PlainFolder`], with a data folder others could change (`Some`:
+    /// how much of it), or that is a link
+    struct UntrustedData(Option<win_sys::acl::MovedAside>);
+    impl Folder for UntrustedData {
+        fn protect(&self, dir: &Path) -> io::Result<()> {
+            std::fs::create_dir_all(dir)
+        }
+        fn secure_data(&self, _: &Path) -> io::Result<win_sys::acl::MovedAside> {
+            self.0.ok_or_else(|| io::ErrorKind::InvalidInput.into())
+        }
+    }
+
+    /// Records that others could have written never reach the elevated
+    /// helper, and the data stays for a look at it
+    #[test]
+    fn untrusted_data_is_not_used() {
+        let moved = win_sys::acl::MovedAside { folder: false, items: 1 };
+        for untrusted in [UntrustedData(Some(moved)), UntrustedData(None)] {
+            let d = Dirs::new("untrusted-data");
+            let records = bluecaster_core::paths::driver_records_dir(&d.data());
+            std::fs::create_dir_all(&records).unwrap();
+            std::fs::write(records.join("a.json"), "{}").unwrap();
+            let (scm, v) = (FakeScm::default(), FakeVerifier(Signature::Unsigned));
+            let mut s = setup(&d, &scm, &v, Policy::Unchecked);
+            s.folder = &untrusted;
+            // NoAdapters panics when the helper runs
+            assert_eq!(s.remove(true, true).unwrap_err().code, EXIT_ADAPTERS_LEFT);
+            assert!(records.join("a.json").is_file());
+            let installed = s.install();
+            match untrusted.0 {
+                Some(_) => installed.unwrap(),
+                None => assert_eq!(installed.unwrap_err().code, EXIT_TARGET_UNSAFE),
+            }
         }
     }
 

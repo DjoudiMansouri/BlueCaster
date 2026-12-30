@@ -228,6 +228,8 @@ function Test-RecordedAdapters {
     $absent = Join-Path $records 'absent.json'
     Set-Content $before '{"instance_id": "USB\\VID_FFFF&PID_FFFE\\TEST", "already_winusb": true}'
     Set-Content $absent '{"instance_id": "USB\\VID_FFFF&PID_FFFF\\TEST"}'
+    # As the service's own files are: it trusts no single user's
+    icacls (Join-Path $env:ProgramData 'BlueCaster\adapters') /setowner '*S-1-5-32-544' /T | Out-Null
     $code = Invoke-Program (Join-Path $app 'bluecaster-core.exe') '--service-setup remove --restore-adapters --remove-data'
     Test-That 'it reports an adapter that did not go back' ($code -eq 26) "exit code $code"
     Test-That 'the driver helper read the service''s records' (-not (Test-Path -LiteralPath $before))
@@ -246,7 +248,17 @@ function Test-Service {
     }
     Write-Host "`n--- The service"
     Install-App '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LANG=de' 'install.log'
+    # Any user can make the data folder before the service is there
+    $serviceData = Join-Path $env:ProgramData 'BlueCaster'
+    $aside = "$serviceData.untrusted-1"
+    New-Item -ItemType Directory $serviceData | Out-Null
+    Set-Content (Join-Path $serviceData 'planted.txt') 'x'
+    icacls $serviceData /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
     Add-Service
+    Test-That 'a data folder that users can change is not used' (-not (Test-Path -LiteralPath (Join-Path $serviceData 'planted.txt')))
+    Test-That 'it was moved aside' (Test-Path -LiteralPath (Join-Path $aside 'planted.txt'))
+    Test-That 'users cannot open the new one' (-not ((icacls $serviceData) -match 'S-1-5-32-545|\\Users:'))
+    Remove-Item -Recurse -Force -LiteralPath $aside
     $service = Get-Service BlueCaster -ErrorAction Ignore
     Test-That 'the service runs' ($service -and $service.Status -eq 'Running') "$(if ($service) { $service.Status })"
     $command = (Get-CimInstance Win32_Service -Filter "Name='BlueCaster'")?.PathName

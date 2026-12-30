@@ -48,6 +48,7 @@ pub(crate) fn service_data_arg(args: &[String]) -> Option<Result<std::path::Path
 /// Service mode, before anything reads a path: the folder of
 /// `--service-data` created for the service's account alone
 /// (win_sys::acl), then made the data root. Some(exit code): it cannot run.
+/// The log is not there yet: [`log_moved_aside`] follows once it is.
 pub(crate) fn enter_service_mode(args: &[String]) -> Option<i32> {
     let dir = match service_data_arg(args)? {
         Ok(d) => d,
@@ -57,15 +58,53 @@ pub(crate) fn enter_service_mode(args: &[String]) -> Option<i32> {
             return Some(2);
         }
     };
-    if let Err(e) = win_sys::acl::create_service_dir(&dir) {
-        win_sys::console::attach_parent();
-        eprintln!("cannot prepare the service data folder: {e}");
-        return Some(1);
+    match win_sys::acl::create_service_dir(&dir) {
+        Ok(moved) => *MOVED_ASIDE.lock().unwrap_or_else(|e| e.into_inner()) = moved,
+        Err(e) => {
+            let what = data_folder_error(&dir, &e);
+            win_sys::console::attach_parent();
+            eprintln!("{what}");
+            // The service has no console, and no log without its folder
+            if win_sys::pipe::current_user_sid().is_ok_and(|s| s == win_sys::acl::SYSTEM_SID) {
+                win_sys::environment::write_error_event("BlueCaster", &what);
+            }
+            return Some(1);
+        }
     }
     bluecaster_core::paths::set_service_data(dir);
     // The pairing keys are the service account's from here on
     win_sys::dpapi::use_service_scope();
     None
+}
+
+/// What the service's folder held and [`enter_service_mode`] did not trust
+static MOVED_ASIDE: std::sync::Mutex<win_sys::acl::MovedAside> =
+    std::sync::Mutex::new(win_sys::acl::MovedAside { folder: false, items: 0 });
+
+/// Why the service cannot use its data folder, and what an administrator
+/// can do about it
+fn data_folder_error(dir: &std::path::Path, e: &std::io::Error) -> String {
+    let dir = dir.display();
+    if e.kind() == std::io::ErrorKind::InvalidInput {
+        return format!("BlueCaster's data folder {dir} is a link. Delete the link, then start BlueCaster again.");
+    }
+    format!(
+        "BlueCaster cannot secure its data folder {dir} ({e}). Rename or delete the folder, then start BlueCaster again."
+    )
+}
+
+fn log_moved_aside() {
+    let moved = std::mem::take(&mut *MOVED_ASIDE.lock().unwrap_or_else(|e| e.into_inner()));
+    if moved.folder {
+        tracing::warn!(
+            "service data: other accounts could change the folder; it was moved aside, and the service starts with a new one"
+        );
+    } else if moved.any() {
+        tracing::warn!(
+            "service data: other accounts could change {} files or folders; they were moved aside",
+            moved.items
+        );
+    }
 }
 
 /// How long the move waits for the agent that just connected
@@ -323,6 +362,7 @@ pub(crate) fn run_with(args: &[String], running: Option<Running>) -> i32 {
     if let Some(note) = bluecaster_core::paths::take_folder_note() {
         tracing::info!("{note}");
     }
+    log_moved_aside();
     // Service mode: the user's data comes with the first agent (nobody may
     // be signed in yet); what the service writes until then is replaceable
     let service_mode = bluecaster_core::paths::service_mode();
