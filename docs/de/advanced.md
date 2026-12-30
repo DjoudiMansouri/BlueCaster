@@ -55,6 +55,8 @@ Eine ausgeschaltete Funktion ist ausgeblendet und wird nicht verwendet.
 
 Außerdem finden Sie hier **Crossfeed** (siehe [Crossfeed](#crossfeed)) und **Akkustand im Infobereichssymbol anzeigen** (siehe [Infobereich und Flyout](usage#tray)).
 
+Auf einem Mac gibt es hier außerdem **Wiedergabe über die Tasten des Audiogeräts steuern**. Beim Einschalten fragt macOS nach der Berechtigung für Bedienungshilfen. Unter **Systemeinstellungen > Datenschutz & Sicherheit > Bedienungshilfen** können Sie Ihre Auswahl ändern. Die Tasten funktionieren dann wie die Medientasten einer Tastatur. Wenn keine App etwas wiedergibt, öffnet macOS daher möglicherweise die App „Musik“. Eine Stopptaste hat keine Wirkung. Diese Funktion wurde noch nicht auf einem Mac getestet.
+
 ### Codec-Einstellungen {#developer-codec-settings}
 
 Auf der Registerkarte **Stream** unter **Codec-Einstellungen**:

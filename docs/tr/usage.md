@@ -424,7 +424,7 @@ Mac'te Windows'a göre şunlar farklıdır:
 - **Güncelleştirmeler:** BlueCaster yeni sürümleri bildirir ancak yükleyemez. Yeni sürümü sürüm sayfasından indirin. macOS için bir sürüm yoksa [uygulamayı kendiniz derleyin](building#macos). Ardından eski uygulamayı yenisiyle değiştirin.
 - **Ayarlar klasörü:** BlueCaster ayarlarını `~/Library/Application Support/BlueCaster` klasöründe saklar.
 - **Sürücüler:** macOS'ta sürücü gerekmez. Bu nedenle BlueCaster'da sürücü düğmeleri bulunmaz ve Windows'taki eşleştirmeler içe aktarılamaz.
-- **Henüz kullanılamayanlar:** Kulaklığın oynat/duraklat ve parça düğmeleri.
+- **Kulaklık düğmeleri:** Çalmayı kulaklığın oynat/duraklat ve parça düğmeleriyle denetlemek için geliştirici modunda **Geliştirici > Özellikler > Çalmayı ses cihazının düğmeleriyle denetle** seçeneğini açın. Bu özellik henüz bir Mac'te test edilmedi.
 
 ## Ayarlar klasörü {#settings-folder}
 

@@ -13,6 +13,7 @@
 //! - [`clock`]: the clock every process shares, as a number.
 //! - [`hotkey`]: shortcut keys that work in every application, and what the
 //!   keys of the keyboard type.
+//! - [`media_key`]: the media keys of a keyboard, pressed by this process.
 //! - [`notifications`]: this application's notifications, and the user's
 //!   permission for them.
 //! - [`power`]: sleep and wake, and what powers the Mac.
@@ -34,6 +35,7 @@ pub mod audio_process;
 pub mod audio_tap;
 pub mod clock;
 pub mod hotkey;
+pub mod media_key;
 pub mod notifications;
 pub mod power;
 pub mod process;

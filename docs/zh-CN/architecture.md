@@ -270,7 +270,7 @@ flowchart LR
 | `crates/transport` | `driver-logic` | BlueCaster 自有 USB 驱动程序中无需调用 Windows 就能做出的判断，因此不用驱动程序工具包也能测试。只有该驱动程序使用 |
 | `crates/transport` | `driver-info` | 以纯数据表示 Windows 中有关 USB 适配器及其驱动程序的信息：设备的 ID 和状态、驱动程序包的 INF、Zadig 等工具生成的程序包、已安装的驱动程序。由 `win-sys` 读取，供 `bt-chips` 和核心使用 |
 | `crates/platform` | `win-sys` | 没有 Rust 库可用的 Win32 API：MMCSS、默认音频设备（IPolicyConfig）、WLAN API（AFH）、电源通知、Run 注册表项、媒体键、管道的 DACL、权限提升、WinUSB 驱动程序分配（SetupAPI），以及 Windows 自带的蓝牙（其无线电、已配对设备和链接密钥） |
-| `crates/platform` | `mac-sys` | 没有安全的 Rust 库可用的 macOS API：音频线程的调度、音频设备的连接方式及其音量、默认设备、设备变更通知、共享时钟、睡眠和唤醒、电源、macOS 版本、进程的 CPU 时间和线程、为进程停用 App Nap、Wi-Fi 信道、菜单栏中的图标、强调色、正在录音的应用、录制应用或设备所播放声音的 tap、应用的通知，以及在所有应用中都有效的快捷键。在其他系统上为空 |
+| `crates/platform` | `mac-sys` | 没有安全的 Rust 库可用的 macOS API：音频线程的调度、音频设备的连接方式及其音量、默认设备、设备变更通知、共享时钟、睡眠和唤醒、电源、macOS 版本、进程的 CPU 时间和线程、为进程停用 App Nap、Wi-Fi 信道、菜单栏中的图标、强调色、正在录音的应用、录制应用或设备所播放声音的 tap、应用的通知、在所有应用中都有效的快捷键，以及按下媒体键。在其他系统上为空 |
 | `crates/platform` | `linux-sys` | 没有安全的 Rust 库可用的 Linux 服务：提高音频线程的优先级（通过 D-Bus 使用 RealtimeKit，或直接调用内核），并通过 D-Bus 处理睡眠和唤醒、与系统配对的设备、媒体播放器、桌面通知、托盘图标和 Wi-Fi 频率（来自 NetworkManager）。在其他系统上为空 |
 | `crates/platform` | `os-api` | 核心需要操作系统提供的功能：每种角色一个 trait（加密文件、USB 适配器、Windows 自带的蓝牙、Wi-Fi、电源、系统信息、进程、输入、名称）及其数据类型 |
 | `crates/platform` | `os-host` | 实现 `os-api` 的 trait：在 Windows 上使用 `win-sys`，在 macOS 上使用 `mac-sys`，在 Linux 上使用 `linux-sys`、内核和 D-Bus |

@@ -55,6 +55,8 @@ Una función desactivada queda oculta y no se usa.
 
 La pestaña también incluye **Crossfeed** (consulte [Crossfeed](#crossfeed)) y **Mostrar el nivel de batería en el icono de la bandeja** (consulte [Bandeja y panel desplegable](usage#tray)).
 
+En un Mac, la pestaña también incluye **Controlar la reproducción con los botones del dispositivo de audio**. Al activar la opción, macOS solicita el permiso de Accesibilidad. Puede cambiar su elección en **Ajustes del Sistema > Privacidad y seguridad > Accesibilidad**. Los botones funcionan entonces como las teclas multimedia de un teclado, por lo que macOS puede abrir Música si ninguna aplicación está reproduciendo contenido. El botón de detener no hace nada. Esta función aún no se ha probado en un Mac.
+
 ### Ajustes de códec {#developer-codec-settings}
 
 En la pestaña **Transmisión**, en **Ajustes de códec**:

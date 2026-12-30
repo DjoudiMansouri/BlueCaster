@@ -424,7 +424,7 @@ macOS 版 BlueCaster 尚未用真实的蓝牙适配器或耳机测试过。如�
 - **更新**：BlueCaster 会提示有新版本，但无法在应用内安装。请从发布页面下载新版本。如果没有 macOS 版本，请[自行构建](building#macos)。最后，用新版本替换原有应用。
 - **设置文件夹**：BlueCaster 的设置保存在 `~/Library/Application Support/BlueCaster` 中。
 - **驱动程序**：macOS 不需要驱动程序，因此 BlueCaster 中没有驱动程序相关按钮，也无法从 Windows 导入配对信息。
-- **尚不支持**：耳机的播放/暂停键和切歌键。
+- **耳机按键**：如需用耳机的播放/暂停键和切歌键控制播放，请在开发者模式下打开 **开发者 > 功能 > 用音频设备的按钮控制播放**。此功能尚未在 Mac 上测试过。
 
 ## 设置文件夹 {#settings-folder}
 

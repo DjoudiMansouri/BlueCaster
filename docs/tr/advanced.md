@@ -55,6 +55,8 @@ Kapalı bir özellik gizlenir ve kullanılmaz.
 
 Sekmede ayrıca **Crossfeed** (bkz. [Crossfeed](#crossfeed)) ve **Bildirim alanı simgesinde pil düzeyini göster** (bkz. [Bildirim alanı ve pencere](usage#tray)) bulunur.
 
+Mac'te bu sekmede **Çalmayı ses cihazının düğmeleriyle denetle** seçeneği de bulunur. Bu seçeneği açtığınızda macOS, Erişilebilirlik izni ister. Seçiminizi **Sistem Ayarları > Gizlilik ve Güvenlik > Erişilebilirlik** bölümünde değiştirebilirsiniz. Düğmeler klavyedeki medya tuşları gibi çalışır. Bu nedenle hiçbir uygulama ses çalmıyorsa macOS, Müzik uygulamasını açabilir. Durdurma düğmesi bir işe yaramaz. Bu özellik henüz bir Mac'te test edilmedi.
+
 ### Codec ayarları {#developer-codec-settings}
 
 **Akış** sekmesinde, **Codec ayarları** altında:

@@ -1967,7 +1967,7 @@ pub fn diag_text(d: &DiagInput<'_>) -> String {
     let _ = writeln!(
         out,
         "Settings     : media keys {}, reconnect {}, connect at startup {}, volume sync {}, mute output {}, auto-select {}, AFH {}{}",
-        on_off(s.media_keys),
+        on_off(s.media_keys()),
         on_off(s.auto_reconnect),
         on_off(s.connect_at_startup),
         on_off(s.volume_sync),

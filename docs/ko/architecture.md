@@ -270,7 +270,7 @@ flowchart LR
 | `crates/transport` | `driver-logic` | BlueCaster 자체 USB 드라이버가 Windows를 호출하지 않고 내리는 판단. 드라이버 키트 없이 테스트할 수 있음. 드라이버만 사용 |
 | `crates/transport` | `driver-info` | USB 어댑터와 드라이버에 대해 Windows가 가진 정보를 담은 데이터: 장치의 ID와 상태, 드라이버 패키지의 INF, Zadig 같은 도구가 생성한 패키지, 설치된 드라이버. `win-sys`가 읽고 `bt-chips`와 코어가 사용 |
 | `crates/platform` | `win-sys` | Rust 라이브러리가 없는 Win32 API: MMCSS, 기본 오디오 장치(IPolicyConfig), WLAN API(AFH), 전원 알림, Run 키, 미디어 키, 파이프의 DACL, 권한 상승, WinUSB 드라이버 할당(SetupAPI), 그리고 Windows 자체 Bluetooth(무선 장치, 페어링된 장치, 링크 키) |
-| `crates/platform` | `mac-sys` | 안전한 Rust 라이브러리가 없는 macOS API: 오디오 스레드의 스케줄링, 오디오 장치의 연결 방식과 볼륨, 기본 장치, 장치 변경 알림, 공유 클록, 잠자기와 깨우기, 전원 공급원, macOS 버전, 프로세스의 CPU 시간과 스레드, App Nap 사용 안 함 설정, Wi-Fi 채널, 메뉴 막대 항목, 강조 색상, 녹음 중인 앱, 앱이나 장치가 재생하는 소리를 녹음하는 Core Audio 탭(tap), 앱의 알림, 모든 앱에서 작동하는 바로 가기 키. 다른 시스템에서는 비어 있음 |
+| `crates/platform` | `mac-sys` | 안전한 Rust 라이브러리가 없는 macOS API: 오디오 스레드의 스케줄링, 오디오 장치의 연결 방식과 볼륨, 기본 장치, 장치 변경 알림, 공유 클록, 잠자기와 깨우기, 전원 공급원, macOS 버전, 프로세스의 CPU 시간과 스레드, App Nap 사용 안 함 설정, Wi-Fi 채널, 메뉴 막대 항목, 강조 색상, 녹음 중인 앱, 앱이나 장치가 재생하는 소리를 녹음하는 Core Audio 탭(tap), 앱의 알림, 모든 앱에서 작동하는 바로 가기 키, 미디어 키 누르기. 다른 시스템에서는 비어 있음 |
 | `crates/platform` | `linux-sys` | 안전한 Rust 라이브러리가 없는 Linux 서비스: 오디오 스레드의 우선순위를 높이고(D-Bus를 통한 RealtimeKit 또는 커널 직접 호출), D-Bus로 절전 모드와 깨우기, 시스템에 페어링된 장치, 미디어 플레이어, 데스크톱 알림, 트레이 아이콘, Wi-Fi 주파수(NetworkManager에서 읽음)를 처리. 다른 시스템에서는 비어 있음 |
 | `crates/platform` | `os-api` | 코어가 운영 체제에서 필요로 하는 기능: 역할별 트레이트(암호화된 파일, USB 어댑터, Windows 자체 Bluetooth, Wi-Fi, 전원, 시스템 정보, 프로세스, 입력, 이름)와 그 데이터 타입 |
 | `crates/platform` | `os-host` | `os-api`의 트레이트를 구현: Windows에서는 `win-sys`, macOS에서는 `mac-sys`, Linux에서는 `linux-sys`, 커널, D-Bus 사용 |

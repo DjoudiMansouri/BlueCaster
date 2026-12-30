@@ -55,6 +55,8 @@ Une fonctionnalité désactivée est masquée et n'est pas utilisée.
 
 L'onglet propose aussi **Crossfeed** (voir [Crossfeed](#crossfeed)) et **Afficher le niveau de batterie sur l'icône de la zone de notification** (voir [Zone de notification et volet](usage#tray)).
 
+Sur un Mac, l'onglet propose aussi **Contrôler la lecture avec les boutons de l'appareil audio**. Lorsque vous activez cette option, macOS demande l'autorisation Accessibilité. Vous pouvez modifier votre choix dans **Réglages Système > Confidentialité et sécurité > Accessibilité**. Les boutons fonctionnent alors comme les touches multimédias d'un clavier : macOS peut donc ouvrir Musique si aucune application n'est en cours de lecture. Un bouton d'arrêt n'a aucun effet. Cette fonctionnalité n'a pas encore été testée sur un Mac.
+
 ### Réglages des codecs {#developer-codec-settings}
 
 Dans l'onglet **Flux**, sous **Réglages des codecs** :

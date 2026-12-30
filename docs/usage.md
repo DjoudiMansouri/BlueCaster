@@ -423,7 +423,7 @@ On a Mac, the following is different from Windows:
 - **Updates:** BlueCaster tells you about new versions but cannot install them. Download the new version from the release page, or [build it](building#macos) if there is none for macOS. Then replace the app.
 - **Settings folder:** BlueCaster keeps its settings in `~/Library/Application Support/BlueCaster`.
 - **Drivers:** macOS needs no driver, so BlueCaster has no driver buttons and cannot import pairings from Windows.
-- **Not available yet:** The headphones' play/pause and track buttons.
+- **Headphone buttons:** To control playback with the headphones' play/pause and track buttons, turn on **Developer > Features > Control playback with the audio device's buttons** in developer mode. This has not been tested on a Mac yet.
 
 ## Settings Folder {#settings-folder}
 

@@ -983,6 +983,17 @@ impl Settings {
         self.debug_mode && self.dev_features.a2dp_sink
     }
 
+    /// The headphones' buttons act as media keys. On macOS that needs
+    /// developer mode with Features > media keys on as well: it has not run on
+    /// a Mac yet, and takes a permission of the user's.
+    pub fn media_keys(&self) -> bool {
+        self.media_keys && (!cfg!(target_os = "macos") || self.media_keys_feature())
+    }
+
+    fn media_keys_feature(&self) -> bool {
+        self.debug_mode && self.dev_features.media_keys
+    }
+
     /// BlueCaster's own virtual audio cable may be a stream's source, read
     /// from its driver
     pub fn own_cable(&self) -> bool {
@@ -1397,6 +1408,21 @@ mod tests {
         s.debug_mode = false;
         assert_eq!(s.source_in_force(cable.clone()), SourceRequest::SystemLoopback);
         assert_eq!(s.received_source(cable), SourceRequest::SystemLoopback);
+    }
+
+    /// Untested on a Mac, and it takes a permission there
+    #[test]
+    fn the_headphones_buttons_take_developer_mode_on_a_mac_only() {
+        let mac = cfg!(target_os = "macos");
+        let mut s = Settings::default();
+        assert!(s.media_keys && !s.dev_features.media_keys, "the defaults");
+        assert_eq!(s.media_keys(), !mac);
+        s.dev_features.media_keys = true;
+        assert_eq!(s.media_keys(), !mac, "developer mode is off");
+        s.debug_mode = true;
+        assert!(s.media_keys());
+        s.media_keys = false;
+        assert!(!s.media_keys(), "turned off for every system");
     }
 
     #[test]

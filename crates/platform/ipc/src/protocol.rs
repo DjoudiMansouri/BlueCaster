@@ -2741,6 +2741,9 @@ pub struct DevFeatures {
     /// BlueCaster's own virtual audio cable as an audio source, read from
     /// its driver instead of through a loopback
     pub own_cable: bool,
+    /// macOS only: the headphones' buttons act as media keys, which takes the
+    /// Accessibility permission (elsewhere they need no feature)
+    pub media_keys: bool,
 }
 
 impl DevFeatures {
@@ -2767,6 +2770,7 @@ impl DevFeatures {
         rate_test: true,
         virtual_keyboard: true,
         own_cable: true,
+        media_keys: true,
     };
 }
 

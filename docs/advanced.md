@@ -54,6 +54,8 @@ A feature that is off is hidden and not used.
 
 The tab also has **Crossfeed** (see [Crossfeed](#crossfeed)) and **Show battery level on the tray icon** (see [Tray and Flyout](usage#tray)).
 
+On a Mac, the tab also has **Control playback with the audio device's buttons**. When you turn it on, macOS asks for Accessibility permission. You can change your choice in **System Settings > Privacy & Security > Accessibility**. The buttons then work like the media keys on a keyboard, so macOS may open Music when no app is playing. A stop button does nothing. This feature has not been tested on a Mac yet.
+
 ### Codec settings {#developer-codec-settings}
 
 On the **Stream** tab, under **Codec settings**:

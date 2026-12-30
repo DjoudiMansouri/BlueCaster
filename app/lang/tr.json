@@ -559,6 +559,7 @@
   "ui.dev.tools_choose": "Araçları seçin",
   "ui.dev.feature_own_cable": "Çıkış kaynağında BlueCaster kablosunu göster",
   "ui.dev.feature_own_cable_hint": "BlueCaster hizmeti gerekir.",
+  "ui.dev.feature_media_keys_hint": "Erişilebilirlik izni gerekir. Henüz bir Mac'te test edilmedi.",
   "ui.dev.feature_afh_blend": "Wi-Fi kanallarından kaçınma için birleşik mod",
   "ui.dev.feature_developer_codecs": "Opus (PipeWire) codec'i",
   "ui.dev.feature_pairing_keys": "Eşleştirme anahtarlarını göster",

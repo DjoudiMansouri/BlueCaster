@@ -55,6 +55,8 @@ Um recurso desativado fica oculto e não é usado.
 
 A guia também tem **Crossfeed** (consulte [Crossfeed](#crossfeed)) e **Mostrar o nível de bateria no ícone da área de notificação** (consulte [Ícone e janela da área de notificação](usage#tray)).
 
+Em um Mac, a guia também tem **Controlar a reprodução pelos botões do dispositivo de áudio**. Quando você ativa essa opção, o macOS solicita a permissão de Acessibilidade. Você pode mudar sua escolha em **Ajustes do Sistema > Privacidade e Segurança > Acessibilidade**. Os botões passam a funcionar como as teclas de mídia de um teclado, por isso o macOS pode abrir o app Música quando nenhum aplicativo está reproduzindo mídia. Um botão de parar não tem efeito. Esse recurso ainda não foi testado em um Mac.
+
 ### Configurações de codecs {#developer-codec-settings}
 
 Na guia **Transmissão**, em **Configurações de codecs**:
