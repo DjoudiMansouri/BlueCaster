@@ -55,6 +55,8 @@ Um recurso desativado fica oculto e não é usado.
 
 A guia também tem **Crossfeed** (consulte [Crossfeed](#crossfeed)) e **Mostrar o nível de bateria no ícone da área de notificação** (consulte [Ícone e janela da área de notificação](usage#tray)).
 
+Em um Mac, a guia também tem **Controlar a reprodução pelos botões do dispositivo de áudio**. Quando você ativa essa opção, o macOS solicita a permissão de Acessibilidade. Você pode mudar sua escolha em **Ajustes do Sistema > Privacidade e Segurança > Acessibilidade**. Os botões passam a funcionar como as teclas de mídia de um teclado, por isso o macOS pode abrir o app Música quando nenhum aplicativo está reproduzindo mídia. Um botão de parar não tem efeito. Esse recurso ainda não foi testado em um Mac.
+
 ### Configurações de codecs {#developer-codec-settings}
 
 Na guia **Transmissão**, em **Configurações de codecs**:
@@ -837,7 +839,7 @@ As principais opções de `bluecaster-core.exe --cli` (uso básico: [Modo CLI](u
 | `--fallback` | Se os fones não oferecerem o codec de `-c`, usar o melhor que eles oferecem, como faz o aplicativo, em vez de parar com um erro |
 | `-m <mode>` | Modo de captura: `loopback` (padrão), `virtual`, `app`, `bluetooth` (com `--a2dp-sink`), `pc_link` (consulte [Conexão de áudio entre PCs](#pc-audio-link)) |
 | `--audio-device <id>` | Dispositivo de reprodução para `-m virtual` |
-| `--app <exe>` | Arquivo do programa para `-m app`, como `spotify.exe` no Windows ou `firefox` no Linux. Ainda não disponível no macOS |
+| `--app <exe>` | Arquivo do programa para `-m app`, como `spotify.exe` no Windows, `firefox` no Linux ou `Music` no macOS |
 | `--headset-mic` | Microfone dos fones (consulte [Fonte de entrada](usage#input-source)): reproduz o microfone dos fones em `--mic-output`; enquanto isso, um dispositivo clássico toca com qualidade de chamada. Com `--le-audio`, usa a configuração de LE Audio que também transporta o microfone |
 | `--mic-output <name>` | O dispositivo de saída em que o microfone é reproduzido, indicado por parte do nome (por exemplo, `"CABLE Input"`; padrão: a saída padrão do Windows), ou um arquivo `.wav` a ser gravado. No Linux, o padrão é um dispositivo de entrada chamado [BlueCaster Microphone](setup#linux-microphone) |
 | `--voice-codec <cvsd\|msbc\|lc3_swb>` | Com `--headset-mic` e um dispositivo clássico: o melhor codec de chamada a usar (o próximo inferior se os fones não o suportarem; padrão: o melhor que os dois lados suportam) |

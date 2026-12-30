@@ -34,6 +34,12 @@ pub fn own_cable(s: &Settings) -> bool {
     feature(s, |f| f.own_cable)
 }
 
+/// The headphones' buttons act as media keys where that is a feature of
+/// developer mode (macOS), as the core has it
+pub fn media_keys(s: &Settings) -> bool {
+    feature(s, |f| f.media_keys)
+}
+
 /// Developer > Tools > LE Audio sink: the PC as a Bluetooth LE Audio
 /// speaker (BAP unicast sink, LC3 over CIS)
 pub fn le_audio_sink(s: &Settings) -> bool {
@@ -113,6 +119,13 @@ pub fn feature_groups() -> Vec<FeatureGroup> {
                     Some("ui.dev.feature_own_cable_hint"),
                     |s| s.dev_features.own_cable,
                     |s, v| s.dev_features.own_cable = v,
+                ),
+                switch(
+                    "dev-feature-media-keys",
+                    "settings.media_keys",
+                    Some("ui.dev.feature_media_keys_hint"),
+                    |s| s.dev_features.media_keys,
+                    |s, v| s.dev_features.media_keys = v,
                 ),
             ],
         },

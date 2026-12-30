@@ -55,6 +55,8 @@ nav_order: 2.3
 
 此选项卡中还有**交叉馈送 (Crossfeed)**（请参阅[交叉馈送 (Crossfeed)](#crossfeed)）和**在托盘图标上显示电池电量**（请参阅[托盘与浮出窗口](usage#tray)）。
 
+在 Mac 上，此选项卡中还有**用音频设备的按钮控制播放**。打开后，macOS 会请求“辅助功能”权限。您可以在**系统设置 > 隐私与安全性 > 辅助功能**中更改。之后，耳机按键的作用与键盘上的媒体键相同，因此没有应用在播放时，macOS 可能会打开“音乐”。停止键不起作用。此功能尚未在 Mac 上测试过。
+
 ### 编解码器设置 {#developer-codec-settings}
 
 **流传输**选项卡的**编解码器设置**下有：
@@ -837,7 +839,7 @@ LE 密钥的来源：
 | `--fallback` | 耳机不提供 `-c` 指定的编解码器时，像应用那样回退到耳机提供的最佳编解码器，而不是报错停止 |
 | `-m <mode>` | 捕获模式：`loopback`（默认）、`virtual`、`app`、`bluetooth`（与 `--a2dp-sink` 一起使用）、`pc_link`（请参阅[电脑音频互联](#pc-audio-link)） |
 | `--audio-device <id>` | 用于 `-m virtual` 的渲染设备 |
-| `--app <exe>` | 用于 `-m app` 的应用可执行文件，例如 Windows 上的 `spotify.exe` 或 Linux 上的 `firefox`。macOS 上暂不可用 |
+| `--app <exe>` | 用于 `-m app` 的应用可执行文件，例如 Windows 上的 `spotify.exe`、Linux 上的 `firefox` 或 macOS 上的 `Music` |
 | `--headset-mic` | 耳机麦克风（请参阅[输入源](usage#input-source)）：把耳机的麦克风播放到 `--mic-output`；在此期间经典设备以通话音质播放。与 `--le-audio` 一起使用时，采用同时传输麦克风的 LE Audio 配置 |
 | `--mic-output <name>` | 播放麦克风的输出设备，按其名称的一部分指定（如 `"CABLE Input"`；默认：Windows 的默认输出），或要写入的 `.wav` 文件。在 Linux 上，默认是名为 [BlueCaster Microphone](setup#linux-microphone) 的输入设备 |
 | `--voice-codec <cvsd\|msbc\|lc3_swb>` | 与 `--headset-mic` 一起用于经典设备：要使用的最佳通话编解码器（耳机不支持时使用低一级的编解码器；默认：双方都支持的最佳编解码器） |

@@ -55,6 +55,8 @@ Une fonctionnalité désactivée est masquée et n'est pas utilisée.
 
 L'onglet propose aussi **Crossfeed** (voir [Crossfeed](#crossfeed)) et **Afficher le niveau de batterie sur l'icône de la zone de notification** (voir [Zone de notification et volet](usage#tray)).
 
+Sur un Mac, l'onglet propose aussi **Contrôler la lecture avec les boutons de l'appareil audio**. Lorsque vous activez cette option, macOS demande l'autorisation Accessibilité. Vous pouvez modifier votre choix dans **Réglages Système > Confidentialité et sécurité > Accessibilité**. Les boutons fonctionnent alors comme les touches multimédias d'un clavier : macOS peut donc ouvrir Musique si aucune application n'est en cours de lecture. Un bouton d'arrêt n'a aucun effet. Cette fonctionnalité n'a pas encore été testée sur un Mac.
+
 ### Réglages des codecs {#developer-codec-settings}
 
 Dans l'onglet **Flux**, sous **Réglages des codecs** :
@@ -837,7 +839,7 @@ Les principales options de `bluecaster-core.exe --cli` (utilisation de base : [M
 | `--fallback` | Si le casque ne propose pas le codec `-c`, se replier sur le meilleur codec qu'il propose, comme l'application, au lieu de s'arrêter avec une erreur |
 | `-m <mode>` | Mode de capture : `loopback` (par défaut), `virtual`, `app`, `bluetooth` (avec `--a2dp-sink`), `pc_link` (voir [Liaison audio entre PC](#pc-audio-link)) |
 | `--audio-device <id>` | Périphérique de rendu pour `-m virtual` |
-| `--app <exe>` | Fichier du programme pour `-m app`, par exemple `spotify.exe` sous Windows ou `firefox` sous Linux. Pas encore disponible sous macOS |
+| `--app <exe>` | Fichier du programme pour `-m app`, par exemple `spotify.exe` sous Windows, `firefox` sous Linux ou `Music` sous macOS |
 | `--headset-mic` | Micro du casque (voir [Source d'entrée](usage#input-source)) : joue le micro du casque dans `--mic-output` ; pendant ce temps, un appareil classique joue en qualité d'appel. Avec `--le-audio`, utilise la configuration LE Audio qui transporte aussi le micro |
 | `--mic-output <nom>` | Le périphérique de sortie dans lequel le micro est joué, par une partie de son nom (p. ex. `"CABLE Input"` ; par défaut : la sortie par défaut de Windows), ou un fichier `.wav` à écrire. Sous Linux, la valeur par défaut est un périphérique d'entrée nommé [BlueCaster Microphone](setup#linux-microphone) |
 | `--voice-codec <cvsd\|msbc\|lc3_swb>` | Avec `--headset-mic`, un appareil classique : le meilleur codec d'appel à utiliser (le suivant de moindre qualité si le casque ne le prend pas en charge ; par défaut : le meilleur pris en charge des deux côtés) |

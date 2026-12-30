@@ -222,7 +222,7 @@ flowchart LR
 
 | 資料夾 | Crate | 工作內容 |
 |:--|:--|:--|
-| `crates/audio` | `audio-capture` | WASAPI 擷取（`wasapi` crate）：系統回送、虛擬裝置、單一應用程式（處理程序回送）、BlueCaster 自有的虛擬音訊線；在 Linux 上則是 PipeWire 擷取（`pipewire` crate）：預設輸出裝置、BlueCaster 自有的輸出裝置、單一應用程式；在 macOS 上則是 Core Audio 擷取（`cpal` crate）：輸出裝置或輸入裝置；應用程式清單、測試音、重新開啟已停止的音源（`supervise`） |
+| `crates/audio` | `audio-capture` | WASAPI 擷取（`wasapi` crate）：系統回送、虛擬裝置、單一應用程式（處理程序回送）、BlueCaster 自有的虛擬音訊線；在 Linux 上則是 PipeWire 擷取（`pipewire` crate）：預設輸出裝置、BlueCaster 自有的輸出裝置、單一應用程式；在 macOS 上則是 Core Audio 擷取（`cpal` crate）：輸出裝置、輸入裝置或單一應用程式；應用程式清單、測試音、重新開啟已停止的音源（`supervise`） |
 | `crates/audio` | `audio-render` | 播放：在輸出裝置上播放耳機麥克風與 A2DP 接收工具的音樂（WASAPI、Core Audio 或 PipeWire）、Linux 上 BlueCaster 自有的麥克風裝置、WAV 檔案、在第二個輸出上播放測試訊號 |
 | `crates/audio` | `audio-devices` | 系統的音訊裝置：裝置清單、預設裝置、輸出音量、各應用程式的音量（音量混音程式，僅限 Windows 與 Linux） |
 | `crates/audio` | `audio-driver-proto` | 應用程式與 BlueCaster 自有虛擬音訊驅動程式之間的訊息 |
@@ -271,7 +271,7 @@ flowchart LR
 | `crates/transport` | `driver-logic` | BlueCaster 自有 USB 驅動程式中不需呼叫 Windows 就能做出的判斷，因此不用驅動程式套件也能測試。只有該驅動程式使用 |
 | `crates/transport` | `driver-info` | 以純資料表示 Windows 中有關 USB 介面卡及其驅動程式的資訊：裝置的 ID 和狀態、驅動程式套件的 INF、Zadig 等工具產生的套件、已安裝的驅動程式。由 `win-sys` 讀取，供 `bt-chips` 和核心使用 |
 | `crates/platform` | `win-sys` | 沒有 Rust 程式庫的 Win32 API：MMCSS、預設音訊裝置（IPolicyConfig）、WLAN API（AFH）、電源通知、Run 機碼、媒體鍵、管道的 DACL、提高權限、WinUSB 驅動程式指派（SetupAPI），以及 Windows 本身的藍牙（其無線電、已配對的裝置與連結金鑰） |
-| `crates/platform` | `mac-sys` | 沒有安全 Rust 程式庫的 macOS API：音訊執行緒的排程、音訊裝置的連接方式與音量、預設裝置、裝置變更通知、共用時鐘、睡眠與喚醒、電源來源、macOS 版本、處理程序的 CPU 時間與執行緒、為處理程序停用 App Nap、Wi-Fi 頻道、選單列中的圖示、強調色、正在錄音的應用程式、應用程式的通知，以及在所有應用程式中都有效的快速鍵。在其他系統上為空 |
+| `crates/platform` | `mac-sys` | 沒有安全 Rust 程式庫的 macOS API：音訊執行緒的排程、音訊裝置的連接方式與音量、預設裝置、裝置變更通知、共用時鐘、睡眠與喚醒、電源來源、macOS 版本、處理程序的 CPU 時間與執行緒、為處理程序停用 App Nap、Wi-Fi 頻道、選單列中的圖示、強調色、正在錄音的應用程式、錄製應用程式或裝置所播放聲音的 tap、應用程式的通知、在所有應用程式中都有效的快速鍵，以及按下媒體鍵。在其他系統上為空 |
 | `crates/platform` | `linux-sys` | 沒有安全 Rust 程式庫的 Linux 服務：提高音訊執行緒的優先順序（透過 D-Bus 使用 RealtimeKit，或直接呼叫 Linux 核心），並透過 D-Bus 處理睡眠與喚醒、與系統配對的裝置、媒體播放器、桌面通知、系統匣圖示和 Wi-Fi 頻率（來自 NetworkManager）。在其他系統上為空 |
 | `crates/platform` | `os-api` | 核心需要作業系統提供的功能：每種角色一個 trait（加密檔案、USB 介面卡、Windows 本身的藍牙、Wi-Fi、電源、系統資訊、處理程序、輸入、名稱）及其資料型別 |
 | `crates/platform` | `os-host` | 實作 `os-api` 的 trait：在 Windows 上使用 `win-sys`，在 macOS 上使用 `mac-sys`，在 Linux 上使用 `linux-sys`、Linux 核心與 D-Bus |
@@ -518,7 +518,10 @@ flowchart TD
 - **來源**：預設輸出裝置的系統回送、所選（虛擬）裝置的回送，或單一應用程式及其子處理程序的處理程序回送（Windows 10 組建 19041 以上）
 - **格式**：提供裝置共用模式的混音格式（通常為 float32）。管線會將這個格式轉換為編碼器所需的格式。
 - **應用程式模式**：等待應用程式啟動，並在應用程式重新啟動後繼續擷取
-- **在 macOS 上**（`src/macos/`）：透過 Core Audio（`cpal` crate）擷取，沒有單一應用程式的音源。擷取輸出裝置需要 macOS 14.6 或更新版本。
+- **在 macOS 上**（`src/macos/`）：透過 Core Audio（`cpal` crate）擷取。擷取輸出裝置或應用程式需要 macOS 14.6 或更新版本。
+  - 應用程式模式透過 Core Audio 的 tap 錄製該應用程式各個處理程序的聲音，並隨處理程序的啟動與結束自動更新。應用程式套件內的輔助程式也屬於該應用程式。
+  - 同時具備輸入的輸出裝置透過 `mac-sys` 的 tap 錄製，因為 `cpal` 會改為錄製麥克風。
+  - 這兩種 tap 都尚未在 Mac 上測試過。
 - **在 Linux 上**（`src/linux/`）：透過 PipeWire（`pipewire` crate）擷取。
   - 應用程式模式會將該應用程式的所有 PipeWire 串流連接到擷取串流。應用程式的聲音仍會在其自己的輸出裝置上播放。
   - 系統回送會錄製預設輸出裝置，預設裝置變更時也會跟著切換。

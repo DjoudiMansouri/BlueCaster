@@ -1802,7 +1802,7 @@ impl Inner {
                         crate::silent_adapter::answered(&id);
                     }
                     let s = self.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                    h.set_media_keys(s.media_keys);
+                    h.set_media_keys(s.media_keys());
                     h.set_afh_policy(self.opts.afh.as_deref().unwrap_or(afh_policy(&s)));
                     self.le_active.store(le_on, Ordering::Release);
                     self.asha_active.store(asha_on, Ordering::Release);
@@ -2305,7 +2305,7 @@ impl Inner {
     /// Whether the headphones' buttons act as media keys (one setting for
     /// every device, issue #86)
     pub fn media_keys(&self) -> bool {
-        self.settings.lock().unwrap_or_else(|e| e.into_inner()).media_keys
+        self.settings.lock().unwrap_or_else(|e| e.into_inner()).media_keys()
     }
 
     pub fn auto_reconnect(&self) -> bool {
@@ -3353,7 +3353,7 @@ impl Service {
     pub fn set_settings(&self, settings: Settings) {
         tracing::debug!(
             "settings applied: media keys {}, volume sync {}, afh {:?}, LE {}, debug mode {}",
-            settings.media_keys,
+            settings.media_keys(),
             settings.volume_sync,
             settings.afh,
             settings.le_audio(),
@@ -3361,7 +3361,7 @@ impl Service {
         );
         apply_dev_overrides(&settings);
         crate::adapter_way::set(&settings.adapter_way, &self.inner.opts.config_dir);
-        let media_keys = settings.media_keys;
+        let media_keys = settings.media_keys();
         let afh = self.inner.opts.afh.clone().unwrap_or_else(|| afh_policy(&settings).to_owned());
         let old = std::mem::replace(&mut *self.inner.settings.lock().unwrap_or_else(|e| e.into_inner()), settings);
         let (new_le, new_asha, sharing_changed, sink_off, le_sink_off) = {
@@ -3374,6 +3374,10 @@ impl Service {
                 old.le_audio_sink() && !s.le_audio_sink(),
             )
         };
+        // The user is at the window now, and expects the question
+        if media_keys && !old.media_keys() && !self.inner.opts.emulated() {
+            session_host::media::ask_for_media_keys();
+        }
         // The A2DP sink tool ends with developer mode or its feature
         if sink_off && self.inner.sink.on() {
             tracing::info!("A2DP sink turned off in the settings: the tool stops");

@@ -559,6 +559,7 @@
   "ui.dev.tools_choose": "도구 선택",
   "ui.dev.feature_own_cable": "출력 소스에 BlueCaster 케이블 표시",
   "ui.dev.feature_own_cable_hint": "BlueCaster 서비스가 필요합니다.",
+  "ui.dev.feature_media_keys_hint": "손쉬운 사용 권한이 필요합니다. 아직 Mac에서 테스트하지 않았습니다.",
   "ui.dev.feature_afh_blend": "Wi-Fi 채널 피하기의 혼합 모드",
   "ui.dev.feature_developer_codecs": "Opus (PipeWire) 코덱",
   "ui.dev.feature_pairing_keys": "페어링 키 표시",
