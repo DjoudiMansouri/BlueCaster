@@ -266,6 +266,9 @@ impl Renderer {
         counters.checksum.store(FNV_OFFSET, Ordering::Relaxed);
         let (s, c) = (stop.clone(), counters.clone());
         let thread = std::thread::Builder::new().name("render-channel".into()).spawn(move || {
+            // As the threads before and after it: it carries audio
+            #[cfg(windows)]
+            let _priority = audio_capture::register_mmcss();
             let mut reader = Reader::new(link.clone());
             let mut checksum = FNV_OFFSET;
             loop {

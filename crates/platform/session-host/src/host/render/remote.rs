@@ -188,10 +188,19 @@ impl AgentVoice {
             buf: vec![0; (rate as usize / 10).max(1)],
             bytes: Vec::new(),
         };
+        let (running, runs) = std::sync::mpsc::sync_channel(1);
         let thread = std::thread::Builder::new()
             .name("voice-agent-render".into())
-            .spawn(move || pump.run())
+            .spawn(move || {
+                // It carries audio: on a busy PC, a thread of normal priority
+                // comes back later than the queue lasts
+                let _priority = audio_capture::register_mmcss();
+                let _ = running.send(());
+                pump.run();
+            })
             .map_err(|e| format!("cannot start the render thread: {e}"))?;
+        // Until then it may be as late as any other: nothing is queued before
+        let _ = runs.recv();
         tracing::info!("voice render: the microphone output runs in the session agent ({rate} Hz)");
         Ok(AgentVoice { shared, producer: Some(producer), endpoint, thread: Some(thread) })
     }
