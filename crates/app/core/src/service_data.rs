@@ -628,6 +628,7 @@ crossing! {
         opus05_bitrate_kbps => Crosses::Yes,
         media_flush_off => Crosses::Yes,
         low_latency_capture => Crosses::Yes,
+        leave_bad_channels => Crosses::Yes,
     }
 }
 
