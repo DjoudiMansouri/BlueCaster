@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -23,11 +24,32 @@ static int bluecaster_fclose(FILE *file) {
 }
 #define fclose bluecaster_fclose
 
+/* For tests: the memory blocks the driver holds */
+static uint32_t bluecaster_blocks;
+
+static void *bluecaster_malloc(size_t size) {
+    void *block = malloc(size);
+    if (block != NULL) bluecaster_blocks++;
+    return block;
+}
+
+static void bluecaster_free(void *block) {
+    if (block != NULL) bluecaster_blocks--;
+    free(block);
+}
+
+uint32_t bluecaster_realtek_blocks(void) {
+    return bluecaster_blocks;
+}
+#define malloc bluecaster_malloc
+#define free   bluecaster_free
+
 /* build.rs writes it to OUT_DIR: BTstack's file with a "RTBTCore" firmware
  * accepted on chips without a security key (patched_realtek) */
 #include "btstack_chipset_realtek_patched.c"
 
 #undef fclose
+#undef malloc
 
 /* The firmware name (no extension, e.g. "rtl8852bu_fw") of entry `index` of
  * btstack_chipset_realtek_get_vendor_product_id's table */

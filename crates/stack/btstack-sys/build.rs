@@ -978,6 +978,21 @@ fn patched_realtek(btstack: &Path) -> PathBuf {
         "if ((realtek_interface == REALTEK_INTERFACE_USB) && (key_id == 0)) {",
         "if (0) { /* BlueCaster: key ID 0, a chip without a security key */",
     );
+    // The list of a patch's pieces, when they are refused
+    let load = "// returns true if successful\nstatic bool load_firmware_and_config(";
+    let free_patches = "/* BlueCaster */\n\
+                        static void bluecaster_free_patches(btstack_linked_list_t *patches) {\n\
+                        \x20   btstack_linked_item_t *patch;\n\
+                        \x20   while ((patch = btstack_linked_list_pop(patches)) != NULL) free(patch);\n\
+                        }\n\n";
+    replace_once(&mut source, FILE, load, &format!("{free_patches}{load}"));
+    for refused in [
+        "        rtb_get_patch_header(&firmware_size, &patch_list, fw_buf, key_id);\n        if (firmware_size == 0) {\n",
+        "        printf(\"Realtek: FW/CONFIG total length larger than allowed %d\\n\", max_patch_size);\n",
+        "        log_debug(\"Failed to allocate %u bytes for patch buffer\", fw_total_len);\n",
+    ] {
+        replace_once(&mut source, FILE, refused, &format!("{refused}        bluecaster_free_patches(&patch_list);\n"));
+    }
     let load = "    btstack_assert(patch_buffer == NULL);\n";
     replace_once(&mut source, FILE, load, &format!("{load}    firmware_size = 0; /* BlueCaster */\n"));
     let path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("btstack_chipset_realtek_patched.c");
