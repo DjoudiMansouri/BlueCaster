@@ -295,12 +295,19 @@ fn two_captures_run_at_once_and_end_with_their_agent() {
     let (m, v) = (Arc::new(Mutex::new(Counted::default())), Arc::new(Mutex::new(Counted::default())));
     let music = music.start(Box::new(CountSink(m.clone()))).unwrap();
     let voice = voice.start(Box::new(CountSink(v.clone()))).unwrap();
-    std::thread::sleep(Duration::from_millis(600));
-    assert!(!music.ended() && !voice.ended());
-    let (mf, vf) = (m.lock().unwrap().frames, v.lock().unwrap().frames);
-    // About 0.6 s of each, in 10 ms blocks of its own rate
-    assert!(mf >= 480 * 40 && mf.is_multiple_of(480), "{mf}");
-    assert!(vf >= 160 * 40 && vf.is_multiple_of(160), "{vf}");
+    // 0.4 s of each, in 10 ms blocks of its own rate
+    let deadline = Instant::now() + WAIT;
+    let (mf, vf) = loop {
+        assert!(!music.ended() && !voice.ended());
+        let (mf, vf) = (m.lock().unwrap().frames, v.lock().unwrap().frames);
+        if mf >= 480 * 40 && vf >= 160 * 40 {
+            break (mf, vf);
+        }
+        assert!(Instant::now() < deadline, "{mf} {vf}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(mf.is_multiple_of(480), "{mf}");
+    assert!(vf.is_multiple_of(160), "{vf}");
     // The agent goes: both end as lost, and a new capture needs a new agent
     hub.tell_agent_to_exit();
     assert_eq!(a.join().unwrap(), 0);
@@ -315,8 +322,12 @@ fn two_captures_run_at_once_and_end_with_their_agent() {
     let b = agent(&name, false);
     let again = host.open_capture(&Source::TestTone, &options(48_000)).unwrap();
     let again = again.start(Box::new(CountSink(Arc::new(Mutex::new(Counted::default()))))).unwrap();
-    std::thread::sleep(Duration::from_millis(200));
-    assert!(again.frames() > 0 && !again.ended());
+    let deadline = Instant::now() + WAIT;
+    while again.frames() == 0 {
+        assert!(!again.ended() && Instant::now() < deadline, "no audio from the new agent");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!again.ended());
     drop(again);
     hub.tell_agent_to_exit();
     assert_eq!(b.join().unwrap(), 0);
