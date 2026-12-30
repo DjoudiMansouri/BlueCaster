@@ -392,6 +392,18 @@ pub fn protect_dir(dir: &Path, sddl: &str) -> io::Result<()> {
     set_dacl(dir, &sd, PROTECTED_DACL_SECURITY_INFORMATION)
 }
 
+/// Creates the folder `dir`, which must not be there yet, for files that
+/// other accounts run but cannot change: SYSTEM, the Administrators and this
+/// process's account have full access, users read and execute. It is made
+/// with these rules, and nothing that has the name already is taken over.
+pub fn create_read_only_dir(dir: &Path) -> io::Result<()> {
+    let own = crate::pipe::current_user_sid()?;
+    let sd = Descriptor::from_sddl(&format!(
+        "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{own})(A;OICI;0x1200a9;;;BU)"
+    ))?;
+    if create_dir_with(dir, &sd)? { Ok(()) } else { Err(io::Error::from(io::ErrorKind::AlreadyExists)) }
+}
+
 /// Creates `dir` with the owner and DACL of `sd`; false: something has that
 /// name already
 fn create_dir_with(dir: &Path, sd: &Descriptor) -> io::Result<bool> {
@@ -631,6 +643,28 @@ mod tests {
         assert!(!dacl_sddl(&aside).unwrap().contains(";;;BU)"));
         assert!(elsewhere.join("theirs").is_file());
         assert_eq!(create_service_dir(&dir).unwrap(), MovedAside::default());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_read_only_folder_is_new_and_users_only_read_there() {
+        let base = temp("read-only");
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.join("setup");
+        create_read_only_dir(&dir).unwrap();
+        std::fs::write(dir.join("setup.exe"), "x").unwrap();
+        for p in [dir.clone(), dir.join("setup.exe")] {
+            let users: Vec<u32> =
+                access(&p).unwrap().aces.unwrap().iter().filter(|a| a.sid == "S-1-5-32-545").map(|a| a.mask).collect();
+            assert_eq!(users, [0x12_00A9], "{}", p.display());
+        }
+        // Whatever is there already is not used
+        std::fs::create_dir(base.join("folder")).unwrap();
+        std::fs::write(base.join("file"), "x").unwrap();
+        junction(&base.join("link"), &dir);
+        for taken in ["setup", "folder", "file", "link"] {
+            assert_eq!(create_read_only_dir(&base.join(taken)).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 
