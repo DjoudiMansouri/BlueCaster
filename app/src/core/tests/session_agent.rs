@@ -507,6 +507,49 @@ fn log_text(config: &std::path::Path) -> String {
     text
 }
 
+/// app.quit as soon as the pipe is there, usually before the core has read
+/// the adapters, from a client that leaves without waiting: the core ends
+#[test]
+#[cfg_attr(not(debug_assertions), ignore = "--test-shell exists in debug builds only")]
+fn a_quit_during_the_start_of_a_headless_core_is_not_lost() {
+    let inst = format!("quitstart-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed));
+    let config = std::env::temp_dir().join(format!("bluecaster-{inst}"));
+    let _ = std::fs::remove_dir_all(&config);
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("settings.json"), r#"{"check_updates_on_startup": false}"#).unwrap();
+    let mut cmd = Command::new(EXE);
+    cmd.args(["--headless", "--test-shell"]).env("BLUECASTER_INSTANCE", &inst).env("BLUECASTER_CONFIG_DIR", &config);
+    let mut core = start(&mut cmd);
+    let sid = win_sys::pipe::current_user_sid().unwrap();
+    let pipe = format!(r"\\.\pipe\bluecaster-{sid}-{inst}");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let deadline = Instant::now() + CORE_WAIT;
+    rt.block_on(async {
+        let mut client = loop {
+            match tokio::net::windows::named_pipe::ClientOptions::new().open(&pipe) {
+                Ok(c) => break c,
+                Err(e) => assert!(Instant::now() < deadline, "the core's pipe: {e}"),
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        let hello = ipc::ClientMessage::Hello { protocol: ipc::PROTOCOL_VERSION, client: "quit-test".into() };
+        ipc::write_frame(&mut client, &hello).await.unwrap();
+        let quit = ipc::ClientMessage::Request { id: 1, call: ipc::Method::AppQuit };
+        ipc::write_frame(&mut client, &quit).await.unwrap();
+        let welcome: serde_json::Value = ipc::read_frame(&mut client).await.unwrap().unwrap();
+        assert_eq!(welcome["type"], "welcome");
+    });
+    let code = loop {
+        if let Some(s) = core.try_wait().unwrap() {
+            break s.code();
+        }
+        assert!(Instant::now() < deadline, "the core did not exit");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(code, Some(0));
+    let _ = std::fs::remove_dir_all(&config);
+}
+
 /// `bluecaster-core.exe --headless` as a UI sees it: a test instance of its
 /// own (BLUECASTER_INSTANCE, a temp settings folder), its child agent with
 /// the test shell; the UI's pipe gives the snapshot, the agent shows the

@@ -9,7 +9,12 @@
 //! every state change; requests run concurrently and their responses go out
 //! through the same writer. A client that falls behind on events gets a new
 //! snapshot instead (it sees the revision gap).
+//!
+//! The server runs before the core has started (crate::running::Starting):
+//! Welcome goes out at once, the Snapshot and everything after it once the
+//! core is ready.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,6 +26,7 @@ use ipc::{
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{broadcast, mpsc};
 
+use crate::running::Starting;
 use crate::state::CoreState;
 
 /// The pipes or the socket
@@ -49,7 +55,7 @@ fn ui_version_reject(name: &str, own: &str) -> Option<&'static str> {
 /// Serves the client on `pipe` until it leaves; `identify` in service mode
 /// only
 async fn session<S: AsyncRead + AsyncWrite + Unpin>(
-    state: Arc<CoreState>,
+    state: Starting,
     mut pipe: S,
     identify: Option<Identify<S>>,
 ) -> Result<(), ipc::FrameError> {
@@ -116,10 +122,17 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
         },
     )
     .await?;
+    // What the client asks while the core starts is kept, also when the
+    // client leaves meanwhile (--quit waits a few seconds only)
+    let mut early = VecDeque::new();
+    let Some(state) = while_starting(&state, &mut frames, &mut early).await else { return Ok(()) };
     // Subscribe before the snapshot so no change falls in between
     let mut events = state.subscribe();
     let (rev, snap) = state.snapshot();
-    write_frame(&mut wr, &ServerMessage::Snapshot { rev, state: Box::new(snap) }).await?;
+    let sent = write_frame(&mut wr, &ServerMessage::Snapshot { rev, state: Box::new(snap) }).await;
+    if early.is_empty() {
+        sent?;
+    }
 
     // Responses come from request tasks through this channel
     let (resp_tx, mut resp_rx) = mpsc::channel::<ServerMessage>(32);
@@ -138,7 +151,7 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
     let gatt = crate::gatt::Sessions::new(state.clone(), client.clone(), gatt_tx);
     let result = loop {
         tokio::select! {
-            msg = frames.read::<serde_json::Value>() => {
+            msg = next_message(&mut early, &mut frames) => {
                 // The request's method, for the log
                 let mut method = String::new();
                 let msg = match msg.map(|m| m.map(|v| parse(&client, v))) {
@@ -218,10 +231,12 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                     Err(e) => break Err(e),
                 }
             }
-            Some(resp) = resp_rx.recv() => {
+            // The rest once the kept requests are taken: writing to a client
+            // that left ends the session
+            Some(resp) = resp_rx.recv(), if early.is_empty() => {
                 if let Err(e) = write_frame(&mut wr, &resp).await { break Err(e); }
             }
-            ev = events.recv() => {
+            ev = events.recv(), if early.is_empty() => {
                 match ev {
                     Ok((rev, event)) => {
                         let wanted = match &*event {
@@ -244,15 +259,15 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                     Err(broadcast::error::RecvError::Closed) => break Ok(()),
                 }
             }
-            Some(q) = rfcomm_rx.recv() => {
+            Some(q) = rfcomm_rx.recv(), if early.is_empty() => {
                 if let Err(e) = write_frame(&mut wr, &q.msg).await { break Err(e); }
                 rfcomm.written(&q);
             }
-            Some(q) = gatt_rx.recv() => {
+            Some(q) = gatt_rx.recv(), if early.is_empty() => {
                 if let Err(e) = write_frame(&mut wr, &q.msg).await { break Err(e); }
                 gatt.written(&q);
             }
-            Some(line) = log_rx.recv() => {
+            Some(line) = log_rx.recv(), if early.is_empty() => {
                 let event = Event::Log(line);
                 let m = EventMessage::new(state.rev(), &event);
                 if let Err(e) = write_frame(&mut wr, &m).await { break Err(e); }
@@ -272,6 +287,42 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
         }
     }
     result
+}
+
+/// How many requests of one client are kept while the core starts; more stay
+/// in the pipe
+const EARLY_REQUESTS: usize = 16;
+
+/// Waits for the core to start and keeps what the client sends meanwhile in
+/// `early`. None: the core ended, or the client left without a request.
+async fn while_starting<R: AsyncRead + Unpin>(
+    state: &Starting,
+    frames: &mut FrameReader<R>,
+    early: &mut VecDeque<serde_json::Value>,
+) -> Option<Arc<CoreState>> {
+    let mut ready = std::pin::pin!(state.ready());
+    loop {
+        tokio::select! {
+            biased;
+            state = &mut ready => return state,
+            m = frames.read(), if early.len() < EARLY_REQUESTS => match m {
+                Ok(Some(m)) => early.push_back(m),
+                Ok(None) | Err(_) if early.is_empty() => return None,
+                Ok(None) | Err(_) => return ready.await,
+            },
+        }
+    }
+}
+
+/// The client's next message, those kept in `early` first
+async fn next_message<R: AsyncRead + Unpin>(
+    early: &mut VecDeque<serde_json::Value>,
+    frames: &mut FrameReader<R>,
+) -> Result<Option<serde_json::Value>, ipc::FrameError> {
+    match early.pop_front() {
+        Some(m) => Ok(Some(m)),
+        None => frames.read().await,
+    }
 }
 
 /// The clients connected now, by their hello's name ("bluecaster-ui/2.0.2",
@@ -386,6 +437,10 @@ mod tests {
     }
 
     fn state(name: &str) -> (Arc<CoreState>, std::path::PathBuf) {
+        state_with(name, Box::new(|| {}))
+    }
+
+    fn state_with(name: &str, quit: Box<dyn Fn() + Send + Sync>) -> (Arc<CoreState>, std::path::PathBuf) {
         crate::os::install();
         let dir = std::env::temp_dir().join(format!("bluecaster-server-{name}-{}", std::process::id()));
         let (tx, _rx) = std::sync::mpsc::channel();
@@ -397,7 +452,7 @@ mod tests {
             usb: Default::default(),
         };
         let service = Arc::new(bluecaster_core::Service::new(options, tx));
-        (CoreState::new(service, Box::new(|_| {}), Box::new(|| {}), Box::new(|_| {})), dir)
+        (CoreState::new(service, Box::new(|_| {}), quit, Box::new(|_| {})), dir)
     }
 
     /// An event that goes out while a request is still arriving (a large one
@@ -410,7 +465,7 @@ mod tests {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
         let talk = async {
             let (client, server) = tokio::io::duplex(1 << 20);
-            tokio::spawn(session(state.clone(), server, None));
+            tokio::spawn(session(state.clone().into(), server, None));
             let (mut rd, mut wr) = tokio::io::split(client);
             let hello = ClientMessage::Hello { protocol: PROTOCOL_VERSION, client: "test".into() };
             write_frame(&mut wr, &hello).await.unwrap();
@@ -436,5 +491,95 @@ mod tests {
         rt.block_on(async { tokio::time::timeout(Duration::from_secs(20), talk).await.expect("an answer") });
         rt.shutdown_background();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A client that connects while the core is still starting (it reads the
+    /// adapters) is welcomed at once; its snapshot and the answer to its
+    /// request come when the core is ready, and nothing before
+    #[test]
+    fn a_client_is_welcomed_before_the_core_is_ready() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let talk = async {
+            let (start, starting) = Starting::new();
+            let (client, server) = tokio::io::duplex(1 << 20);
+            tokio::spawn(session(starting, server, None));
+            let (rd, mut wr) = tokio::io::split(client);
+            let mut frames = FrameReader::new(rd);
+            let hello = ClientMessage::Hello { protocol: PROTOCOL_VERSION, client: "test".into() };
+            write_frame(&mut wr, &hello).await.unwrap();
+            write_frame(&mut wr, &ClientMessage::Request { id: 1, call: Method::StateSnapshot }).await.unwrap();
+            let m: serde_json::Value = frames.read().await.unwrap().unwrap();
+            assert_eq!(m["type"], "welcome");
+            let early = tokio::time::timeout(Duration::from_millis(300), frames.read::<serde_json::Value>()).await;
+            assert!(early.is_err(), "{early:?}");
+            let (state, dir) = tokio::task::spawn_blocking(|| state("starting")).await.unwrap();
+            start.done(&state);
+            let m: serde_json::Value = frames.read().await.unwrap().unwrap();
+            assert_eq!(m["type"], "snapshot");
+            let answer = loop {
+                let m: serde_json::Value = frames.read().await.unwrap().unwrap();
+                if m["type"] == "response" {
+                    break m;
+                }
+            };
+            assert_eq!((&answer["id"], &answer["error"]), (&1.into(), &serde_json::Value::Null));
+            dir
+        };
+        let dir = rt.block_on(async { tokio::time::timeout(Duration::from_secs(60), talk).await.expect("an answer") });
+        rt.shutdown_background();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A client that asks while the core starts and does not wait for the
+    /// answer (`--quit` gives up after seconds) still gets what it asked for
+    #[test]
+    fn a_request_during_the_start_outlives_its_client() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let (start, starting) = Starting::new();
+        rt.block_on(async {
+            let (mut client, server) = tokio::io::duplex(1 << 20);
+            let served = tokio::spawn(session(starting, server, None));
+            let hello = ClientMessage::Hello { protocol: PROTOCOL_VERSION, client: "test".into() };
+            write_frame(&mut client, &hello).await.unwrap();
+            // More than one, so that none hides behind the first
+            for id in 1..=2 {
+                write_frame(&mut client, &ClientMessage::Request { id, call: Method::HidStatus }).await.unwrap();
+            }
+            write_frame(&mut client, &ClientMessage::Request { id: 3, call: Method::AppQuit }).await.unwrap();
+            let m: serde_json::Value = read_frame(&mut client).await.unwrap().unwrap();
+            assert_eq!(m["type"], "welcome");
+            drop(client);
+            let (quit_tx, quit) = std::sync::mpsc::channel();
+            let (state, dir) =
+                tokio::task::spawn_blocking(move || state_with("early", Box::new(move || quit_tx.send(()).unwrap())))
+                    .await
+                    .unwrap();
+            assert!(quit.try_recv().is_err());
+            start.done(&state);
+            tokio::task::spawn_blocking(move || quit.recv_timeout(Duration::from_secs(20)).expect("the core quits"))
+                .await
+                .unwrap();
+            let _ = served.await.unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+        rt.shutdown_background();
+    }
+
+    /// A core that ends while it starts closes the connection of its clients
+    #[test]
+    fn a_core_that_never_gets_ready_closes_its_connections() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let (start, starting) = Starting::new();
+            let (mut client, server) = tokio::io::duplex(1 << 16);
+            let served = tokio::spawn(session(starting, server, None));
+            let hello = ClientMessage::Hello { protocol: PROTOCOL_VERSION, client: "test".into() };
+            write_frame(&mut client, &hello).await.unwrap();
+            let m: serde_json::Value = read_frame(&mut client).await.unwrap().unwrap();
+            assert_eq!(m["type"], "welcome");
+            drop(start);
+            assert!(read_frame::<_, serde_json::Value>(&mut client).await.unwrap().is_none());
+            served.await.unwrap().unwrap();
+        });
     }
 }
