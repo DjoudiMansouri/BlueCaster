@@ -973,6 +973,7 @@ dependencies = [
  "os-api",
  "os-host",
  "pipeline",
+ "proptest",
  "rtrb",
  "semver",
  "serde",
@@ -1247,6 +1248,7 @@ dependencies = [
  "bt-hci",
  "driver-info",
  "lzma-rust2",
+ "proptest",
  "ruzstd",
  "serde_json",
  "tracing",
@@ -1262,6 +1264,7 @@ dependencies = [
  "hid-types",
  "le-audio",
  "media-queue",
+ "proptest",
  "tracing",
 ]
 
@@ -1280,6 +1283,7 @@ dependencies = [
 name = "bt-hci"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
+ "proptest",
  "tracing",
 ]
 
@@ -1340,6 +1344,7 @@ dependencies = [
  "hid-types",
  "le-audio",
  "media-queue",
+ "proptest",
  "rtrb",
  "test-signal",
  "tracing",
@@ -1352,6 +1357,7 @@ version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "bt-api",
  "os-api",
+ "proptest",
  "tracing",
  "win-sys",
 ]
@@ -1774,6 +1780,7 @@ dependencies = [
  "codec-opus",
  "codec-sbc",
  "codec-ssc",
+ "proptest",
  "tracing",
 ]
 
@@ -2623,6 +2630,7 @@ name = "driver-info"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "driver-proto",
+ "proptest",
 ]
 
 [[package]]
@@ -2630,11 +2638,15 @@ name = "driver-logic"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "driver-proto",
+ "proptest",
 ]
 
 [[package]]
 name = "driver-proto"
 version = "3.2.0-beta.1.alpha.2"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "dsp"
@@ -4732,6 +4744,9 @@ dependencies = [
 [[package]]
 name = "hci-open-proto"
 version = "3.2.0-beta.1.alpha.2"
+dependencies = [
+ "proptest",
+]
 
 [[package]]
 name = "hci-socket-sys"
@@ -4750,6 +4765,7 @@ dependencies = [
  "driver-proto",
  "hci-open-proto",
  "nusb",
+ "proptest",
  "rustix",
  "tracing",
  "win-sys",
@@ -5275,6 +5291,7 @@ version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "hid-input",
  "hid-types",
+ "proptest",
  "tokio",
  "tracing",
  "win-sys",
@@ -5326,6 +5343,7 @@ dependencies = [
 name = "ipc"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
+ "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -9052,6 +9070,7 @@ name = "service-trust"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "ipc",
+ "proptest",
  "win-sys",
 ]
 
