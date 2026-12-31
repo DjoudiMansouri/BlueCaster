@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
-    FILE_NAME_NORMALIZED, GETFINALPATHNAMEBYHANDLE_FLAGS, GetFinalPathNameByHandleW, VOLUME_NAME_GUID,
+    BY_HANDLE_FILE_INFORMATION, FILE_NAME_NORMALIZED, GETFINALPATHNAMEBYHANDLE_FLAGS, GetFileInformationByHandle,
+    GetFinalPathNameByHandleW, VOLUME_NAME_GUID,
 };
 
 /// The path of what `file` has open, with every link in it followed
@@ -24,8 +25,8 @@ pub fn final_path(file: &File) -> io::Result<PathBuf> {
 
 /// Opens the plain file `path`, which has to be there, for writing, and
 /// keeps it and the folders above it in their places while it is open. A
-/// link anywhere in `path` is an error: the file would not be the one that
-/// was meant.
+/// link anywhere in `path` is an error, and so is a file that has another
+/// name too: the file would not be the one that was meant.
 pub fn open_in_place(path: &Path) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_SHARE_READ_WRITE: u32 = 0x1 | 0x2;
@@ -40,7 +41,18 @@ pub fn open_in_place(path: &Path) -> io::Result<File> {
     if !meta.is_file() || plain(&final_path(&file)?) != plain(&std::path::absolute(path)?) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "there is a link in the path"));
     }
+    if names(&file)? != 1 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "the file has another name too"));
+    }
     Ok(file)
+}
+
+/// How many names (hard links) the open file has
+fn names(file: &File) -> io::Result<u32> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: an open handle and a structure that is written
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }?;
+    Ok(info.nNumberOfLinks)
 }
 
 fn path_of(file: &File, form: GETFINALPATHNAMEBYHANDLE_FLAGS) -> io::Result<PathBuf> {
@@ -104,6 +116,13 @@ mod tests {
         assert!(std::fs::remove_file(real.join("file")).is_err());
         assert!(std::fs::rename(&real, dir.join("moved")).is_err());
         drop(file);
+        // Under two names, by either; under one again
+        std::fs::hard_link(real.join("file"), real.join("again")).unwrap();
+        for name in ["file", "again"] {
+            assert_eq!(open_in_place(&real.join(name)).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        }
+        std::fs::remove_file(real.join("again")).unwrap();
+        assert!(open_in_place(&real.join("file")).is_ok());
         let folder = File::options().write(true).read(true).custom_flags(0x0220_0000).open(&link).unwrap();
         assert!(make_link(&folder, std::path::Path::new(real.to_str().unwrap().trim_start_matches(r"\\?\"))));
         drop(folder);
