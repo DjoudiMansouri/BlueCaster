@@ -74,7 +74,8 @@ impl PriorityBoost {
     /// Raises the priority as far as Windows allows, or puts the original
     /// class back (None). An original class as high as asked for stays.
     pub fn set(&mut self, boost: Option<Boost>) -> std::io::Result<()> {
-        if boost == self.boost() {
+        let again = boost == self.boost();
+        if again {
             // Only the playback policy is monitored. Respect higher classes
             // and keep the original class across external demotions.
             if boost != Some(Boost::AboveNormal) || rank(current_class()) >= rank(ABOVE_NORMAL_PRIORITY_CLASS) {
@@ -112,7 +113,10 @@ impl PriorityBoost {
             }
         }
         self.0 = boost.map(|boost| (boost, original));
-        tracing::info!("core: priority boost {boost:?}, process priority {}", priority_class());
+        // Asked again every few seconds where Windows keeps refusing it
+        if raised || !again {
+            tracing::info!("core: priority boost {boost:?}, process priority {}", priority_class());
+        }
         Ok(())
     }
 }
