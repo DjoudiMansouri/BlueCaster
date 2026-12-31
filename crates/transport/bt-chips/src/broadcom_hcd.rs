@@ -15,8 +15,9 @@
 //! 4. 300 ms, in which the chip starts the patch. HCI init's Reset follows.
 //!
 //! As in crate::broadcom, a failure before 2. leaves the ROM running, and one
-//! after it needs a power cycle. No mark is kept: the user chose the file,
-//! and removing it ends its use.
+//! after it needs a power cycle. A file with a cut end is not used at all
+//! (BTstack sends what there is): its launch command is the last one. No mark
+//! is kept: the user chose the file, and removing it ends its use.
 
 use std::path::{Path, PathBuf};
 
@@ -34,6 +35,8 @@ const VENDOR_GROUP: u16 = 0xFC00;
 /// Broadcom, and Infineon and Cypress, which sold its chips later
 const MANUFACTURERS: [u16; 3] = [0x000F, 0x0009, 0x0131];
 
+const CUT_SHORT: &str = "a command is cut short";
+
 const ANSWER_TIMEOUT_MS: u32 = 2000;
 const DOWNLOAD_MODE_WAIT_MS: u32 = 100;
 const LAUNCH_WAIT_MS: u32 = 300;
@@ -41,6 +44,11 @@ const LAUNCH_WAIT_MS: u32 = 300;
 /// The .hcd of the firmware folder for one of these adapters: files are named
 /// <chip>-<vid>-<pid>.hcd; one named for a present adapter first, else a lone
 /// .hcd is taken as meant for it
+///
+/// `dir` must be one that only administrators can write when BlueCaster runs as
+/// a service: nothing says which .hcd is good (there is no list of known ones),
+/// and what it holds runs in the adapter. Never look for one in a folder that a
+/// standard user can write.
 pub fn find(dir: &Path, adapters: &[(u16, u16)]) -> Option<PathBuf> {
     let files: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
@@ -69,19 +77,30 @@ pub fn parse(data: &[u8]) -> Result<Vec<Vec<u8>>, &'static str> {
     let mut commands = Vec::new();
     let mut rest = data;
     while !rest.is_empty() {
-        let [lo, hi, len, ..] = *rest else { return Err("a command is cut short") };
+        let [lo, hi, len, ..] = *rest else { return Err(CUT_SHORT) };
         let opcode = u16::from_le_bytes([lo, hi]);
         if opcode < VENDOR_GROUP {
             return Err("not a PatchRAM file");
         }
         let end = 3 + usize::from(len);
-        let command = rest.get(..end).ok_or("a command is cut short")?;
+        let command = rest.get(..end).ok_or(CUT_SHORT)?;
         if opcode != OP_DOWNLOAD_MODE {
             commands.push(command.to_vec());
         }
         rest = &rest[end..];
     }
     if commands.is_empty() { Err("no data") } else { Ok(commands) }
+}
+
+/// How many commands are whole before the end of `data`
+fn whole_commands(data: &[u8]) -> usize {
+    let mut rest = data;
+    let mut n = 0;
+    while let Some(next) = rest.get(2).and_then(|len| rest.get(3 + usize::from(*len)..)) {
+        rest = next;
+        n += 1;
+    }
+    n
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,11 +189,20 @@ impl ChipLoader for Loader {
 
     fn start(&mut self) -> Vec<Action> {
         let file = file_name(&self.path);
-        let read = std::fs::read(&self.path).map_err(|_| "it could not be read");
-        match read.and_then(|data| parse(&data)) {
+        let read = std::fs::read(&self.path);
+        let data = read.as_deref().unwrap_or_default();
+        match read.as_ref().map_err(|_| "it could not be read").and_then(|data| parse(data)) {
             Ok(commands) => self.commands = commands,
             Err(why) => {
                 driver_files::note_rejected(Rejected { file: file.clone(), folder: true, why: why.into() });
+                if why == CUT_SHORT {
+                    tracing::warn!(
+                        target: LOG_TARGET,
+                        "broadcom: the .hcd file is incomplete ({} whole commands, then a part of one) and is not used; the adapter runs its ROM",
+                        whole_commands(data)
+                    );
+                    return self.finish(Ok(Outcome::Rom));
+                }
                 return self.fail(LoadError::BadFile { file, why });
             }
         }
@@ -328,6 +356,7 @@ pub(crate) mod tests {
     fn a_file_that_is_none_leaves_the_rom_running() {
         let mut short = sample();
         short.pop();
+        assert_eq!((whole_commands(&short), whole_commands(&sample()), whole_commands(&[0x4C])), (3, 4, 0));
         let reset = hci_command(OP_RESET, &[]);
         let cases: [(&[u8], &str); 5] = [
             (&short, "a command is cut short"),
