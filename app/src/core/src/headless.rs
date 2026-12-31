@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use session_host::shell::{BalloonModel, ToCore, TrayModel, UiPage};
 
+use crate::running::Starting;
 use crate::state::{BalloonRequest, CoreState, TrayView};
 use crate::tray_menu::{TrayCore, first_view, tray_action, tray_model};
 
@@ -285,9 +286,11 @@ pub(crate) fn run_with(args: &[String], running: Option<Running>) -> i32 {
         tracing::error!("headless: {} is a test switch of debug builds", crate::agent::TEST_SHELL_ARG);
         return 2;
     }
-    if std::env::var_os(crate::agent::TEST_SESSIONS_VAR).is_some() && !crate::agent::TEST_SWITCHES {
-        tracing::error!("headless: {} is a test switch of debug builds", crate::agent::TEST_SESSIONS_VAR);
-        return 2;
+    for var in [crate::agent::TEST_SESSIONS_VAR, crate::agent::TEST_START_DELAY_VAR] {
+        if std::env::var_os(var).is_some() && !crate::agent::TEST_SWITCHES {
+            tracing::error!("headless: {var} is a test switch of debug builds");
+            return 2;
+        }
     }
     crate::resident::run_at_full_speed();
     let _instance = match win_sys::single_instance::SingleInstance::acquire(&ipc::core_mutex_name()) {
@@ -318,6 +321,41 @@ pub(crate) fn run_with(args: &[String], running: Option<Running>) -> i32 {
     }
     tracing::info!("headless: the tray is the session agent's");
 
+    // Before the adapters are read: a client finds the core at once
+    static IPC_FAILED: OnceLock<()> = OnceLock::new();
+    let (start, starting) = Starting::new();
+    crate::running::spawn_ipc(starting, move |state| async move {
+        if watches_v1 {
+            tokio::spawn(crate::resident::watch_v1(state.clone()));
+        }
+        if !holds_old_core_mutex {
+            tokio::spawn(crate::resident::hold_old_core_mutex());
+        }
+        let quit = state.clone();
+        // Service mode: one pipe for every user, and the request rules
+        // (crate::rules)
+        let served = if bluecaster_core::paths::service_mode() {
+            crate::server::serve_service(state, ipc::service_pipe_name()).await
+        } else {
+            let (name, old_name) = match win_sys::pipe::current_user_sid() {
+                Ok(sid) => (ipc::pipe_name(&sid), ipc::old_pipe_name(&sid)),
+                Err(e) => {
+                    tracing::error!("cannot read the user SID: {e}");
+                    return;
+                }
+            };
+            crate::server::serve(state, name, old_name).await
+        };
+        if let Err(e) = served {
+            tracing::error!("IPC server: {e}");
+            let _ = IPC_FAILED.set(());
+            // As for Exit, once there is a core to end
+            if let Some(state) = quit.ready().await {
+                state.quit();
+            }
+        }
+    });
+
     let (tx, rx) = mpsc::channel();
     let config_dir = bluecaster_core::paths::config_dir();
     if let Some(note) = bluecaster_core::paths::take_folder_note() {
@@ -328,6 +366,11 @@ pub(crate) fn run_with(args: &[String], running: Option<Running>) -> i32 {
     let service_mode = bluecaster_core::paths::service_mode();
     if service_mode && let Err(e) = bluecaster_core::service_data::note_pending(&config_dir) {
         tracing::warn!("migration: the folder's files were not recorded ({})", e.kind());
+    }
+    if crate::agent::TEST_SWITCHES
+        && let Some(ms) = std::env::var(crate::agent::TEST_START_DELAY_VAR).ok().and_then(|v| v.parse().ok())
+    {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
     }
     let service = crate::running::service(config_dir, tx);
     // Keyboards and mice: through the input helper (as SYSTEM on every
@@ -383,35 +426,7 @@ pub(crate) fn run_with(args: &[String], running: Option<Running>) -> i32 {
     if !service_mode {
         state.resume_last_session();
     }
-    static IPC_FAILED: OnceLock<()> = OnceLock::new();
-    crate::running::spawn_ipc(state.clone(), move |state| async move {
-        if watches_v1 {
-            tokio::spawn(crate::resident::watch_v1(state.clone()));
-        }
-        if !holds_old_core_mutex {
-            tokio::spawn(crate::resident::hold_old_core_mutex());
-        }
-        let quit = state.clone();
-        // Service mode: one pipe for every user, and the request rules
-        // (crate::rules)
-        let served = if bluecaster_core::paths::service_mode() {
-            crate::server::serve_service(state, ipc::service_pipe_name()).await
-        } else {
-            let (name, old_name) = match win_sys::pipe::current_user_sid() {
-                Ok(sid) => (ipc::pipe_name(&sid), ipc::old_pipe_name(&sid)),
-                Err(e) => {
-                    tracing::error!("cannot read the user SID: {e}");
-                    return;
-                }
-            };
-            crate::server::serve(state, name, old_name).await
-        };
-        if let Err(e) = served {
-            tracing::error!("IPC server: {e}");
-            let _ = IPC_FAILED.set(());
-            quit.quit();
-        }
-    });
+    start.done(&state);
     // Not in service mode: the window looks for updates of the app, and the
     // set-up tool updates the service. The check also saves the settings
     // (its date) from the copy in memory, which at this point may still be
