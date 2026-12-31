@@ -182,10 +182,12 @@ pub const CONNECT_ATTEMPTS: u32 = 3;
 
 /// A long unanswered page has already used up a full connection wait.
 /// A lost link or a simultaneous incoming page can still recover quickly.
-fn retry_transient(failure: ConnectFailure, attempt: u32, elapsed: Duration) -> bool {
+/// `unanswered`: the time spent on attempts without an answer. Pairing again
+/// and waiting for the device's own link do not count.
+fn retry_transient(failure: ConnectFailure, attempt: u32, unanswered: Duration) -> bool {
     attempt < CONNECT_ATTEMPTS
         && match failure {
-            ConnectFailure::NoAnswer => elapsed < CONNECT_TIMEOUT,
+            ConnectFailure::NoAnswer => unanswered < CONNECT_TIMEOUT,
             ConnectFailure::LinkLost | ConnectFailure::Crossed => true,
             _ => false,
         }
@@ -1631,11 +1633,12 @@ impl BtHost {
         // The key that just failed is one an LE pairing derived
         let mut failed_key_from_le = false;
         let mut attempt = 1;
-        let started = Instant::now();
+        let mut unanswered = Duration::ZERO;
         loop {
             if cancelled() {
                 return Err(ConnectFailure::Cancelled);
             }
+            let started = Instant::now();
             // A link already up: the one a codec switch kept, which the
             // device may still be closing
             let reused = self.shared.lock().acl_link_to(&addr).is_some();
@@ -1804,11 +1807,13 @@ impl BtHost {
                 );
                 continue;
             }
-            let elapsed = started.elapsed();
-            if !retry_transient(err, attempt, elapsed) {
+            if err == ConnectFailure::NoAnswer {
+                unanswered += started.elapsed();
+            }
+            if !retry_transient(err, attempt, unanswered) {
                 tracing::debug!(
-                    "connect: stopping after {attempt} attempt(s) and {} ms ({err:?})",
-                    elapsed.as_millis()
+                    "connect: stopping after {attempt} attempt(s), {} ms without an answer ({err:?})",
+                    unanswered.as_millis()
                 );
                 return Err(err);
             }
