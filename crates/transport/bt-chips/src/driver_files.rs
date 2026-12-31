@@ -10,7 +10,6 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::inf::{self, Inf};
@@ -44,17 +43,38 @@ pub(crate) fn try_read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     read_with(path, READ.get().copied())
 }
 
+/// Files that something was said about in the log: once each, as the screens
+/// ask often
+struct Told(Mutex<Vec<PathBuf>>);
+
+impl Told {
+    const fn new() -> Told {
+        Told(Mutex::new(Vec::new()))
+    }
+
+    /// The first time for `path`: how many files it is about by now
+    fn first(&self, path: &Path) -> Option<usize> {
+        let mut told = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if told.iter().any(|p| p == path) {
+            return None;
+        }
+        told.push(path.to_path_buf());
+        Some(told.len())
+    }
+}
+
 fn read_with(path: &Path, read: Option<Read>) -> io::Result<Option<Vec<u8>>> {
     let Some(read) = read else { return std::fs::read(path).map(Some) };
-    // Said once until it works again: the screens ask often
-    static FAILED: AtomicBool = AtomicBool::new(false);
+    static FAILED: Told = Told::new();
     let data = match read(path) {
         Ok(data) => data,
         Err(e) => {
-            if e.kind() != io::ErrorKind::NotFound && !FAILED.swap(true, Ordering::Relaxed) {
+            if e.kind() != io::ErrorKind::NotFound
+                && let Some(so_far) = FAILED.first(path)
+            {
                 tracing::warn!(
                     target: LOG_TARGET,
-                    "driver files: whether one is to be used cannot be checked now ({}, {:?})",
+                    "driver files: whether one is to be used cannot be checked now ({}, {:?}; {so_far} so far)",
                     e.kind(),
                     e.raw_os_error()
                 );
@@ -62,17 +82,12 @@ fn read_with(path: &Path, read: Option<Read>) -> io::Result<Option<Vec<u8>>> {
             return Err(e);
         }
     };
-    FAILED.store(false, Ordering::Relaxed);
     if data.is_none() && path.is_file() {
-        // Said once per file: the screens ask often
-        static SKIPPED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-        let mut skipped = SKIPPED.lock().unwrap_or_else(|e| e.into_inner());
-        if !skipped.iter().any(|p| p == path) {
-            skipped.push(path.to_path_buf());
+        static SKIPPED: Told = Told::new();
+        if let Some(so_far) = SKIPPED.first(path) {
             tracing::warn!(
                 target: LOG_TARGET,
-                "driver files: one not used, as no signed driver package lists its content ({} so far)",
-                skipped.len()
+                "driver files: one not used, as no signed driver package lists its content ({so_far} so far)"
             );
         }
     }
@@ -426,6 +441,42 @@ mod tests {
         std::fs::write(&good, b"changed after the check").unwrap();
         assert_eq!(std::fs::read(&copy).unwrap(), b"signed");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The screens ask for every file every few seconds
+    #[test]
+    fn a_file_that_cannot_be_checked_is_said_once() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tracing::span;
+        struct Count(Arc<AtomicUsize>);
+        impl tracing::Subscriber for Count {
+            fn enabled(&self, m: &tracing::Metadata<'_>) -> bool {
+                *m.level() <= tracing::Level::WARN
+            }
+            fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+                span::Id::from_u64(1)
+            }
+            fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+            fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+            fn event(&self, _: &tracing::Event<'_>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+            fn enter(&self, _: &span::Id) {}
+            fn exit(&self, _: &span::Id) {}
+        }
+        let said = Arc::new(AtomicUsize::new(0));
+        let check: Read =
+            |p| if p.ends_with("bad.dat") { Err(io::Error::other("no answer")) } else { Ok(Some(vec![1])) };
+        let base = std::env::temp_dir().join(format!("bc-driver-said-{}", std::process::id()));
+        tracing::subscriber::with_default(Count(said.clone()), || {
+            for _ in 0..100 {
+                // Another file that is fine does not start it again
+                assert!(read_with(&base.join("bad.dat"), Some(check)).is_err());
+                assert!(read_with(&base.join("good.dat"), Some(check)).is_ok());
+            }
+        });
+        assert_eq!(said.load(Ordering::Relaxed), 1);
     }
 
     #[test]
