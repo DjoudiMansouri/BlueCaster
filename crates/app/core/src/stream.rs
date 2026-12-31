@@ -2613,6 +2613,7 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
     host.set_restore_volume(restore);
 
     // ---- connect ----
+    let connect_start = Instant::now();
     inner.notify(StreamState::Connecting, Msg::new("status.connecting_device"));
     let connect = |h: &dyn Host| {
         let t = Instant::now();
@@ -2650,6 +2651,7 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
         Err(_) if stopped() => return inner.notify(StreamState::Idle, Msg::new("status.ready")),
         Err(f) => return inner.notify(StreamState::Error, rom_or(&*host, connect_error(Some(f)))),
     };
+    let caps_ready = Instant::now();
     // However the session ends, the next one starts on a new stack
     let _streamed = StreamedMark(inner, req.device);
     let connect_again = || {
@@ -3344,6 +3346,7 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
         };
     }
 
+    let stream_ready = Instant::now();
     tracing::debug!("stream: started {} ms after the request", session_start.elapsed().as_millis());
     // Asked for though not listed: taken as listed from now on (Home's list,
     // Auto) once it has played for a while, not on START
@@ -3390,6 +3393,16 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
         return inner.notify(StreamState::Error, Msg::new("error.audio_capture_start"));
     };
     active.update_status(&mut info.source);
+    let ready = Instant::now();
+    tracing::info!(
+        "A2DP startup (ms): stack {}, connect and capabilities {}, setup to START {}, pipeline and source {}, total {}, waiting for source {}",
+        (connect_start - session_start).as_millis(),
+        (caps_ready - connect_start).as_millis(),
+        (stream_ready - caps_ready).as_millis(),
+        (ready - stream_ready).as_millis(),
+        (ready - session_start).as_millis(),
+        info.source.waiting
+    );
     inner.notify(StreamState::Streaming, fallback_text.clone().unwrap_or_else(|| Msg::new("status.connected")));
     inner.stream_info(info.clone());
 
