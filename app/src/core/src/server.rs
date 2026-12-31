@@ -210,7 +210,9 @@ async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                         let client = client.clone();
                         let ticket = caller.as_ref().and_then(|c| c.ticket());
                         tokio::spawn(async move {
-                            tracing::trace!("IPC: {client} #{id} {call:?}");
+                            // The name only: the arguments hold codes, keys
+                            // and addresses, and any client can read the log
+                            tracing::trace!("IPC: {client} #{id} {method}");
                             let started = std::time::Instant::now();
                             let r = state.handle(call).await;
                             // The elevated helper's call: its result goes to
