@@ -5144,7 +5144,11 @@ mod tests {
         }
         let output = |id: &str| SourceRequest::OutputDevice { id: id.into(), name: "Out".into(), auto_switch: false };
         let gone = output("{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}");
-        assert!(matches!(open_or_wait(&gone, 48_000), Ok(None)));
+        // Without an audio server (Linux), that comes first and has a remedy
+        match open_or_wait(&gone, 48_000) {
+            Ok(opened) => assert!(opened.is_none()),
+            Err(m) => assert_eq!(m.key, "error.no_audio_server"),
+        }
         // Nothing chosen: nothing to wait for either
         let none = SourceRequest::VirtualDevice { id: String::new(), name: String::new(), auto_switch: false };
         let key = open_or_wait(&none, 48_000).err().map(|m| m.key);
