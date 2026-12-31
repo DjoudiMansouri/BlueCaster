@@ -1216,14 +1216,6 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
         {
             tracing::warn!("LE Audio: {}", duplex_failed_line(e));
             host.le_stop_stream();
-            // The vendor Game Mode duplex carries no duplex sinks: step aside
-            // from it and let the LC3 game duplex be tried, rather than turning
-            // the LC3 duplex sinks off too (#799)
-            if asked.duplex_sinks.is_none() {
-                vendor_duplex_refused.set(true);
-            } else {
-                duplex_refused.set(true);
-            }
             asked = ask(true);
             ids = new_link(ids)?;
             r = host.le_start_stream(ids.clone(), asked.clone(), &le_silence_set);
@@ -1315,13 +1307,6 @@ fn run_session(inner: &Arc<Inner>, req: StreamRequest, wait_first: bool) -> bool
         {
             tracing::warn!("LE Audio: {}", duplex_failed_line(e));
             host.le_stop_stream();
-            // See the duplex_sinks note above: the vendor duplex steps aside
-            // for the LC3 game duplex, the LC3 duplex sinks are turned off
-            if asked.duplex_sinks.is_none() {
-                vendor_duplex_refused.set(true);
-            } else {
-                duplex_refused.set(true);
-            }
             asked = ask(true);
             r = host.le_start_stream(ids.clone(), asked.clone(), &le_silence_set);
         }
