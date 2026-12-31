@@ -3260,6 +3260,7 @@ mod tests {
                 name: "Spotify.exe".into(),
                 waiting: true,
                 unavailable: false,
+                pro_audio: false,
             },
             details: Some(Box::new(crate::CodecDetails {
                 mtu: 679,

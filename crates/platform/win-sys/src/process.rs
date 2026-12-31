@@ -55,6 +55,7 @@ fn rank(class: PROCESS_CREATION_FLAGS) -> u8 {
 /// A priority class to ask Windows for
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Boost {
+    AboveNormal,
     High,
     /// Windows grants High instead without the privilege
     Realtime,
@@ -74,7 +75,11 @@ impl PriorityBoost {
     /// class back (None). An original class as high as asked for stays.
     pub fn set(&mut self, boost: Option<Boost>) -> std::io::Result<()> {
         if boost == self.boost() {
-            return Ok(());
+            // Only the playback policy is monitored. Respect higher classes
+            // and keep the original class across external demotions.
+            if boost != Some(Boost::AboveNormal) || rank(current_class()) >= rank(ABOVE_NORMAL_PRIORITY_CLASS) {
+                return Ok(());
+            }
         }
         let original = self.0.map_or_else(current_class, |(_, class)| class);
         if original.0 == 0 {
@@ -86,6 +91,7 @@ impl PriorityBoost {
         let ask = |class| unsafe { SetPriorityClass(process, class) };
         let classes: &[_] = match boost {
             None => &[],
+            Some(Boost::AboveNormal) => &[ABOVE_NORMAL_PRIORITY_CLASS],
             Some(Boost::High) => &[HIGH_PRIORITY_CLASS, ABOVE_NORMAL_PRIORITY_CLASS],
             Some(Boost::Realtime) => &[REALTIME_PRIORITY_CLASS, HIGH_PRIORITY_CLASS, ABOVE_NORMAL_PRIORITY_CLASS],
         };

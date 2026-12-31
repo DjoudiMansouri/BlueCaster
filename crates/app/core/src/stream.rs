@@ -706,7 +706,9 @@ impl ActiveSource {
             ActiveSource::Capture(d) => (d.waiting(), d.waiting() && !d.held()),
             ActiveSource::App(a) => (a.running().is_none(), false),
         };
-        let changed = (info.waiting, info.unavailable) != (waiting, unavailable);
+        let pro_audio = self.running().is_some_and(Running::protected);
+        let changed = (info.waiting, info.unavailable, info.pro_audio) != (waiting, unavailable, pro_audio);
+        info.pro_audio = pro_audio;
         info.waiting = waiting;
         info.unavailable = unavailable;
         changed
@@ -3785,6 +3787,11 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
             }
             dev.start(capture, &input);
         }
+        if let Some(capture) = active.running() {
+            capture.set_audio_protection(
+                !headset.active() && inner.audio_protection.load(std::sync::atomic::Ordering::Relaxed),
+            );
+        }
         if !headset.active() && active.update_status(&mut info.source) {
             inner.stream_info(info.clone());
         }
@@ -4872,7 +4879,7 @@ mod tests {
     fn sources_as_the_ui_shows_them() {
         assert_eq!(
             SourceRequest::TestTone.info(),
-            SourceInfo { kind: "tone", name: String::new(), waiting: false, unavailable: false }
+            SourceInfo { kind: "tone", name: String::new(), waiting: false, unavailable: false, pro_audio: false }
         );
         let app = SourceRequest::Application { exe: "Spotify.exe".into() }.info();
         assert_eq!((app.kind, app.name.as_str()), ("app", "Spotify.exe"));

@@ -229,6 +229,8 @@ pub enum EndReason {
 #[derive(Debug, Default)]
 pub(crate) struct Shared {
     stop: AtomicBool,
+    protect: AtomicBool,
+    protected: AtomicBool,
     ended: AtomicBool,
     end_reason: OnceLock<EndReason>,
     frames: AtomicU64,
@@ -501,6 +503,16 @@ pub struct Running {
 }
 
 impl Running {
+    /// The local WASAPI thread owns its MMCSS registration. Remote and other
+    /// sources leave the acknowledgement clear.
+    pub fn set_audio_protection(&self, enabled: bool) {
+        self.shared.protect.store(enabled, Ordering::Relaxed);
+    }
+
+    pub fn protected(&self) -> bool {
+        !self.ended() && self.shared.protected.load(Ordering::Acquire)
+    }
+
     /// Stop and join the capture thread
     pub fn stop(self) {}
 

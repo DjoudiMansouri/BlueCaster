@@ -925,6 +925,7 @@ pub(crate) struct Inner {
     /// The source the running A2DP session changes to at its next tick
     source_change: Mutex<Option<SourceRequest>>,
     endpoints_changed: AtomicBool,
+    pub(crate) audio_protection: AtomicBool,
     /// The keys a re-pair took out ([`Service::repair_pairing`]): put back
     /// when the device's next connection fails, dropped once it streams
     /// ([`Inner::settle_repair`]). Also in a file (crate::paths::
@@ -3217,6 +3218,7 @@ impl Service {
         let named_usb = opts.usb.clone();
         let inner = Arc::new(Inner {
             opts,
+            audio_protection: AtomicBool::new(settings.audio_protection),
             settings: Mutex::new(settings),
             settings_tx: SettingsTx::default(),
             events: Mutex::new(events),
@@ -3363,6 +3365,7 @@ impl Service {
     /// before the next scan or connection ([`Service::le_audio_deferred`]
     /// says so). The low-latency setting applies to the next LE stream.
     pub fn set_settings(&self, settings: Settings) {
+        self.inner.audio_protection.store(settings.audio_protection, Ordering::Relaxed);
         tracing::debug!(
             "settings applied: media keys {}, volume sync {}, afh {:?}, LE {}, debug mode {}",
             settings.media_keys(),

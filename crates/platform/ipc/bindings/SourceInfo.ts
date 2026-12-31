@@ -20,4 +20,4 @@ name: string,
  * unavailable is true when reopening or starting the capture failed
  * for a reason other than exclusive use.
  */
-waiting: boolean, unavailable: boolean, };
+waiting: boolean, unavailable: boolean, pro_audio: boolean, };

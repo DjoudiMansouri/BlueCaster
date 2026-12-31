@@ -64,7 +64,7 @@ impl SourceRequest {
             SourceRequest::PcLink => ("pc_link", String::new()),
             SourceRequest::Cable { .. } => ("cable", String::new()),
         };
-        SourceInfo { kind, name, waiting: false, unavailable: false }
+        SourceInfo { kind, name, waiting: false, unavailable: false, pro_audio: false }
     }
 }
 
@@ -97,4 +97,6 @@ pub struct SourceInfo {
     pub waiting: bool,
     /// A device could not be reopened or started, other than exclusive use.
     pub unavailable: bool,
+    /// Local capture acknowledged Pro Audio with Critical priority.
+    pub pro_audio: bool,
 }

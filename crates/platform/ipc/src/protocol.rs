@@ -1129,6 +1129,9 @@ pub struct SourceInfo {
     pub waiting: bool,
     #[serde(default)]
     pub unavailable: bool,
+    // The local WASAPI thread received Pro Audio and Critical priority.
+    #[serde(default)]
+    pub pro_audio: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, Default)]
@@ -3480,6 +3483,9 @@ pub struct Settings {
     /// dev_debug.process_priority asks for one
     #[serde(default)]
     pub core_priority: String,
+    // Windows audio scheduling during playback. Off by default.
+    #[serde(default)]
+    pub audio_protection: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, Default)]
