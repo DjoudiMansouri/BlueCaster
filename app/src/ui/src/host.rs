@@ -374,6 +374,10 @@ pub fn update_install(manifest_url: &str, cx: &mut App) {
 
 /// The service add-on's state
 pub fn service_state(cx: &App) -> Task<ServiceState> {
+    #[cfg(test)]
+    if cx.has_global::<TestSetup>() {
+        return Task::ready(ServiceState::Running { version: String::new() });
+    }
     let Some(host) = backend(cx) else { return Task::ready(ServiceState::NotAdded) };
     let rx = host.service_state();
     cx.background_spawn(async move {
@@ -384,9 +388,19 @@ pub fn service_state(cx: &App) -> Task<ServiceState> {
     })
 }
 
+/// The service is there, and its set-up ends as a test says
+#[cfg(test)]
+pub struct TestSetup(pub std::sync::Mutex<Option<tokio::sync::oneshot::Receiver<ServiceSetupResult>>>);
+#[cfg(test)]
+impl Global for TestSetup {}
+
 /// Adds, updates or removes the service add-on (Windows asks for an
 /// administrator) and waits for it; `remove_data` only with Remove
 pub fn service_setup(action: ServiceAction, remove_data: bool, cx: &App) -> Task<ServiceSetupResult> {
+    #[cfg(test)]
+    if let Some(ended) = cx.try_global::<TestSetup>().and_then(|t| t.0.lock().unwrap().take()) {
+        return cx.background_spawn(async move { ended.await.unwrap() });
+    }
     let not_started = |detail: String| ServiceSetupResult {
         outcome: ServiceOutcome::NotStarted { detail },
         service: ServiceState::NotAdded,
