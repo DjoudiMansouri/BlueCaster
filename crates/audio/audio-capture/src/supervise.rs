@@ -118,6 +118,8 @@ pub struct DeviceSource {
     retry: Retry,
     options: CaptureOptions,
     running: Option<Running>,
+    /// When `running` started
+    started: Option<Instant>,
     /// Logged once per outage
     failed: bool,
     /// `running` records the device's recording side, not `source`
@@ -134,7 +136,18 @@ struct Retry {
     next: Option<Instant>,
 }
 
+/// A capture that ended sooner than this after its start did not work: the
+/// next one waits [`SHORT_LIVED_PAUSE`]. Its end wakes the session at once,
+/// so a device that keeps ending its captures would be opened without a pause.
+const SHORT_LIVED: Duration = Duration::from_secs(1);
+const SHORT_LIVED_PAUSE: Duration = Duration::from_millis(200);
+
 impl Retry {
+    /// After a capture that ran for `ran` ended
+    fn after_end(now: Instant, ran: Duration) -> Retry {
+        Retry { failures: 0, next: (ran < SHORT_LIVED).then(|| now + SHORT_LIVED_PAUSE) }
+    }
+
     fn due(&self, now: Instant, changed: bool) -> bool {
         changed || self.next.is_none_or(|t| now >= t)
     }
@@ -183,6 +196,7 @@ impl DeviceSource {
             source,
             options,
             running: None,
+            started: None,
             failed: false,
             on_recording_side,
             held: false,
@@ -199,6 +213,7 @@ impl DeviceSource {
     /// The first capture, started by the caller
     pub fn set_running(&mut self, running: Running) {
         self.running = Some(running);
+        self.started = Some(Instant::now());
         self.failed = false;
         self.held = false;
         self.retry = Retry::default();
@@ -233,7 +248,9 @@ impl DeviceSource {
             let why = self.running().and_then(Running::end_reason);
             tracing::warn!(target: LOG_TARGET, "audio capture ended ({why:?}, default changed: {moved}), opening the device again");
             self.detach();
-            self.retry = Retry::default();
+            let now = Instant::now();
+            let ran = self.started.map_or(Duration::MAX, |t| now.duration_since(t));
+            self.retry = if moved { Retry::default() } else { Retry::after_end(now, ran) };
         }
         let now = Instant::now();
         if !self.retry.due(now, endpoints_changed) {
@@ -376,6 +393,16 @@ mod tests {
         assert!(retry.due(now, true));
         retry.failed(now, true);
         assert!(retry.due(now + second, false));
+    }
+
+    #[test]
+    fn a_capture_that_ends_right_after_its_start_is_not_reopened_at_once() {
+        let now = Instant::now();
+        let short = Retry::after_end(now, Duration::from_millis(5));
+        assert!(!short.due(now, false));
+        assert!(short.due(now, true));
+        assert!(short.due(now + SHORT_LIVED_PAUSE, false));
+        assert!(Retry::after_end(now, SHORT_LIVED).due(now, false));
     }
 
     #[test]
