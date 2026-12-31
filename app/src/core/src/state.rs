@@ -6214,12 +6214,19 @@ impl CoreState {
         }
     }
 
-    /// The same for the in-process manual starts (a shortcut key, the tray's
-    /// profile menu), which run off the async runtime: a short-lived runtime
-    /// on a thread of its own runs the teardown, and we wait for it so the
-    /// surround is gone before the new stream starts.
-    pub(crate) fn end_classic_for_manual_start_blocking(self: &Arc<Self>) {
-        if !self.classic.is_on() {
+    /// Whether a profile of this name is saved: a start that cannot work
+    /// leaves a running surround alone
+    fn has_profile(&self, name: &str) -> bool {
+        profiles::load(&self.config_dir()).iter().any(|p| p.name == name)
+    }
+
+    /// The same for the in-process manual starts of the profile `name` (a
+    /// shortcut key, the tray's profile menu), which run off the async
+    /// runtime: a short-lived runtime on a thread of its own runs the
+    /// teardown, and we wait for it so the surround is gone before the new
+    /// stream starts.
+    pub(crate) fn end_classic_for_manual_start_blocking(self: &Arc<Self>, name: &str) {
+        if !self.classic.is_on() || !self.has_profile(name) {
             return;
         }
         let me = self.clone();
@@ -7741,7 +7748,7 @@ impl CoreState {
                 tracing::info!("{who}: connecting");
                 // A manual start: one broadcast at a time, like the IPC arms
                 // (auto-reconnect is exempt).
-                self.end_classic_for_manual_start_blocking();
+                self.end_classic_for_manual_start_blocking(&profile);
                 self.connect_unseen(&profile, &who);
             }
             HotkeyAction::MicMute => self.mute_mic(None, &who),
@@ -8185,7 +8192,9 @@ impl CoreState {
                 // the tray's profile menu) do the same before start_profile;
                 // the automatic reconnect paths (start_device_profile, idle
                 // listen, resume) do not, so they never stop a running surround.
-                self.end_classic_for_manual_start().await;
+                if self.has_profile(&profile) {
+                    self.end_classic_for_manual_start().await;
+                }
                 // Asked for: its fallback may run again
                 self.fallback.lock().unwrap_or_else(|e| e.into_inner()).tried = false;
                 self.start_profile(&profile).map(|()| Value::Null)
@@ -8225,7 +8234,9 @@ impl CoreState {
                     volume_sync,
                 };
                 // One broadcast at a time (see StreamStart): stop a running
-                // classic surround in full before a manual custom start.
+                // classic surround in full before a manual custom start (one
+                // that cannot work is refused before that).
+                custom_request(&c, self.service.settings().legacy_max_media_payload())?;
                 self.end_classic_for_manual_start().await;
                 self.start_custom(&c).map(|()| Value::Null)
             }
