@@ -38,22 +38,37 @@ const MAX_FILE: u64 = 64 << 20;
 /// SHA-256 of contents found in a catalog: the screens ask often
 static VOUCHED: Mutex<Option<HashSet<Vec<u8>>>> = Mutex::new(None);
 
-/// The content of the file at `path`, when a catalog that Windows trusts
-/// lists it; None for a file that none lists. A program (PE) is returned
-/// without its own signature, which no hash covers. It has to be the end of
-/// the file, and a file that only begins as a program does is refused.
-/// An error: the file or the catalogs could not be read, which says nothing
-/// about the file.
+/// [`read`] and [`signed`] together
 pub fn read_signed(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    read(path)?.map_or(Ok(None), |data| signed(&data))
+}
+
+/// The content of the file at `path`; None if it is too large for any file
+/// of a driver that is read here. Users can put files of any size where
+/// drivers have theirs.
+pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     use std::io::Read;
-    let mut data = Vec::new();
-    std::fs::File::open(path)?.take(MAX_FILE + 1).read_to_end(&mut data)?;
-    if data.len() as u64 > MAX_FILE {
-        return Err(io::Error::from(io::ErrorKind::FileTooLarge));
-    }
-    if !is_signed(&data)? {
+    let file = std::fs::File::open(path)?;
+    if file.metadata()?.len() > MAX_FILE {
         return Ok(None);
     }
+    // It may have grown since
+    let mut data = Vec::new();
+    file.take(MAX_FILE + 1).read_to_end(&mut data)?;
+    Ok(Some(data).filter(|d| d.len() as u64 <= MAX_FILE))
+}
+
+/// What a file with the content `data` is used as, when a catalog that
+/// Windows trusts lists it; None for one that none lists. A program (PE) is
+/// returned without its own signature, which no hash covers. It has to be
+/// the end of the file, and a file that only begins as a program does is
+/// refused. An error: the catalogs could not be asked, which says nothing
+/// about the file.
+pub fn signed(data: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    if !is_signed(data)? {
+        return Ok(None);
+    }
+    let mut data = data.to_vec();
     if let Kind::Program(pe) = Kind::of(&data) {
         data.truncate(pe.end);
         data[pe.checksum..pe.checksum + 4].fill(0);
@@ -369,6 +384,32 @@ mod tests {
         println!("{} files: {} signed others, {} signed programs", files.len(), signed[0], signed[1]);
         assert!(signed[0] > 0 && signed[1] > 0, "{signed:?}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Whoever can make a file of many GB cannot have it read
+    #[test]
+    fn a_file_that_is_too_large_is_not_read() {
+        let path = std::env::temp_dir().join(format!("bc-catalog-large-{}.bin", std::process::id()));
+        std::fs::write(&path, "").unwrap();
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let sparse = std::os::windows::process::CommandExt::creation_flags(
+            std::process::Command::new("fsutil").args(["sparse", "setflag"]).arg(&path),
+            CREATE_NO_WINDOW,
+        )
+        .output()
+        .unwrap();
+        assert!(sparse.status.success());
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_len(8 << 30).unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(read_signed(&path).unwrap(), None);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+        file.set_len(MAX_FILE + 1).unwrap();
+        assert_eq!(read(&path).unwrap(), None);
+        file.set_len(5).unwrap();
+        assert_eq!(read(&path).unwrap(), Some(vec![0; 5]));
+        drop(file);
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// The hash leaves out where the signature is: it cannot be used to

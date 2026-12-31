@@ -22,13 +22,56 @@ pub(crate) fn use_signed_firmware() {
 
 #[cfg(windows)]
 fn signed_firmware(path: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
-    match win_sys::catalog::read_signed(path) {
+    // One read, up to a limit, also for the second question
+    let Some(data) = win_sys::catalog::read(path)? else { return Ok(None) };
+    match win_sys::catalog::signed(&data) {
         Ok(Some(data)) => Ok(Some(data)),
         // Known without Windows
-        unsigned => match std::fs::read(path).ok().filter(|d| bluecaster_core::firmware::is_download(d)) {
-            Some(data) => Ok(Some(data)),
-            None => unsigned,
-        },
+        _ if bluecaster_core::firmware::is_download(&data) => Ok(Some(data)),
+        Ok(None) => Ok(None),
+        Err(_) => WAIT.answer(|| win_sys::catalog::signed(&data)),
+    }
+}
+
+/// While Windows starts, the service can be up before Cryptographic
+/// Services, which are asked about the signed packages
+#[cfg(windows)]
+static WAIT: Wait = Wait::new(std::time::Duration::from_secs(20));
+
+/// Time to wait for an answer: once for all questions, and again after there
+/// was one. So what never answers does not hold up every file.
+#[cfg(windows)]
+struct Wait {
+    whole: std::time::Duration,
+    /// None: all of it
+    left: std::sync::Mutex<Option<std::time::Duration>>,
+}
+
+#[cfg(windows)]
+impl Wait {
+    const AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
+
+    const fn new(whole: std::time::Duration) -> Wait {
+        Wait { whole, left: std::sync::Mutex::new(None) }
+    }
+
+    /// Asks until there is an answer or the time is used up
+    fn answer<T>(&self, mut ask: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+        // One waits for all: the others then find the answer, or no time
+        let mut left = self.left.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let answer = ask();
+            let time = left.unwrap_or(self.whole);
+            if answer.is_ok() {
+                *left = None;
+            }
+            if answer.is_ok() || time.is_zero() {
+                return answer;
+            }
+            let step = time.min(Wait::AGAIN);
+            std::thread::sleep(step);
+            *left = Some(time - step);
+        }
     }
 }
 
@@ -82,6 +125,46 @@ mod tests {
 #[cfg(all(test, windows))]
 mod firmware_tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn an_answer_is_waited_for_once() {
+        let wait = Wait::new(Duration::from_millis(600));
+        let no = || Err::<u8, _>(std::io::Error::from_raw_os_error(1062));
+        // It comes while waiting
+        let mut asked = 0;
+        let answer = wait.answer(|| {
+            asked += 1;
+            if asked < 3 { no() } else { Ok(7) }
+        });
+        assert_eq!((answer.unwrap(), asked), (7, 3));
+        // It never comes: the time is used up once, for all files
+        let started = Instant::now();
+        assert!(wait.answer(no).is_err());
+        assert!(started.elapsed() >= Duration::from_millis(600));
+        let mut asked = 0;
+        for _ in 0..100 {
+            let answer = wait.answer(|| {
+                asked += 1;
+                no()
+            });
+            assert_eq!(answer.unwrap_err().raw_os_error(), Some(1062));
+        }
+        assert_eq!(asked, 100);
+        // After an answer there is time again
+        assert_eq!(wait.answer(|| Ok(1)).unwrap(), 1);
+        assert_eq!(*wait.left.lock().unwrap(), None);
+    }
+
+    /// A file larger than any driver's is a no, and is not read for the
+    /// question whether it is a download either
+    #[test]
+    fn a_file_that_is_too_large_is_not_used() {
+        let path = std::env::temp_dir().join(format!("bc-large-firmware-{}.bin", std::process::id()));
+        std::fs::File::create(&path).unwrap().set_len((64 << 20) + 1).unwrap();
+        assert!(matches!(signed_firmware(&path), Ok(None)));
+        std::fs::remove_file(&path).unwrap();
+    }
 
     /// The Bluetooth firmware that Windows' own drivers and this PC's
     /// packages hold is accepted, the same with a byte more is not
