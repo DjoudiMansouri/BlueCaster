@@ -44,14 +44,19 @@ impl KnownSets {
 
     /// The sets of the file (`kept`), those of the bonds, and those of the
     /// running stack with its index of each: where they differ, the later
-    /// one counts
-    pub fn known(kept: Vec<Vec<String>>, bonds: Vec<Vec<String>>, stack: Vec<(u32, Vec<String>)>) -> KnownSets {
+    /// one counts. `public`: [`public_addresses`]
+    pub fn known(
+        kept: Vec<Vec<String>>,
+        public: &[String],
+        bonds: Vec<Vec<String>>,
+        stack: Vec<(u32, Vec<String>)>,
+    ) -> KnownSets {
         let mut ids: Vec<(u32, String)> = Vec::new();
         for (id, members) in &stack {
             ids.extend(members.first().map(|m| (*id, m.to_uppercase())));
         }
         let stack: Vec<Vec<String>> = stack.into_iter().map(|(_, members)| members).collect();
-        KnownSets { groups: under(&under(&stack, &bonds), &kept), ids }
+        KnownSets { groups: under(&under(&stack, &bonds, public), &kept, public), ids }
     }
 
     /// Adds a set's members; `set_id`: the running stack's index of it
@@ -118,10 +123,22 @@ impl KnownSets {
 }
 
 /// A resolvable private address, as text: what a device was asked for under
-/// before its identity was known. A device made with a public address of
-/// this range reads as one too, and only stays in a set it left.
-fn is_private(address: &str) -> bool {
+/// before its identity was known. The range alone does not tell: a public
+/// address may lie in it. That is one the bonds have as public, or one that
+/// shares its first three octets with another of its `set` (its maker's; those
+/// of a private address are random), should its bond be gone.
+fn is_private(address: &str, set: &[String], public: &[String]) -> bool {
+    let maker = address.get(..8);
     matches!(address.as_bytes().first(), Some(b'4'..=b'7'))
+        && !public.iter().any(|p| p == address)
+        && !set.iter().any(|a| a != address && a.get(..8) == maker)
+}
+
+/// The devices the bonds know by a public address
+pub fn public_addresses(dir: &Path) -> Vec<String> {
+    let mut public = bt_store::le_bond_file::public_devices(&paths::le_bonds_file(dir));
+    public.extend(bt_store::le_sets::public_members(&paths::pairing_dir(dir)));
+    public.iter().map(|a| bt_api::addr_str(a).to_uppercase()).collect()
 }
 
 /// `older` sets brought in line with `newer` ones, in which each address has
@@ -130,7 +147,7 @@ fn is_private(address: &str) -> bool {
 /// changed: who is not in it has left, except the private addresses its
 /// members were known by. Members that the newer sets have in several places
 /// are not one set.
-fn under(newer: &[Vec<String>], older: &[Vec<String>]) -> Vec<Vec<String>> {
+fn under(newer: &[Vec<String>], older: &[Vec<String>], public: &[String]) -> Vec<Vec<String>> {
     let mut sets = KnownSets::of(newer.to_vec()).groups;
     for old in KnownSets::of(older.to_vec()).groups {
         let touched: Vec<usize> = (0..sets.len()).filter(|&i| sets[i].iter().any(|a| old.contains(a))).collect();
@@ -139,7 +156,7 @@ fn under(newer: &[Vec<String>], older: &[Vec<String>]) -> Vec<Vec<String>> {
         if let [i] = touched[..] {
             let set = &mut sets[i];
             if !set.iter().all(|a| old.contains(a)) {
-                let (stay, left) = rest.into_iter().partition(|a| is_private(a));
+                let (stay, left) = rest.into_iter().partition(|a| is_private(a, &old, public));
                 rest = left;
                 add_after(set, &old, stay);
             } else {
@@ -202,7 +219,7 @@ pub fn remember(dir: &Path, members: &[String], others: &[Vec<String>]) -> std::
         }
     }
     told.push(members);
-    let mut now = under(&told, &before);
+    let mut now = under(&told, &before, &public_addresses(dir));
     now.retain(|g| g.len() > 1);
     let same = now.len() == before.len() && before.iter().all(|g| now.contains(g));
     if same {
@@ -380,7 +397,7 @@ mod tests {
         // The left one got a new partner. The old right one is still bonded
         // with the old set's key, or not known to the stack at all.
         for now in [&[&[L, OTHER][..], &[R]][..], &[&[L, OTHER]]] {
-            let k = KnownSets::known(list(&[&[L, R]]), vec![], stack(now));
+            let k = KnownSets::known(list(&[&[L, R]]), &[], vec![], stack(now));
             assert_eq!(k.group_of(L), Some(&list(&[&[L, OTHER]])[0][..]));
             assert_eq!(k.group_of(R), Some(&[R.to_string()][..]));
             assert_eq!(k.group_of_set(0), k.group_of(OTHER));
@@ -389,14 +406,31 @@ mod tests {
             assert_eq!(k.saved_entry(OTHER, &entries).map(|d| d.address.as_str()), Some(L));
         }
         // The new partner has not been seen yet, but the old one's key tells
-        let k = KnownSets::known(list(&[&[L, R]]), vec![], stack(&[&[L], &[R]]));
+        let k = KnownSets::known(list(&[&[L, R]]), &[], vec![], stack(&[&[L], &[R]]));
         assert_eq!((k.group_of(L).unwrap().len(), k.group_of(R).unwrap().len()), (1, 1));
         // The stack goes before bonds not written yet; without a stack the
         // bonds go before the file
-        let k = KnownSets::known(list(&[&[L, R]]), list(&[&[L, R]]), stack(&[&[L, OTHER], &[R]]));
+        let k = KnownSets::known(list(&[&[L, R]]), &[], list(&[&[L, R]]), stack(&[&[L, OTHER], &[R]]));
         assert_eq!(k.group_of(L).unwrap(), [L, OTHER]);
-        let k = KnownSets::known(list(&[&[L, R]]), list(&[&[R], &[L, OTHER]]), vec![]);
+        let k = KnownSets::known(list(&[&[L, R]]), &[], list(&[&[R], &[L, OTHER]]), vec![]);
         assert_eq!((k.group_of(L).unwrap().len(), k.group_of(R).unwrap().len()), (2, 1));
+    }
+
+    /// Its first digit alone made a public address read as a private one of its
+    /// partner, and three earbuds one device
+    #[test]
+    fn a_public_address_in_the_private_range_leaves_too() {
+        const A: &str = "70:26:05:00:00:01";
+        const B: &str = "70:26:05:00:00:02";
+        const C: &str = "70:26:05:00:00:03";
+        let k = KnownSets::known(list(&[&[A, B]]), &[], vec![], stack(&[&[A, C]]));
+        assert_eq!(k.group_of(A).unwrap(), [A, C], "one maker's");
+        assert_eq!(k.group_of(B).unwrap(), [B]);
+        // Another maker's: the bonds tell
+        const D: &str = "5A:11:22:00:00:04";
+        let k = |public: &[String]| KnownSets::known(list(&[&[A, D]]), public, vec![], stack(&[&[A, C]]));
+        assert_eq!(k(&[D.to_string()]).group_of(A).unwrap(), [A, C]);
+        assert_eq!(k(&[]).group_of(A).unwrap(), [A, D, C], "may be A's private one");
     }
 
     #[test]
@@ -405,14 +439,14 @@ mod tests {
         // One earbud connected so far; or both, and the address the first was
         // asked for before its identity was known
         for (kept, now) in [(&[L, R][..], &[L][..]), (&[L, R], &[R]), (&[L, R, PRIVATE], &[R, L])] {
-            let k = KnownSets::known(list(&[kept]), vec![], stack(&[now]));
+            let k = KnownSets::known(list(&[kept]), &[], vec![], stack(&[now]));
             assert_eq!(k.groups(), list(&[kept]));
         }
         // The second one joins: the address the first was known by stays
-        let k = KnownSets::known(list(&[&[L, PRIVATE]]), vec![], stack(&[&[R, L]]));
+        let k = KnownSets::known(list(&[&[L, PRIVATE]]), &[], vec![], stack(&[&[R, L]]));
         assert_eq!(k.groups(), list(&[&[L, PRIVATE, R]]));
         // Sets apart stay apart
-        let k = KnownSets::known(list(&[&[L, R]]), vec![], stack(&[&[OTHER]]));
+        let k = KnownSets::known(list(&[&[L, R]]), &[], vec![], stack(&[&[OTHER]]));
         assert_eq!(k.groups().len(), 2);
     }
 

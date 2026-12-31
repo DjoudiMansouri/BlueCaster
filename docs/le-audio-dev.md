@@ -961,6 +961,9 @@ A case runs `bluecaster-core.exe --cli --hci-tcp 127.0.0.1:<port> --le-audio
   doesn't help, or if the notified value is malformed, nothing changes, so a
   saved pair stays together. A member joins another set only once it has given
   that set's SIRK itself.
+- **Not enforced**: the set size. Any paired device that presents a set's SIRK
+  counts as a member. It can take the place of a partner that has no stored
+  SIRK, until that partner connects again.
 - Sets of bonded devices persist in `le_audio_csip.txt`.
 - The crypto self-check (CSIS appendix A) runs at stack init.
 

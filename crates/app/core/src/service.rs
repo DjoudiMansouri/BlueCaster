@@ -2886,6 +2886,7 @@ impl Inner {
         let stack = host.map(|h| h.le_known_sets()).unwrap_or_default();
         crate::le_sets::KnownSets::known(
             crate::le_sets::load(dir),
+            &crate::le_sets::public_addresses(dir),
             bonds.iter().map(|m| texts(m)).collect(),
             stack.iter().map(|(id, m)| (*id, texts(m))).collect(),
         )
