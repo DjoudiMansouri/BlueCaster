@@ -217,6 +217,9 @@ pub struct CoreState {
     priority: Mutex<PriorityBoost>,
     snapshot: Mutex<(u64, Snapshot)>,
     events: broadcast::Sender<(u64, Arc<Event>)>,
+    /// Bye went out: who subscribes later does not get it any more
+    /// ([`CoreState::said_bye`])
+    bye: AtomicBool,
     pub service: Arc<Service>,
     /// Clients subscribed to link samples
     pub link_subscribers: AtomicUsize,
@@ -3769,6 +3772,7 @@ impl CoreState {
             priority: Mutex::new(priority),
             snapshot: Mutex::new((0, snapshot)),
             events,
+            bye: AtomicBool::new(false),
             service,
             link_subscribers: AtomicUsize::new(0),
             receiver_subscribers: AtomicUsize::new(0),
@@ -3980,6 +3984,13 @@ impl CoreState {
         self.events.subscribe()
     }
 
+    /// The core ends, and its Bye went out or does so now. Asked after
+    /// [`CoreState::subscribe`], false means that the Bye is still to come
+    /// there: the flag is set before the event is sent.
+    pub fn said_bye(&self) -> bool {
+        self.bye.load(Ordering::SeqCst)
+    }
+
     /// Applies an event to the snapshot and sends it to the clients
     pub fn publish(&self, event: Event) {
         let mut input = None;
@@ -4045,6 +4056,9 @@ impl CoreState {
                 | Event::Notification(_)
                 | Event::UiClose
                 | Event::Bye => {
+                    if matches!(event, Event::Bye) {
+                        self.bye.store(true, Ordering::SeqCst);
+                    }
                     let _ = self.events.send((g.0, Arc::new(event)));
                     return;
                 }
