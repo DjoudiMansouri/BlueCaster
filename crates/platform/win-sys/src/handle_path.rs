@@ -90,7 +90,9 @@ mod tests {
 
     #[test]
     fn a_volume_without_a_letter_has_a_path_too() {
-        let path = std::env::temp_dir().join(format!("bc-volume-path-{}", std::process::id()));
+        // As the caller has it: with every link and short name followed
+        let temp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let path = temp.join(format!("bc-volume-path-{}", std::process::id()));
         std::fs::write(&path, "x").unwrap();
         let form = path_of(&File::open(&path).unwrap(), VOLUME_NAME_GUID).unwrap();
         assert!(form.to_string_lossy().starts_with(r"\\?\Volume{"), "{}", form.display());
