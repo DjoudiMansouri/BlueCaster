@@ -82,6 +82,8 @@ pub enum ServiceAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceOutcome {
     Done,
+    /// The service was removed, but not all of its data
+    DataLeft,
     /// The user answered No on Windows' prompt
     Declined,
     /// The set-up tool's exit code
@@ -401,6 +403,7 @@ pub fn service_setup(action: ServiceAction, remove_data: bool, cx: &App) -> Task
             Ok(Ok(r)) => ServiceSetupResult {
                 outcome: match r.outcome {
                     Outcome::Done => ServiceOutcome::Done,
+                    Outcome::DataLeft => ServiceOutcome::DataLeft,
                     Outcome::Declined => ServiceOutcome::Declined,
                     Outcome::Failed { code } => ServiceOutcome::Failed { code },
                     Outcome::NotStarted { detail } => ServiceOutcome::NotStarted { detail },

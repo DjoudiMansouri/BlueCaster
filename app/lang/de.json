@@ -689,6 +689,7 @@
   "ui.service.unneeded": "Die Tastatur- und Mausunterstützung ist ausgeschaltet, der Dienst wird daher nicht mehr benötigt.",
   "ui.service.remove_data": "Auch die Einstellungen und Kopplungen des Dienstes löschen",
   "ui.service.failed": "Der BlueCaster-Dienst konnte nicht geändert werden (Fehler %u).",
+  "ui.service.data_left": "Der Dienst wurde entfernt, aber einige seiner Daten sind noch vorhanden. Löschen Sie in C:\\ProgramData die Ordner, deren Name mit BlueCaster beginnt.",
   "ui.service.not_started": "BlueCaster konnte die Einrichtung des Dienstes nicht starten.",
   "ui.service.outdated_title": "Der BlueCaster-Dienst muss aktualisiert werden",
   "ui.service.outdated_body": "BlueCaster funktioniert nur, wenn App und Dienst dieselbe Version haben.",

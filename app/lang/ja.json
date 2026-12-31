@@ -689,6 +689,7 @@
   "ui.service.unneeded": "キーボードとマウスのサポートがオフのため、このサービスは不要です。",
   "ui.service.remove_data": "サービスの設定とペアリング情報も削除する",
   "ui.service.failed": "BlueCaster サービスを変更できませんでした (エラー %u)。",
+  "ui.service.data_left": "サービスは削除されましたが、データの一部が残っています。C:\\ProgramData にある、名前が BlueCaster で始まるフォルダーを削除してください。",
   "ui.service.not_started": "BlueCaster はサービスのセットアップを開始できませんでした。",
   "ui.service.outdated_title": "BlueCaster サービスの更新が必要です",
   "ui.service.outdated_body": "BlueCaster を使うには、アプリとサービスのバージョンが同じである必要があります。",

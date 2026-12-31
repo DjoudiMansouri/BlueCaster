@@ -689,6 +689,7 @@
   "ui.service.unneeded": "O suporte a teclados e mouses está desativado, então o serviço não é mais necessário.",
   "ui.service.remove_data": "Excluir também as configurações e os pareamentos do serviço",
   "ui.service.failed": "Não foi possível alterar o serviço do BlueCaster (erro %u).",
+  "ui.service.data_left": "O serviço foi removido, mas parte dos dados não pôde ser excluída. Exclua as pastas de C:\\ProgramData cujo nome começa com BlueCaster.",
   "ui.service.not_started": "O BlueCaster não conseguiu iniciar a configuração do serviço.",
   "ui.service.outdated_title": "O serviço do BlueCaster precisa de atualização",
   "ui.service.outdated_body": "O BlueCaster só funciona quando o aplicativo e o serviço têm a mesma versão.",

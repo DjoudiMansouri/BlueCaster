@@ -96,6 +96,8 @@ pub const EXIT_WRONG_FOLDER: i32 = 25;
 /// recorded adapter went back to Windows. Their records stay, also with
 /// `--remove-data`.
 pub const EXIT_ADAPTERS_LEFT: i32 = 26;
+/// `remove --remove-data`: the service was removed, but not all of its data
+pub const EXIT_DATA_LEFT: i32 = service_trust::EXIT_DATA_LEFT;
 
 /// The programs the service side runs from its own folder: the core (the
 /// service, the agent, the input helper, the elevated helper) and the
@@ -970,18 +972,25 @@ impl Setup<'_> {
                 return false;
             }
         };
-        // One deadline for all of them, however many a user made. Each has
-        // its try before any is tried again.
+        // One deadline for all of them, however many a user made. The
+        // administrators' own come first, and each has its try before any is
+        // tried again. The deletion of one folder is not cut short: std's
+        // remove_dir_all, which follows no link, cannot be interrupted.
         let until = Instant::now() + self.in_use;
         let mut deleted = 0;
         loop {
-            left.retain(|p| match delete_tree_within(p, Duration::ZERO) {
-                Ok(there) => {
-                    deleted += usize::from(there);
-                    false
+            left.retain(|p| {
+                if Instant::now() >= until {
+                    return true;
                 }
-                // Only what is known to be a link or a file is left out
-                Err(f) => f.code != EXIT_TARGET_UNSAFE,
+                match delete_tree_within(p, Duration::ZERO) {
+                    Ok(there) => {
+                        deleted += usize::from(there);
+                        false
+                    }
+                    // Only what is known to be a link or a file is left out
+                    Err(f) => f.code != EXIT_TARGET_UNSAFE,
+                }
             });
             if left.is_empty() || Instant::now() >= until {
                 break;
@@ -1030,35 +1039,36 @@ impl Setup<'_> {
         if delete_tree(&self.target)? {
             (self.say)("the service folder was deleted");
         }
+        let mut data_gone = !data || secured.is_ok();
         if data
             && let Some(d) = &self.data
             && secured.is_ok()
         {
             if restored {
-                if delete_tree(d)? {
-                    (self.say)("the service's data was deleted");
+                match delete_tree(d) {
+                    Ok(true) => (self.say)("the service's data was deleted"),
+                    Ok(false) => {}
+                    Err(f) => {
+                        (self.say)(&format!("the service's data was not deleted: {}", f.what));
+                        data_gone = false;
+                    }
                 }
             } else if d.is_dir() {
                 // What the adapters' drivers were is needed to restore them
                 // later
                 let records = bluecaster_core::paths::driver_records_dir(d);
-                retry_in_use(IN_USE_WAIT, || delete_all_but(d, &records))
-                    .map_err(|e| fail(EXIT_FAILED, io_kind(&e)))?;
-                (self.say)("the service's data was deleted, except the adapters' driver records");
+                match retry_in_use(IN_USE_WAIT, || delete_all_but(d, &records)) {
+                    Ok(()) => (self.say)("the service's data was deleted, except the adapters' driver records"),
+                    Err(e) => (self.say)(&format!("the service's data was not deleted: {}", io_kind(&e))),
+                }
             }
+            data_gone &= self.delete_set_aside(d);
         }
-        let set_aside_gone = match &self.data {
-            Some(d) if data && secured.is_ok() => self.delete_set_aside(d),
-            _ => true,
-        };
         if !restored {
             return Err(fail(EXIT_ADAPTERS_LEFT, "the service was removed, but not every adapter was given back"));
         }
-        if data && let Err(f) = secured {
-            return Err(fail(f.code, "the service was removed, but its data was not deleted"));
-        }
-        if !set_aside_gone {
-            return Err(fail(EXIT_FAILED, "the service was removed, but data that was moved aside is left"));
+        if !data_gone {
+            return Err(fail(EXIT_DATA_LEFT, "the service was removed, but some of its data is left"));
         }
         Ok(())
     }
@@ -1358,7 +1368,7 @@ mod tests {
             // Nothing is deleted in a folder that others may still change
             if untrusted.0.is_none() {
                 assert_eq!(read(d.data().join("settings.json")), "{}");
-                assert_eq!(s.remove(false, true).unwrap_err().code, EXIT_TARGET_UNSAFE);
+                assert_eq!(s.remove(false, true).unwrap_err().code, EXIT_DATA_LEFT);
                 assert_eq!(read(d.data().join("settings.json")), "{}");
             }
             let installed = s.install();
@@ -1397,7 +1407,9 @@ mod tests {
         // Only when the data is to go
         setup(&d, &scm, &v, Policy::Unchecked).remove(false, false).unwrap();
         assert!(beside("1").is_dir());
-        setup(&d, &scm, &v, Policy::Unchecked).remove(false, true).unwrap();
+        let mut s = setup(&d, &scm, &v, Policy::Unchecked);
+        s.in_use = Duration::from_secs(10);
+        s.remove(false, true).unwrap();
         assert!(!beside("1").exists() && !beside("27").exists());
         assert!(beside("mine").is_dir() && beside("4").is_file());
         assert_eq!(read(elsewhere.join("theirs")), "x");
@@ -1425,12 +1437,25 @@ mod tests {
         let mut s = setup(&d, &scm, &v, Policy::Unchecked);
         s.in_use = Duration::from_secs(1);
         let started = Instant::now();
-        assert_eq!(s.remove(false, true).unwrap_err().code, EXIT_FAILED);
+        assert_eq!(s.remove(false, true).unwrap_err().code, EXIT_DATA_LEFT);
         assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
         assert!(beside(1).is_dir() && !beside(6).exists());
         drop(open);
         s.remove(false, true).unwrap();
         assert!((1..=6).all(|n| !beside(n).exists()));
+    }
+
+    /// Once the time is over, no other folder is begun
+    #[test]
+    fn no_folder_is_begun_after_the_deadline() {
+        let d = Dirs::new("set-aside-late");
+        let folder = d.root.join("ProgramData-BlueCaster.untrusted-1");
+        std::fs::create_dir_all(&folder).unwrap();
+        let (scm, v) = (FakeScm::default(), FakeVerifier(Signature::Unsigned));
+        let mut s = setup(&d, &scm, &v, Policy::Unchecked);
+        s.in_use = Duration::ZERO;
+        assert_eq!(s.remove(false, true).unwrap_err().code, EXIT_DATA_LEFT);
+        assert!(folder.is_dir());
     }
 
     /// A folder that cannot be opened may have pairing keys in it: it counts
@@ -1455,8 +1480,9 @@ mod tests {
         let say = |s: &str| said.borrow_mut().push(s.to_string());
         let (scm, v) = (FakeScm::default(), FakeVerifier(Signature::Unsigned));
         let mut s = setup(&d, &scm, &v, Policy::Unchecked);
+        s.in_use = Duration::from_millis(500);
         s.say = &say;
-        assert_eq!(s.remove(false, true).unwrap_err().code, EXIT_FAILED);
+        assert_eq!(s.remove(false, true).unwrap_err().code, EXIT_DATA_LEFT);
         assert!(said.borrow().iter().any(|l| l.starts_with("0 of 1 folders")), "{:?}", said.borrow());
         drop(open);
         s.remove(false, true).unwrap();
@@ -1868,7 +1894,7 @@ mod tests {
         assert_eq!(read(elsewhere.join("keep.txt")), "keep");
         // A data folder that is a junction is refused as a whole
         assert!(junction(&d.data(), &elsewhere));
-        assert_eq!(setup(&d, &scm, &v, Policy::Unchecked).remove(false, true).unwrap_err().code, EXIT_TARGET_UNSAFE);
+        assert_eq!(setup(&d, &scm, &v, Policy::Unchecked).remove(false, true).unwrap_err().code, EXIT_DATA_LEFT);
         assert_eq!(read(elsewhere.join("keep.txt")), "keep");
         std::fs::remove_dir(d.data()).unwrap();
         // A source program that is a junction (folder) is refused

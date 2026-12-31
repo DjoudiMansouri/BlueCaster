@@ -689,6 +689,7 @@
   "ui.service.unneeded": "키보드 및 마우스 지원이 꺼져 있어 서비스가 더 이상 필요하지 않습니다.",
   "ui.service.remove_data": "서비스의 설정과 페어링 정보도 삭제",
   "ui.service.failed": "BlueCaster 서비스를 변경하지 못했습니다(오류 %u).",
+  "ui.service.data_left": "서비스는 제거되었지만 일부 데이터가 남아 있습니다. C:\\ProgramData에서 이름이 BlueCaster로 시작하는 폴더를 삭제하세요.",
   "ui.service.not_started": "BlueCaster에서 서비스 설정을 시작하지 못했습니다.",
   "ui.service.outdated_title": "BlueCaster 서비스를 업데이트해야 합니다",
   "ui.service.outdated_body": "앱과 서비스의 버전이 같아야 BlueCaster를 사용할 수 있습니다.",

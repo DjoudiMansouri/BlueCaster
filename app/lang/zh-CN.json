@@ -689,6 +689,7 @@
   "ui.service.unneeded": "键盘和鼠标支持已关闭，因此不再需要此服务。",
   "ui.service.remove_data": "同时删除该服务的设置和配对信息",
   "ui.service.failed": "无法更改 BlueCaster 服务（错误 %u）。",
+  "ui.service.data_left": "服务已移除，但仍留有部分数据。请删除 C:\\ProgramData 中名称以 BlueCaster 开头的文件夹。",
   "ui.service.not_started": "BlueCaster 无法启动服务设置。",
   "ui.service.outdated_title": "BlueCaster 服务需要更新",
   "ui.service.outdated_body": "应用和服务的版本必须相同，BlueCaster 才能使用。",

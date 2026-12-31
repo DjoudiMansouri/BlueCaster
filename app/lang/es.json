@@ -689,6 +689,7 @@
   "ui.service.unneeded": "La compatibilidad con teclado y ratón está desactivada, por lo que el servicio ya no es necesario.",
   "ui.service.remove_data": "Eliminar también la configuración y los emparejamientos del servicio",
   "ui.service.failed": "No se pudo cambiar el servicio de BlueCaster (error %u).",
+  "ui.service.data_left": "Se quitó el servicio, pero quedan algunos de sus datos. Elimine las carpetas de C:\\ProgramData cuyo nombre empiece por BlueCaster.",
   "ui.service.not_started": "BlueCaster no pudo iniciar la configuración del servicio.",
   "ui.service.outdated_title": "El servicio de BlueCaster necesita una actualización",
   "ui.service.outdated_body": "BlueCaster solo funciona si la aplicación y el servicio tienen la misma versión.",

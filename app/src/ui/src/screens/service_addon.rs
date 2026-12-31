@@ -45,6 +45,7 @@ fn kind(s: &ServiceState) -> ServiceKind {
 fn outcome(o: &ServiceOutcome) -> SetupOutcome {
     match o {
         ServiceOutcome::Done => SetupOutcome::Done,
+        ServiceOutcome::DataLeft => SetupOutcome::DataLeft,
         ServiceOutcome::Declined => SetupOutcome::Declined,
         ServiceOutcome::Failed { code } => SetupOutcome::Failed(*code),
         ServiceOutcome::NotStarted { .. } => SetupOutcome::NotStarted,

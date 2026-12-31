@@ -689,6 +689,7 @@
   "ui.service.unneeded": "鍵盤和滑鼠支援已關閉，因此不再需要此服務。",
   "ui.service.remove_data": "同時刪除此服務的設定和配對資訊",
   "ui.service.failed": "無法變更 BlueCaster 服務 (錯誤 %u)。",
+  "ui.service.data_left": "服務已移除，但仍留有部分資料。請刪除 C:\\ProgramData 中名稱以 BlueCaster 開頭的資料夾。",
   "ui.service.not_started": "BlueCaster 無法啟動服務設定。",
   "ui.service.outdated_title": "BlueCaster 服務需要更新",
   "ui.service.outdated_body": "應用程式與服務的版本必須相同，才能使用 BlueCaster。",

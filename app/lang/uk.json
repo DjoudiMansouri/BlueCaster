@@ -689,6 +689,7 @@
   "ui.service.unneeded": "Підтримку клавіатури й миші вимкнено, тому служба більше не потрібна.",
   "ui.service.remove_data": "Також видалити параметри й сполучення служби",
   "ui.service.failed": "Не вдалося змінити службу BlueCaster (помилка %u).",
+  "ui.service.data_left": "Службу видалено, але частина її даних залишилася. Видаліть у C:\\ProgramData папки, назви яких починаються з BlueCaster.",
   "ui.service.not_started": "BlueCaster не вдалося запустити налаштування служби.",
   "ui.service.outdated_title": "Службу BlueCaster потрібно оновити",
   "ui.service.outdated_body": "BlueCaster працює, лише якщо версії програми та служби збігаються.",

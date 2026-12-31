@@ -579,10 +579,11 @@ core keeps all its data in that folder instead of the user's folder.
   if the signed catalog of an installed driver package lists the file's content,
   or if BlueCaster downloads the same file itself. The log says how many files
   the core did not use.
-- Windows' Cryptographic Services answer that question. If they do not answer
-  while the PC starts, the core waits up to 20 seconds in total. The files then
-  stay unused until Cryptographic Services answer again. The BlueCaster service
-  does not depend on them. If it did, stopping them would also stop Bluetooth
+- The core looks up the catalogs through the Windows service "Cryptographic
+  Services". If that service does not respond, the core waits up to 20 seconds in
+  total. After that, the files stay unused until the service responds. The
+  BlueCaster service is deliberately not registered as dependent on Cryptographic
+  Services. Otherwise, stopping Cryptographic Services would also stop Bluetooth
   keyboards on the sign-in screen.
 - This check does not compare versions. A user can still place an older firmware
   file that comes from a genuine signed driver package.
@@ -964,7 +965,7 @@ own prompt.
 - `--remove-data` also deletes `%ProgramData%\BlueCaster` and the
   `BlueCaster.untrusted-<n>` folders beside it. The tool secures
   the folder first, as the core does at every start. If that fails, the tool
-  deletes no data and exits with code 22, or 26 with `--restore-adapters`.
+  deletes no data and exits with code 27, or 26 with `--restore-adapters`.
 - `--restore-adapters` returns to Windows the adapters that were assigned while
   the service ran.
   - The tool stops the service, then runs the service folder's
@@ -989,7 +990,7 @@ own prompt.
 | Exit code | Meaning |
 | --- | --- |
 | 0 | done |
-| 1 | failed (install and update undo everything; remove may leave some data behind) |
+| 1 | failed (install and update undo everything) |
 | 2 | bad arguments |
 | 5 | not elevated |
 | 20 | a file to copy is missing |
@@ -999,6 +1000,7 @@ own prompt.
 | 24 | the service could not be registered, stopped, started or deleted |
 | 25 | run from the service folder |
 | 26 | the service was removed, but not every adapter was restored (`--restore-adapters`) |
+| 27 | the service was removed, but some of its data could not be deleted (`--remove-data`) |
 | 1060 | nothing to update |
 
 #### Signatures
