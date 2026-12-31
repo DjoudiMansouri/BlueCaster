@@ -913,7 +913,7 @@
   "ui.dev.classic_calib_delay_only": "Delay only",
   "ui.dev.classic_calib_delay_only_hint": "Sets the delays only. Use it when the speakers' volumes already match.",
   "ui.dev.classic_master_sync_windows": "Sync with Windows",
-  "ui.dev.classic_master_sync_windows_hint": "The four together follow the Windows volume. Off: the Windows volume leaves the surround alone.",
+  "ui.dev.classic_master_sync_windows_hint": "The volume of all four speakers and the Windows volume move together.",
   "ui.dev.classic_calibrating": "Calibrating: %s of %s cycles",
   "ui.dev.classic_calibrated": "Calibrated: %s",
   "ui.dev.classic_calibration_failed": "Calibration failed: %s",
