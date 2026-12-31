@@ -254,14 +254,9 @@ fn the_service_core_closes_for_the_user_and_keeps_running() {
         let mut events = Vec::new();
         // More detail needs an administrator, as others read the log too
         let set = c.ask("diag.set_verbose", Some(json!({"level": "debug"})), &mut events).await;
-        if win_sys::elevation::is_elevated() {
-            assert_eq!(set, "ok");
-            if !events.iter().any(|e| e == "verbose") {
-                assert_eq!(c.event("verbose").await["value"]["level"], "debug");
-            }
-        } else {
-            assert_eq!(set, ipc::access::NEEDS_ADMIN);
-        }
+        // This test is not one of BlueCaster's programs: elevated or not, it
+        // is refused
+        assert_eq!(set, ipc::access::NEEDS_ADMIN);
         assert_eq!(c.ask("diag.set_verbose", Some(json!({"level": null})), &mut events).await, "ok");
         // The most detailed log names a request without its arguments
         c.ask("pc_link.forget", Some(json!({"id": "an-argument-to-hide"})), &mut events).await;
