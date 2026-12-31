@@ -43,6 +43,9 @@ const RETRY_MANAGER: Duration = Duration::from_secs(30);
 const WINRT_TIMEOUT: Duration = Duration::from_secs(2);
 /// A player asked to fast forward plays faster within
 const SEEK_START: Duration = Duration::from_secs(3);
+/// How often the clients are told the position while the player seeks (MCS
+/// 3.7.1: it should be notified then, how often is up to the server)
+const SEEK_POSITION_EVERY: Duration = Duration::from_secs(1);
 /// 100 ns units per 0.01 s
 const TICKS_PER_CENTISECOND: i64 = 100_000;
 
@@ -217,12 +220,25 @@ struct Worker {
     /// media key ([`route`])
     last: Option<(u8, bool)>,
     seeks: Seeks,
+    /// The app ID of the player that took a Fast Forward or Fast Rewind and no
+    /// Play, Pause or Stop since. It may still seek, whatever the state read
+    /// says: many players do not report their speed.
+    sought: Option<String>,
+    /// When the clients were last told a change
+    told: Instant,
 }
 
 /// Whether the player seeks. Windows' media session never says so: it is
 /// read from the playback rate ([`mcp_model::seeking_speed_from_rate`]). A
 /// player that jumps ahead instead keeps its rate and is not told as seeking.
+///
+/// What it knows is about one player and one track: another player's rate, or
+/// the next track's, says nothing about a seek asked for before.
 struct Seeks {
+    /// The player's app ID
+    app: String,
+    /// The track (None: not known yet)
+    track: Option<u32>,
     /// The playback rate while not seeking
     normal: f64,
     /// A Fast Forward the player took, and when
@@ -233,13 +249,27 @@ struct Seeks {
 
 impl Default for Seeks {
     fn default() -> Seeks {
-        Seeks { normal: 1.0, forward: None, begun: false }
+        Seeks { app: String::new(), track: None, normal: 1.0, forward: None, begun: false }
     }
 }
 
 impl Seeks {
-    /// The player took the command `op` at `now`
-    fn took(&mut self, op: u8, now: Instant) {
+    /// `app` is the player now, playing `track` (None: not known now)
+    fn of(&mut self, app: &str, track: Option<u32>) {
+        if self.app != app {
+            *self = Seeks { app: app.to_string(), track, ..Seeks::default() };
+        } else if track.is_some() && self.track != track {
+            if self.track.is_some() {
+                self.forward = None;
+                self.begun = false;
+            }
+            self.track = track;
+        }
+    }
+
+    /// The player `app` took the command `op` at `now`
+    fn took(&mut self, app: &str, op: u8, now: Instant) {
+        self.of(app, None);
         if op == OP_FAST_FORWARD {
             // Again while seeking: faster still, or the same
             self.forward = Some(now);
@@ -263,6 +293,23 @@ impl Seeks {
             self.normal = rate;
         }
         speed
+    }
+}
+
+/// Whether a Play has nothing to do: the player plays already. Not after a
+/// Fast Forward or Fast Rewind (`sought`): Play is what ends those, and a
+/// player that seeks may read as playing.
+fn plays_already(state: u8, sought: bool) -> bool {
+    state == STATE_PLAYING && !sought
+}
+
+/// The player that may still seek after `app` answered the command `op`
+/// (`ok`; None: no answer, it may have taken it)
+fn sought_after(sought: Option<String>, app: &str, op: u8, ok: Option<bool>) -> Option<String> {
+    match op {
+        OP_FAST_FORWARD | OP_FAST_REWIND if ok != Some(false) => Some(app.to_string()),
+        OP_PLAY | OP_PAUSE | OP_STOP if ok == Some(true) && sought.as_deref() == Some(app) => None,
+        _ => sought,
     }
 }
 
@@ -312,6 +359,8 @@ impl Worker {
             names: HashMap::new(),
             last: None,
             seeks: Seeks::default(),
+            sought: None,
+            told: Instant::now(),
         }
     }
 
@@ -320,11 +369,17 @@ impl Worker {
     }
 
     /// New state; `changed` unless only the position moved on as expected
-    fn publish(&self, next: MediaInfo) {
+    fn publish(&mut self, next: MediaInfo) {
         let prev = std::mem::replace(&mut self.shared.lock().info, next.clone());
         if !prev.differs_from(&next, now_ms()) {
+            // While it seeks, the clients are told the position regularly
+            if next.state == STATE_SEEKING && self.told.elapsed() >= SEEK_POSITION_EVERY {
+                self.told = Instant::now();
+                (self.changed)();
+            }
             return;
         }
+        self.told = Instant::now();
         tracing::debug!(
             "MCP media: changed: state {}, track {:08x} -> {:08x}, duration {} cs, position {} cs, rate {}, seeking {}, seek {}",
             mcp_model::state_name(next.state),
@@ -411,6 +466,15 @@ impl Worker {
             // paused, stopped, opened, changing
             _ => STATE_PAUSED,
         };
+        let mut artist = String::new();
+        let mut track = None;
+        if let Some(props) = wait_result!(s.TryGetMediaPropertiesAsync()) {
+            mi.title = props.Title().map(|t| t.to_string_lossy()).unwrap_or_default();
+            artist = props.Artist().map(|t| t.to_string_lossy()).unwrap_or_default();
+            // Without the duration: players give it later than the title
+            track = (!mi.title.is_empty()).then(|| fold_hash(&format!("{}\n{artist}", mi.title)));
+        }
+        self.seeks.of(&aumid, track);
         // How fast the position moves
         let mut speed = mi.rate;
         if let Ok(rate) = pb.PlaybackRate().and_then(|r| r.Value()) {
@@ -426,11 +490,6 @@ impl Worker {
             mi.can_seek = can.IsPlaybackPositionEnabled().unwrap_or(false);
             mi.can_fast_forward = can.IsFastForwardEnabled().unwrap_or(false);
             mi.can_rewind = can.IsRewindEnabled().unwrap_or(false);
-        }
-        let mut artist = String::new();
-        if let Some(props) = wait_result!(s.TryGetMediaPropertiesAsync()) {
-            mi.title = props.Title().map(|t| t.to_string_lossy()).unwrap_or_default();
-            artist = props.Artist().map(|t| t.to_string_lossy()).unwrap_or_default();
         }
         let tl = s.GetTimelineProperties().ok()?;
         let start = tl.StartTime().ok()?.Duration;
@@ -487,7 +546,10 @@ impl Worker {
             }
             return RESULT_SUCCESS;
         };
-        match route(&mut self.last, op, matches!(cur.state, STATE_PLAYING | STATE_SEEKING)) {
+        let app = s.SourceAppUserModelId().map(|a| a.to_string_lossy()).unwrap_or_default();
+        let sought = self.sought.as_ref() == Some(&app);
+        let plays = sought || matches!(cur.state, STATE_PLAYING | STATE_SEEKING);
+        match route(&mut self.last, op, plays) {
             Route::Session => {}
             Route::Done => {
                 tracing::info!("MCP: {} again: already sent as the media key", mcp_model::opcode_name(op));
@@ -507,7 +569,7 @@ impl Worker {
             }
         }
         let ok: Option<bool> = match op {
-            OP_PLAY if cur.state == STATE_PLAYING => Some(true),
+            OP_PLAY if plays_already(cur.state, sought) => Some(true),
             OP_PLAY => wait_result!(s.TryPlayAsync()),
             OP_PAUSE => wait_result!(s.TryPauseAsync()),
             OP_STOP => {
@@ -557,8 +619,9 @@ impl Worker {
                 Some(false) => "refused by the player",
             }
         );
+        self.sought = sought_after(self.sought.take(), &app, op, ok);
         if ok == Some(true) {
-            self.seeks.took(op, Instant::now());
+            self.seeks.took(&app, op, Instant::now());
         }
         if ok == Some(true) { RESULT_SUCCESS } else { RESULT_COMMAND_CANNOT_BE_COMPLETED }
     }
@@ -837,7 +900,7 @@ mod tests {
         assert_eq!(seeks.read(true, 1.5, at(0)), 0);
         assert_eq!(seeks.normal, 1.5);
         // Fast Forward: the player needs a moment, then seeks for long
-        seeks.took(OP_FAST_FORWARD, at(1));
+        seeks.took("", OP_FAST_FORWARD, at(1));
         assert_eq!(seeks.read(true, 1.5, at(1)), 0);
         assert_eq!(seeks.read(true, 4.0, at(2)), 4);
         assert_eq!(seeks.read(true, 8.0, at(60)), 8);
@@ -846,7 +909,7 @@ mod tests {
         assert_eq!(seeks.read(true, 1.5, at(61)), 0);
         assert_eq!(seeks.read(true, 2.0, at(61)), 0);
         // A player that jumped ahead instead
-        seeks.took(OP_FAST_FORWARD, at(70));
+        seeks.took("", OP_FAST_FORWARD, at(70));
         assert_eq!(seeks.read(true, 2.0, at(71)), 0);
         assert_eq!(seeks.read(true, 3.0, at(74)), 0);
         // Back is a seek, whoever asked. Paused: none
@@ -854,10 +917,68 @@ mod tests {
         assert_eq!(seeks.normal, 3.0);
         assert_eq!(seeks.read(false, -2.0, at(81)), 0);
         // Play ends a seek for a player that keeps its rate
-        seeks.took(OP_FAST_FORWARD, at(90));
+        seeks.took("", OP_FAST_FORWARD, at(90));
         assert_eq!(seeks.read(true, 6.0, at(91)), 6);
-        seeks.took(OP_PLAY, at(92));
+        seeks.took("", OP_PLAY, at(92));
         assert_eq!(seeks.read(true, 6.0, at(93)), 0);
+    }
+
+    /// A Fast Forward in one player made another's faster playback a seek
+    #[test]
+    fn a_seek_belongs_to_its_player_and_track() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let sought = || {
+            let mut seeks = Seeks::default();
+            seeks.of("player", Some(1));
+            seeks.took("player", OP_FAST_FORWARD, at(0));
+            assert_eq!(seeks.read(true, 4.0, at(1)), 4);
+            seeks
+        };
+        let mut seeks = sought();
+        seeks.of("podcasts", Some(2));
+        assert_eq!(seeks.read(true, 1.5, at(300)), 0);
+        assert_eq!(seeks.normal, 1.5);
+        let mut seeks = sought();
+        seeks.of("player", Some(2));
+        assert_eq!(seeks.read(true, 1.5, at(2)), 0, "the next track");
+        // The same track, or its title not read this time
+        for track in [Some(1), None] {
+            let mut seeks = sought();
+            seeks.of("player", track);
+            assert_eq!(seeks.read(true, 4.0, at(60)), 4);
+        }
+        // The command went to a player not read yet
+        let mut seeks = sought();
+        seeks.took("podcasts", OP_FAST_FORWARD, at(10));
+        seeks.of("podcasts", Some(2));
+        assert_eq!(seeks.read(true, 2.0, at(11)), 2);
+    }
+
+    /// Hold-to-seek ends with a Play. A player that does not report its speed
+    /// reads as playing meanwhile, and was left seeking.
+    #[test]
+    fn play_after_a_seek_goes_to_the_player() {
+        assert!(plays_already(STATE_PLAYING, false));
+        assert!(!plays_already(STATE_PAUSED, false) && !plays_already(STATE_SEEKING, false));
+        assert!(!plays_already(STATE_PLAYING, true));
+        let after = |sought: Option<&str>, op, ok| sought_after(sought.map(String::from), "a", op, ok);
+        for op in [OP_FAST_FORWARD, OP_FAST_REWIND] {
+            assert_eq!(after(None, op, Some(true)).as_deref(), Some("a"));
+            assert_eq!(after(None, op, None).as_deref(), Some("a"), "it may have taken it");
+            assert_eq!(after(None, op, Some(false)), None);
+            assert_eq!(after(Some("a"), op, Some(false)).as_deref(), Some("a"), "still the first one's");
+        }
+        for op in [OP_PLAY, OP_PAUSE, OP_STOP] {
+            assert_eq!(after(Some("a"), op, Some(true)), None);
+            assert_eq!(after(Some("a"), op, Some(false)).as_deref(), Some("a"));
+            assert_eq!(after(Some("b"), op, Some(true)).as_deref(), Some("b"), "another player");
+        }
+        assert_eq!(after(Some("a"), OP_NEXT_TRACK, Some(true)).as_deref(), Some("a"));
+        // And a Pause goes to it too, not out as the toggling key
+        let mut last = None;
+        assert_eq!(route(&mut last, OP_FAST_FORWARD, false), Route::Session);
+        assert_eq!(route(&mut last, OP_PAUSE, true), Route::Session);
     }
 
     #[test]

@@ -368,6 +368,8 @@ impl MediaInfo {
             media_state: self.state != old.state,
             track_position: track
                 || self.state != old.state
+                // Seeking: with every look, as long as it moves (MCS 3.7.1)
+                || (self.state == STATE_SEEKING && p != old.position)
                 || (p < 0) != (q < 0)
                 || (p as i64 - q as i64).abs() > POSITION_JUMP as i64,
             playback_speed: self.playback_speed() != old.playback_speed(),
@@ -752,6 +754,11 @@ mod tests {
         assert!(ch.seeking_speed && ch.media_state && ch.track_position && !ch.playback_speed);
         assert!(seek(4).changes_since(&seek(2), 5000).seeking_speed);
         assert!(seek(4).differs_from(&seek(2), 5000));
+        // The position while it seeks, but not while it plays or at the end
+        let told = |info: &MediaInfo, now| info.changes_since(info, now).track_position;
+        assert!(told(&seek(2), 6000) && !told(&seek(2), 5000) && !told(&playing(500, 1.0), 6000));
+        let at_the_end = MediaInfo { position: 1000, ..seek(2) };
+        assert!(!told(&at_the_end, 6000));
         assert!(playing(500, 1.0).changes_since(&seek(2), 5000).seeking_speed);
 
         for (rate, normal, asked, speed) in [

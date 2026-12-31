@@ -995,6 +995,12 @@ A case runs `bluecaster-core.exe --cli --hci-tcp 127.0.0.1:<port> --le-audio
 - SMTC never says that a player seeks. Media State "seeking" and Seeking Speed
   come from the playback rate: below 0, or higher than before within 3 s of a
   Fast Forward. A player that jumps ahead instead is not told as seeking.
+  Another player or track starts over.
+- After a Fast Forward or Fast Rewind, Play always goes to the player, even if
+  it reads as playing: many players do not report their speed.
+- While the player seeks, Track Position is notified every second (MCS 3.7.1:
+  it should be, at a rate the server chooses). While it plays at a constant
+  speed, only a jump is notified.
 - Long reads of changing text return 0x80.
 - Notifications are truncated to ATT_MTU - 3 at a UTF-8 boundary.
 
