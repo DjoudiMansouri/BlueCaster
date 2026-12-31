@@ -440,13 +440,43 @@ const CALIBRATION_SKIP: u32 = 2;
 struct ClassicVolumes {
     seen: [Option<u8>; 4],
     quiet_until: [Instant; 4],
+    /// Set here, not read back yet: `seen` is what was asked for
+    asked: [bool; 4],
     /// The four together (the stream's volume shown): its moves move each
     master: Option<u8>,
 }
 
 impl Default for ClassicVolumes {
     fn default() -> Self {
-        ClassicVolumes { seen: [None; 4], quiet_until: [Instant::now(); 4], master: None }
+        ClassicVolumes { seen: [None; 4], quiet_until: [Instant::now(); 4], asked: [false; 4], master: None }
+    }
+}
+
+impl ClassicVolumes {
+    /// A volume set here: not taken as one changed on the speaker for a
+    /// moment
+    fn set(&mut self, i: usize, volume: u8, at: Instant) {
+        self.seen[i] = Some(volume);
+        self.quiet_until[i] = at + CLASSIC_VOLUME_QUIET;
+        self.asked[i] = true;
+    }
+
+    /// The volumes read: the first of `watched` that moved since, and by how
+    /// much. A speaker with coarse steps rounds the volume it was set to:
+    /// that is where it now stands, not a move the others follow.
+    fn read(&mut self, now: [Option<u8>; 4], watched: [Option<usize>; 2], at: Instant) -> Option<(usize, i16)> {
+        let mut moves = [None; 4];
+        for i in 0..4 {
+            if at < self.quiet_until[i] {
+                continue;
+            }
+            if let (Some(was), Some(is)) = (self.seen[i], now[i]) {
+                let rounded = std::mem::take(&mut self.asked[i]) && was.abs_diff(is) <= CLASSIC_VOLUME_ROUNDING;
+                moves[i] = (was != is && !rounded).then(|| i16::from(is) - i16::from(was));
+            }
+            self.seen[i] = now[i];
+        }
+        watched.into_iter().flatten().find_map(|i| moves[i].map(|by| (i, by)))
     }
 }
 
@@ -454,6 +484,8 @@ impl Default for ClassicVolumes {
 /// here is not taken as one changed on the speaker
 const CLASSIC_VOLUME_POLL: Duration = Duration::from_millis(400);
 const CLASSIC_VOLUME_QUIET: Duration = Duration::from_millis(1500);
+/// A speaker with 16 volume steps can end up this far from a volume set
+const CLASSIC_VOLUME_ROUNDING: u8 = 8;
 /// Classic surround's calibration evens the levels roughly with the
 /// speakers' own volumes: a step (of 127) taken as this many dB
 const CALIBRATION_DB_PER_STEP: f32 = 0.4;
@@ -5669,8 +5701,7 @@ impl CoreState {
         {
             let mut w = self.classic_vol.lock().unwrap_or_else(|e| e.into_inner());
             if i < 4 {
-                w.seen[i] = Some(volume);
-                w.quiet_until[i] = Instant::now() + CLASSIC_VOLUME_QUIET;
+                w.set(i, volume, Instant::now());
             }
         }
         // A stereo side's channel: the device at the louder one's volume,
@@ -5695,10 +5726,8 @@ impl CoreState {
             self.classic_set_levels(&[(first, db[0]), (first + 1, db[1])]).await;
             {
                 let mut w = self.classic_vol.lock().unwrap_or_else(|e| e.into_inner());
-                w.seen[first] = Some(v[0]);
-                w.seen[first + 1] = Some(v[1]);
-                w.quiet_until[first] = Instant::now() + CLASSIC_VOLUME_QUIET;
-                w.quiet_until[first + 1] = Instant::now() + CLASSIC_VOLUME_QUIET;
+                w.set(first, v[0], Instant::now());
+                w.set(first + 1, v[1], Instant::now());
             }
             self.classic_send_volume(&config, first, device).await;
             return;
@@ -5809,17 +5838,7 @@ impl CoreState {
                 }
                 let moved = {
                     let mut w = me.classic_vol.lock().unwrap_or_else(|e| e.into_inner());
-                    let at = Instant::now();
-                    let find = |w: &ClassicVolumes, c: usize| {
-                        let (was, is) = (w.seen[c]?, now[c]?);
-                        (was != is && at >= w.quiet_until[c]).then(|| (c, i16::from(is) - i16::from(was)))
-                    };
-                    let moved = main.and_then(|m| find(&w, m)).or_else(|| windows_carrier.and_then(|c| find(&w, c)));
-                    for i in 0..4 {
-                        if at >= w.quiet_until[i] {
-                            w.seen[i] = now[i];
-                        }
-                    }
+                    let moved = w.read(now, [main, windows_carrier], Instant::now());
                     moved.map(|(m, by)| (m, by, w.seen))
                 };
                 let Some((m, by, seen)) = moved else {
@@ -13325,6 +13344,37 @@ mod tests {
         assert_eq!(classic_in_range(64, true), 64);
         assert_eq!(classic_in_range(0, false), 0);
         assert_eq!(classic_in_range(127, false), 127);
+    }
+
+    #[test]
+    fn a_speakers_rounding_is_not_taken_as_a_volume_change() {
+        let t0 = Instant::now();
+        let later = t0 + CLASSIC_VOLUME_QUIET;
+        let watched = [None, Some(0)];
+        let mut w = ClassicVolumes::default();
+        // The slider set all to 100, the front left one stands at 96
+        for i in 0..4 {
+            w.set(i, 100, t0);
+        }
+        let now = [Some(96), Some(100), Some(100), Some(100)];
+        assert_eq!(w.read(now, watched, t0), None);
+        assert_eq!(w.read(now, watched, later), None);
+        // From there its own changes move the others, also small ones
+        assert_eq!(w.read([Some(92), Some(100), Some(100), Some(100)], watched, later), Some((0, -4)));
+        // Another speaker's do not, unless it is the main one
+        let now = [Some(92), Some(80), Some(100), Some(100)];
+        assert_eq!(w.read(now, watched, later), None);
+        let now = [Some(92), Some(90), Some(100), Some(100)];
+        assert_eq!(w.read(now, [Some(1), Some(0)], later), Some((1, 10)));
+    }
+
+    #[test]
+    fn a_large_change_just_after_a_set_volume_is_still_followed() {
+        let t0 = Instant::now();
+        let mut w = ClassicVolumes::default();
+        w.set(0, 100, t0);
+        let now = [Some(60), None, None, None];
+        assert_eq!(w.read(now, [None, Some(0)], t0 + CLASSIC_VOLUME_QUIET), Some((0, -40)));
     }
 
     #[test]
