@@ -64,7 +64,7 @@ impl SourceRequest {
             SourceRequest::PcLink => ("pc_link", String::new()),
             SourceRequest::Cable { .. } => ("cable", String::new()),
         };
-        SourceInfo { kind, name, waiting: false }
+        SourceInfo { kind, name, waiting: false, unavailable: false }
     }
 }
 
@@ -93,6 +93,8 @@ pub struct SourceInfo {
     pub kind: &'static str,
     /// The virtual or output device's name, or the application's executable
     pub name: String,
-    /// Application capture: the application is not running
+    /// Waiting for an application or device capture.
     pub waiting: bool,
+    /// A device could not be reopened or started, other than exclusive use.
+    pub unavailable: bool,
 }

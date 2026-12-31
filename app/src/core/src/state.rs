@@ -2474,7 +2474,7 @@ fn convert<T: serde::Serialize, U: serde::de::DeserializeOwned>(v: &T) -> Option
 }
 
 fn to_ipc_source(s: &bluecaster_core::SourceInfo) -> SourceInfo {
-    SourceInfo { kind: s.kind.to_string(), name: s.name.clone(), waiting: s.waiting }
+    SourceInfo { kind: s.kind.to_string(), name: s.name.clone(), waiting: s.waiting, unavailable: s.unavailable }
 }
 
 /// How long a stop waits for the receivers to be told (one still looking
@@ -4098,6 +4098,7 @@ impl CoreState {
     /// a cable that came is taken into use, and the UI reads its lists again
     pub fn audio_endpoints_changed(&self) {
         let _ = self.look_at_outputs();
+        self.service.audio_endpoints_changed();
         let n = self.with_snapshot(|s| s.audio_endpoints).wrapping_add(1);
         self.publish(Event::AudioEndpoints(n));
     }
@@ -11281,7 +11282,12 @@ mod tests {
                 bitrate_capped: false,
                 hi_res_set: false,
                 low_latency: false,
-                source: bluecaster_core::SourceInfo { kind: "tone", name: String::new(), waiting: false },
+                source: bluecaster_core::SourceInfo {
+                    kind: "tone",
+                    name: String::new(),
+                    waiting: false,
+                    unavailable: false,
+                },
                 details: None,
             }))
         };

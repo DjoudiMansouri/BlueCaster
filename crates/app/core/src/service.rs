@@ -924,6 +924,7 @@ pub(crate) struct Inner {
     turned_off: AtomicBool,
     /// The source the running A2DP session changes to at its next tick
     source_change: Mutex<Option<SourceRequest>>,
+    endpoints_changed: AtomicBool,
     /// The keys a re-pair took out ([`Service::repair_pairing`]): put back
     /// when the device's next connection fails, dropped once it streams
     /// ([`Inner::settle_repair`]). Also in a file (crate::paths::
@@ -1127,6 +1128,10 @@ impl Inner {
 
     pub fn take_source_change(&self) -> Option<SourceRequest> {
         self.source_change.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    pub(crate) fn take_endpoints_changed(&self) -> bool {
+        self.endpoints_changed.swap(false, Ordering::AcqRel)
     }
 
     pub fn take_le_codec_change(&self) -> Option<crate::le_request::LeRequest> {
@@ -3262,6 +3267,7 @@ impl Service {
             waiting: AtomicBool::new(false),
             turned_off: AtomicBool::new(false),
             source_change: Mutex::new(None),
+            endpoints_changed: AtomicBool::new(false),
             repair_backup: Arc::new(Mutex::new(repairs)),
             session_devices: Mutex::new(Vec::new()),
             broadcast_change: Mutex::new(None),
@@ -4048,6 +4054,12 @@ impl Service {
         *self.inner.source_change.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
         self.inner.tick.1.notify_all();
         true
+    }
+
+    /// Recheck the active A2DP capture after the endpoint list has settled.
+    pub fn audio_endpoints_changed(&self) {
+        self.inner.endpoints_changed.store(true, Ordering::Release);
+        self.inner.wake_tick();
     }
 
     /// The running broadcast at another quality or latency (`change` sets
@@ -5785,6 +5797,17 @@ mod tests {
         assert!(!s.plays_to_hearing_aids());
         *s.last_request.lock().unwrap() = with(None);
         assert!(!s.plays_to_hearing_aids());
+    }
+
+    #[test]
+    fn endpoint_notifications_coalesce_until_capture_checks_them() {
+        let s = service();
+        assert!(!s.inner.take_endpoints_changed());
+        s.audio_endpoints_changed();
+        s.audio_endpoints_changed();
+        assert!(s.inner.take_endpoints_changed());
+        assert!(!s.inner.take_endpoints_changed());
+        assert_eq!(s.inner.take_source_change(), None);
     }
 
     #[test]

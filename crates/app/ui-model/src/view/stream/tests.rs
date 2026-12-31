@@ -214,7 +214,12 @@ fn a_makers_app_that_may_hide_the_codec_is_named_in_the_tooltip() {
 #[test]
 fn source_text_names_what_a_stream_captures() {
     let p = Profile { app_exe: "Spotify.exe".into(), app_name: "Spotify".into(), ..sample_profile() };
-    let src = |kind: &str, name: &str, waiting: bool| SourceInfo { kind: kind.into(), name: name.into(), waiting };
+    let src = |kind: &str, name: &str, waiting: bool| SourceInfo {
+        kind: kind.into(),
+        name: name.into(),
+        waiting,
+        unavailable: false,
+    };
     assert_eq!(source_text(&src("tone", "", false), None).text, "Test tone");
     assert_eq!(source_text(&src("loopback", "", false), None).text, "Default device");
     assert_eq!(source_text(&src("virtual", "CABLE Input", false), None).text, "CABLE Input");
@@ -229,6 +234,12 @@ fn source_text_names_what_a_stream_captures() {
     let held = source_text(&src("loopback", "", true), None);
     assert!(held.waiting);
     assert_eq!(held.text, "Another app has exclusive control of the default device");
+    let missing = SourceInfo { unavailable: true, ..src("output", "HDMI", true) };
+    let text = source_text(&missing, None);
+    assert!(text.waiting);
+    assert_eq!(text.text, crate::t!("ui.source.unavailable", "HDMI"));
+    let missing = SourceInfo { unavailable: true, ..src("loopback", "", true) };
+    assert_eq!(source_text(&missing, None).text, crate::t!("ui.source.unavailable", "Default device"));
     assert!(!source_text(&src("tone", "", true), None).waiting);
 }
 

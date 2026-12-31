@@ -2095,7 +2095,12 @@ pub fn diag_text(d: &DiagInput<'_>) -> String {
                 } else {
                     format!(" {}", quoted(&src.name))
                 },
-                if src.waiting { " (waiting for the app to start)" } else { "" }
+                match (src.waiting, src.kind, src.unavailable) {
+                    (false, _, _) => "",
+                    (true, "app", _) => " (waiting for the app to start)",
+                    (true, _, true) => " (source unavailable, retrying capture)",
+                    (true, _, false) => " (device in exclusive use)",
+                }
             );
             if let Some(req) = &i.requested_codec {
                 let _ = writeln!(
@@ -3250,7 +3255,12 @@ mod tests {
             bitrate_capped: false,
             hi_res_set: false,
             low_latency: false,
-            source: crate::stream::SourceInfo { kind: "app", name: "Spotify.exe".into(), waiting: true },
+            source: crate::stream::SourceInfo {
+                kind: "app",
+                name: "Spotify.exe".into(),
+                waiting: true,
+                unavailable: false,
+            },
             details: Some(Box::new(crate::CodecDetails {
                 mtu: 679,
                 rtp: true,

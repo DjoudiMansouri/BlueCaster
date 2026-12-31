@@ -1383,6 +1383,7 @@
   "ui.source.waiting": "Başlaması bekleniyor: %s",
   "ui.source.exclusive": "Başka bir uygulama özel denetime sahip: %s",
   "ui.source.exclusive_default": "Başka bir uygulama varsayılan cihazın özel denetimine sahip",
+  "ui.source.unavailable": "%s kullanılamıyor. Ses yakalama yeniden deneniyor…",
   "ui.codec.none": "—",
   "ui.codec.fallback_unsupported": "(%s desteklenmiyor)",
   "ui.codec.fallback_in_use": "(%s kullanımda)",

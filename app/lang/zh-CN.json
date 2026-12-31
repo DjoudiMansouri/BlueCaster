@@ -1383,6 +1383,7 @@
   "ui.source.waiting": "正在等待 %s 启动",
   "ui.source.exclusive": "另一个应用程序正在独占 %s",
   "ui.source.exclusive_default": "另一个应用程序正在独占默认设备",
+  "ui.source.unavailable": "%s 不可用。正在重试音频捕获…",
   "ui.codec.none": "—",
   "ui.codec.fallback_unsupported": "（不支持 %s）",
   "ui.codec.fallback_in_use": "（%s 被占用）",

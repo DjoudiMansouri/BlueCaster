@@ -1383,6 +1383,7 @@
   "ui.source.waiting": "Warten auf den Start von %s",
   "ui.source.exclusive": "Eine andere Anwendung hat die alleinige Kontrolle über %s",
   "ui.source.exclusive_default": "Eine andere Anwendung hat die alleinige Kontrolle über das Standardgerät",
+  "ui.source.unavailable": "%s ist nicht verfügbar. Audioaufnahme wird erneut versucht…",
   "ui.codec.none": "—",
   "ui.codec.fallback_unsupported": "(%s nicht unterstützt)",
   "ui.codec.fallback_in_use": "(%s wird bereits verwendet)",

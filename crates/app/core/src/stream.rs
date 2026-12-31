@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub use audio_capture::request::{SourceInfo, SourceRequest};
-use audio_capture::supervise::{AppHost, AppSource, DeviceSource, open_or_recording_side};
+use audio_capture::supervise::{AppHost, AppSource, DeviceSource};
 use audio_capture::{Capture, CaptureError, CaptureOptions, Format, Running, SampleFormat, Sink, Source};
 use bt_api::{
     A2dpSource, Adapter, BusyStart, ConfigureError, ConnectFailure, HeadsetMic, Host, Links, ReconnectError, Sdp,
@@ -699,13 +699,17 @@ enum ActiveSource {
 }
 
 impl ActiveSource {
-    /// Nothing to capture for now: an application capture whose app is not
-    /// running, or a device another app holds exclusively
-    fn waiting(&self) -> bool {
-        match self {
-            ActiveSource::Capture(d) => d.waiting(),
-            ActiveSource::App(a) => a.running().is_none(),
-        }
+    /// Also publish transitions between exclusive use and a missing source
+    /// while the capture is still waiting.
+    fn update_status(&self, info: &mut SourceInfo) -> bool {
+        let (waiting, unavailable) = match self {
+            ActiveSource::Capture(d) => (d.waiting(), d.waiting() && !d.held()),
+            ActiveSource::App(a) => (a.running().is_none(), false),
+        };
+        let changed = (info.waiting, info.unavailable) != (waiting, unavailable);
+        info.waiting = waiting;
+        info.unavailable = unavailable;
+        changed
     }
 
     fn running(&self) -> Option<&Running> {
@@ -791,8 +795,8 @@ fn open_source(request: &SourceRequest, rate: u32) -> Result<Option<(DeviceSourc
         silence_behind: codec::dev::overrides().silence_behind,
         low_latency: codec::dev::overrides().low_latency_capture,
     };
-    match open_or_recording_side(&source, &options) {
-        Ok((c, side)) => Ok(Some((DeviceSource::new(source, options, side), c))),
+    match DeviceSource::open(source, options, session_host::devices::default_render_device) {
+        Ok(opened) => Ok(Some(opened)),
         Err(e) => {
             tracing::error!("audio capture: {e}");
             let key = if matches!(e, CaptureError::NoAudioServer) {
@@ -2458,7 +2462,7 @@ impl crate::voice::A2dp for A2dpSide<'_> {
             return Err(Msg::new("error.audio_capture_start"));
         };
         *self.active = active;
-        self.info.source.waiting = self.active.waiting();
+        self.active.update_status(&mut self.info.source);
         self.inner.stream_info(self.info.clone());
         tracing::info!("voice: A2DP resumed ({} {} kbps)", self.kind.name(), self.info.bitrate_kbps);
         Ok(())
@@ -3344,7 +3348,6 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
     // Asked for though not listed: taken as listed from now on (Home's list,
     // Auto) once it has played for a while, not on START
     let mut assumed_once = AssumedOnce::new(forced.filter(|&k| k == kind), Instant::now());
-    inner.notify(StreamState::Streaming, fallback_text.clone().unwrap_or_else(|| Msg::new("status.connected")));
     let mut info = StreamInfo {
         codec: kind.name().into(),
         bitrate_kbps: bitrate,
@@ -3386,7 +3389,8 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
         host.disconnect();
         return inner.notify(StreamState::Error, Msg::new("error.audio_capture_start"));
     };
-    info.source.waiting = active.waiting();
+    active.update_status(&mut info.source);
+    inner.notify(StreamState::Streaming, fallback_text.clone().unwrap_or_else(|| Msg::new("status.connected")));
     inner.stream_info(info.clone());
 
     // AirPods: each bud's battery and noise control over their own channel,
@@ -3493,8 +3497,6 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
     // by Windows)
     let mut input_format = format;
     let mut input_mask = mask;
-    let mut reopen_ticks = 0u32;
-    let mut side_ticks = 0u32;
     let mut lost_for_good = false;
     let mut discontinuities = DiscontinuityLog::default();
     // The bit rate test (developer mode, issue #897): the setup it plans
@@ -3643,7 +3645,6 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
                 break;
             };
             active = started;
-            reopen_ticks = 0;
             let choice = crate::volume_sync::EndpointChoice::for_stream(&req.volume_sync, &next);
             if choice != volume_choice {
                 if let Some(mut v) = volume.take() {
@@ -3653,7 +3654,7 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
                 volume_choice = choice;
             }
             info.source = next.info();
-            info.source.waiting = active.waiting();
+            active.update_status(&mut info.source);
             inner.stream_info(info.clone());
             current_source = next;
         }
@@ -3729,75 +3730,49 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
                 app.attach(&input);
             }
         }
-        // Device capture that Windows ended (device removed, disabled, its
-        // format changed or taken in exclusive mode) is opened again: at
-        // once, every second for ten tries, then every ten seconds (every
-        // second while another app holds it exclusively). While a cable's
-        // recording side stands in for a device held exclusively, the device
-        // itself is tried every second.
+        // The session owns format changes. DeviceSource handles endpoint
+        // changes, exclusive use and the timing of retries independently.
         if let ActiveSource::Capture(dev) = &mut active
             && !headset.active()
+            && let Some(capture) = dev.replacement(inner.take_endpoints_changed())
         {
-            if dev.ended() {
-                let why = dev.running().and_then(Running::end_reason);
-                tracing::warn!("audio capture ended ({why:?}), opening the device again");
-                dev.detach();
-                reopen_ticks = 0;
-            }
-            let mut next = None;
-            if dev.running().is_none() {
-                reopen_ticks += 1;
-                // Held exclusively: back within a second of the app letting go
-                let every = if reopen_ticks <= 50 || dev.held() { 5 } else { 50 };
-                if reopen_ticks % every == 1 {
-                    next = dev.reopen();
+            // The recording side stops before the device starts again
+            dev.detach();
+            let new_format = capture.format();
+            let new_mask = capture.channel_mask();
+            if source_changed((input_format, input_mask), (new_format, new_mask)) {
+                tracing::info!(
+                    "audio capture: format {} Hz {} ch {:?} (mask 0x{input_mask:x}) -> {} Hz {} ch {:?} (mask 0x{new_mask:x}), starting the pipeline anew",
+                    input_format.sample_rate,
+                    input_format.channels,
+                    input_format.sample_format,
+                    new_format.sample_rate,
+                    new_format.channels,
+                    new_format.sample_format
+                );
+                input_format = new_format;
+                input_mask = new_mask;
+                info.source_channels = new_format.channels as u32;
+                info.source_bits = (new_format.sample_format.bytes_per_sample() * 8) as u32;
+                let renewed = restart_pipeline(
+                    &mut pipeline,
+                    kind,
+                    &encoder_config,
+                    (input_format, input_mask),
+                    channels,
+                    &input,
+                    &*host,
+                );
+                if let Err(m) = renewed {
+                    inner.notify(StreamState::Error, m);
+                    lost_for_good = true;
+                    break;
                 }
-            } else if dev.on_recording_side() {
-                side_ticks += 1;
-                if side_ticks.is_multiple_of(5) {
-                    next = dev.device_free();
-                }
+                inner.stream_info(info.clone());
             }
-            if let Some(capture) = next {
-                // The recording side stops before the device starts again
-                dev.detach();
-                let new_format = capture.format();
-                let new_mask = capture.channel_mask();
-                if source_changed((input_format, input_mask), (new_format, new_mask)) {
-                    tracing::info!(
-                        "audio capture: format {} Hz {} ch {:?} (mask 0x{input_mask:x}) -> {} Hz {} ch {:?} (mask 0x{new_mask:x}), starting the pipeline anew",
-                        input_format.sample_rate,
-                        input_format.channels,
-                        input_format.sample_format,
-                        new_format.sample_rate,
-                        new_format.channels,
-                        new_format.sample_format
-                    );
-                    input_format = new_format;
-                    input_mask = new_mask;
-                    info.source_channels = new_format.channels as u32;
-                    info.source_bits = (new_format.sample_format.bytes_per_sample() * 8) as u32;
-                    let renewed = restart_pipeline(
-                        &mut pipeline,
-                        kind,
-                        &encoder_config,
-                        (input_format, input_mask),
-                        channels,
-                        &input,
-                        &*host,
-                    );
-                    if let Err(m) = renewed {
-                        inner.notify(StreamState::Error, m);
-                        lost_for_good = true;
-                        break;
-                    }
-                    inner.stream_info(info.clone());
-                }
-                dev.start(capture, &input);
-            }
+            dev.start(capture, &input);
         }
-        if active.waiting() != info.source.waiting {
-            info.source.waiting = active.waiting();
+        if !headset.active() && active.update_status(&mut info.source) {
             inner.stream_info(info.clone());
         }
         discontinuities.tick(active.running().map_or(0, Running::discontinuities));
@@ -4882,7 +4857,10 @@ mod tests {
 
     #[test]
     fn sources_as_the_ui_shows_them() {
-        assert_eq!(SourceRequest::TestTone.info(), SourceInfo { kind: "tone", name: String::new(), waiting: false });
+        assert_eq!(
+            SourceRequest::TestTone.info(),
+            SourceInfo { kind: "tone", name: String::new(), waiting: false, unavailable: false }
+        );
         let app = SourceRequest::Application { exe: "Spotify.exe".into() }.info();
         assert_eq!((app.kind, app.name.as_str()), ("app", "Spotify.exe"));
         let dev = SourceRequest::VirtualDevice { id: "{x}".into(), name: "CABLE".into(), auto_switch: true }.info();

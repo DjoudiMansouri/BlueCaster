@@ -1123,11 +1123,12 @@ pub struct SourceInfo {
     /// The virtual or output device's name, or the application's executable; empty
     /// for loopback and the tone
     pub name: String,
-    /// Nothing to capture for now: an application capture's application is
-    /// not running (the stream sends silence until it starts), or another
-    /// app holds the device exclusively and the device has no recording side
-    /// to capture instead
+    /// Waiting for an application, an exclusive device or a missing source.
+    /// unavailable is true when reopening or starting the capture failed
+    /// for a reason other than exclusive use.
     pub waiting: bool,
+    #[serde(default)]
+    pub unavailable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, Default)]

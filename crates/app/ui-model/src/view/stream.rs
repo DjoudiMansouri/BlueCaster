@@ -380,6 +380,14 @@ pub struct SourceText {
 pub fn source_text(src: &SourceInfo, profile: Option<&Profile>) -> SourceText {
     let or = |name: &str, key: &str| if name.is_empty() { t(key) } else { name.to_owned() };
     let plain = |icon, text| SourceText { icon, text, waiting: false };
+    if src.unavailable {
+        let name = or(&src.name, if src.kind == "cable" { "capture.cable" } else { "capture.loopback" });
+        return SourceText {
+            icon: SourceIcon::Speaker2,
+            text: crate::t!("ui.source.unavailable", &name),
+            waiting: true,
+        };
+    }
     // A device another app holds exclusively (issue #625)
     let device = |icon, name: String| {
         let text = if src.waiting { crate::t!("ui.source.exclusive", &name) } else { name };

@@ -1383,6 +1383,7 @@
   "ui.source.waiting": "Aguardando %s iniciar",
   "ui.source.exclusive": "Outro aplicativo tem controle exclusivo de %s",
   "ui.source.exclusive_default": "Outro aplicativo tem controle exclusivo do dispositivo padrão",
+  "ui.source.unavailable": "%s está indisponível. Tentando capturar o áudio novamente…",
   "ui.codec.none": "—",
   "ui.codec.fallback_unsupported": "(%s não é compatível)",
   "ui.codec.fallback_in_use": "(%s está em uso)",
