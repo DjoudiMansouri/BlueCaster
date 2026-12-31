@@ -271,6 +271,7 @@ impl Store {
             Event::V1Running(v) => snap.v1_running = v,
             Event::Verbose(v) => snap.verbose = v,
             Event::Crashes(v) => snap.crashes = v,
+            Event::DataSetAside(v) => snap.data_set_aside = v,
             Event::WorksReport(v) => snap.works_report = v,
             Event::AudioEndpoints(v) => snap.audio_endpoints = v,
             Event::HidDevices(v) => snap.hid_devices = v,
