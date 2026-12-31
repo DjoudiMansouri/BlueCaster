@@ -235,13 +235,19 @@ fn source_text_names_what_a_stream_captures() {
     let held = source_text(&src("loopback", "", true), None);
     assert!(held.waiting);
     assert_eq!(held.text, "Another app has exclusive control of the default device");
-    let missing = SourceInfo { unavailable: true, ..src("output", "HDMI", true) };
-    let text = source_text(&missing, None);
-    assert!(text.waiting);
-    assert_eq!(text.text, crate::t!("ui.source.unavailable", "HDMI"));
-    let missing = SourceInfo { unavailable: true, ..src("loopback", "", true) };
-    assert_eq!(source_text(&missing, None).text, crate::t!("ui.source.unavailable", "Default device"));
     assert!(!source_text(&src("tone", "", true), None).waiting);
+    // One that cannot be opened for another reason
+    let gone = |kind, name| source_text(&SourceInfo { unavailable: true, ..src(kind, name, true) }, None);
+    for (kind, name, text) in [
+        ("virtual", "CABLE Input", "Could not open CABLE Input"),
+        ("output", "Speakers", "Could not open Speakers"),
+        ("input", "Line In", "Could not open Line In"),
+        ("cable", "", "Could not open BlueCaster cable"),
+        ("loopback", "", "Could not open the default device"),
+    ] {
+        let shown = gone(kind, name);
+        assert_eq!((shown.waiting, shown.text.as_str()), (true, text));
+    }
 }
 
 fn msg(key: &str, args: &[&str]) -> Msg {

@@ -93,9 +93,11 @@ pub struct SourceInfo {
     pub kind: &'static str,
     /// The virtual or output device's name, or the application's executable
     pub name: String,
-    /// Waiting for an application or device capture.
+    /// Nothing to capture for now: the application is not running, or the
+    /// device cannot be captured
     pub waiting: bool,
-    /// A device could not be reopened or started, other than exclusive use.
+    /// With `waiting`: the device cannot be opened, and not because another app
+    /// holds it exclusively
     pub unavailable: bool,
     /// Local capture acknowledged Pro Audio with Critical priority.
     pub pro_audio: bool,

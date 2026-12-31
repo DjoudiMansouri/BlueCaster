@@ -167,14 +167,21 @@ impl DeviceSource {
         options: CaptureOptions,
         default: fn() -> Option<String>,
     ) -> Result<(Self, Capture), CaptureError> {
-        let mut dev = Self::new(source, options, false);
-        if cfg!(windows) && dev.source == Source::SystemLoopback {
-            dev.follow_default = Some(default);
-            dev.refresh_default();
-        }
+        let mut dev = Self::following(source, options, default);
+        dev.refresh_default();
         let (capture, side) = open_or_recording_side(&dev.source, &dev.options)?;
         dev.on_recording_side = side;
         Ok((dev, capture))
+    }
+
+    /// `source` not opened yet: [`DeviceSource::replacement`] opens it. System
+    /// loopback follows Windows' default.
+    pub fn following(source: Source, options: CaptureOptions, default: fn() -> Option<String>) -> DeviceSource {
+        let mut dev = Self::new(source, options, false);
+        if cfg!(windows) && dev.source == Source::SystemLoopback {
+            dev.follow_default = Some(default);
+        }
+        dev
     }
 
     fn refresh_default(&mut self) -> bool {

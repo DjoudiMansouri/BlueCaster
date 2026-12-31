@@ -2095,11 +2095,11 @@ pub fn diag_text(d: &DiagInput<'_>) -> String {
                 } else {
                     format!(" {}", quoted(&src.name))
                 },
-                match (src.waiting, src.kind, src.unavailable) {
-                    (false, _, _) => "",
-                    (true, "app", _) => " (waiting for the app to start)",
-                    (true, _, true) => " (source unavailable, retrying capture)",
-                    (true, _, false) => " (device in exclusive use)",
+                match (src.waiting, src.kind) {
+                    (false, _) => "",
+                    (true, "app") => " (waiting for the app to start)",
+                    (true, _) if src.unavailable => " (cannot be opened, trying again)",
+                    (true, _) => " (held exclusively by another app)",
                 }
             );
             if let Some(req) = &i.requested_codec {
@@ -2273,6 +2273,7 @@ mod tests {
             display_name: "0x1234:0x0001".into(),
             from_driver: None,
             way: None,
+            auto_way: None,
         }
     }
 
