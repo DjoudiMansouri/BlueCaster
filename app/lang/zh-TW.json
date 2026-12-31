@@ -1386,6 +1386,8 @@
   "ui.source.waiting": "正在等待 %s 啟動",
   "ui.source.exclusive": "另一個應用程式正在獨佔 %s",
   "ui.source.exclusive_default": "另一個應用程式正在獨佔預設裝置",
+  "ui.source.unavailable": "無法開啟 %s",
+  "ui.source.unavailable_default": "無法開啟預設裝置",
   "ui.codec.none": "—",
   "ui.codec.fallback_unsupported": "(不支援 %s)",
   "ui.codec.fallback_in_use": "(%s 使用中)",

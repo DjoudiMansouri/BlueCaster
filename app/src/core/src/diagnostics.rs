@@ -254,6 +254,7 @@ fn core_source(s: Option<&ipc::SourceInfo>) -> bluecaster_core::SourceInfo {
         kind,
         name: s.map(|s| s.name.clone()).unwrap_or_default(),
         waiting: s.is_some_and(|s| s.waiting),
+        unavailable: s.is_some_and(|s| s.unavailable),
     }
 }
 
@@ -378,9 +379,9 @@ mod tests {
 
     #[test]
     fn sources_go_back_to_the_core() {
-        let s = ipc::SourceInfo { kind: "app".into(), name: "x.exe".into(), waiting: true };
+        let s = ipc::SourceInfo { kind: "app".into(), name: "x.exe".into(), waiting: true, unavailable: true };
         let c = core_source(Some(&s));
-        assert_eq!((c.kind, c.name.as_str(), c.waiting), ("app", "x.exe", true));
+        assert_eq!((c.kind, c.name.as_str(), c.waiting, c.unavailable), ("app", "x.exe", true, true));
         use bluecaster_core::SourceRequest as S;
         let (id, name) = (String::new(), "Line In".to_owned());
         for source in [
@@ -395,7 +396,8 @@ mod tests {
             S::Cable { number: None },
         ] {
             let info = source.info();
-            let sent = ipc::SourceInfo { kind: info.kind.into(), name: info.name.clone(), waiting: false };
+            let sent =
+                ipc::SourceInfo { kind: info.kind.into(), name: info.name.clone(), waiting: false, unavailable: false };
             assert_eq!(core_source(Some(&sent)), info);
         }
         assert_eq!(core_source(None).kind, "loopback");

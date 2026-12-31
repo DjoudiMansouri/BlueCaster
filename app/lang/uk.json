@@ -1386,6 +1386,8 @@
   "ui.source.waiting": "Очікування запуску %s",
   "ui.source.exclusive": "Інша програма використовує %s у монопольному режимі",
   "ui.source.exclusive_default": "Інша програма використовує пристрій за замовчуванням у монопольному режимі",
+  "ui.source.unavailable": "Не вдалося відкрити %s",
+  "ui.source.unavailable_default": "Не вдалося відкрити пристрій за замовчуванням",
   "ui.codec.none": "—",
   "ui.codec.fallback_unsupported": "(%s не підтримується)",
   "ui.codec.fallback_in_use": "(%s уже використовується)",

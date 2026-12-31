@@ -381,9 +381,14 @@ pub struct SourceText {
 pub fn source_text(src: &SourceInfo, profile: Option<&Profile>) -> SourceText {
     let or = |name: &str, key: &str| if name.is_empty() { t(key) } else { name.to_owned() };
     let plain = |icon, text| SourceText { icon, text, waiting: false };
-    // A device another app holds exclusively (issue #625)
+    // A device another app holds exclusively (issue #625), or that cannot be
+    // opened for another reason
     let device = |icon, name: String| {
-        let text = if src.waiting { crate::t!("ui.source.exclusive", &name) } else { name };
+        let text = match (src.waiting, src.unavailable) {
+            (false, _) => name,
+            (true, false) => crate::t!("ui.source.exclusive", &name),
+            (true, true) => crate::t!("ui.source.unavailable", &name),
+        };
         SourceText { icon, text, waiting: src.waiting }
     };
     match src.kind.as_str() {
@@ -391,12 +396,12 @@ pub fn source_text(src: &SourceInfo, profile: Option<&Profile>) -> SourceText {
         "virtual" => device(SourceIcon::DesktopSpeaker, or(&src.name, "capture.virtual")),
         "output" => device(SourceIcon::Speaker2, or(&src.name, "capture.output")),
         // A recording device (an Auracast broadcast's source)
-        "input" => plain(SourceIcon::Mic, or(&src.name, "capture.input")),
+        "input" => device(SourceIcon::Mic, or(&src.name, "capture.input")),
         // What the A2DP sink tool receives (developer mode)
         "bluetooth" => plain(SourceIcon::Bluetooth, t("capture.bluetooth")),
         // What other PCs send over the PC audio link (developer mode)
         "pc_link" => plain(SourceIcon::DesktopSpeaker, t("capture.pc_link")),
-        "cable" => plain(SourceIcon::DesktopSpeaker, t("capture.cable")),
+        "cable" => device(SourceIcon::DesktopSpeaker, t("capture.cable")),
         "app" => {
             let known = profile
                 .filter(|p| !p.app_exe.is_empty() && p.app_exe.to_lowercase() == src.name.to_lowercase())
@@ -407,7 +412,8 @@ pub fn source_text(src: &SourceInfo, profile: Option<&Profile>) -> SourceText {
             SourceText { icon: SourceIcon::WindowApps, text, waiting: src.waiting }
         }
         _ if src.waiting => {
-            SourceText { icon: SourceIcon::Speaker2, text: t("ui.source.exclusive_default"), waiting: true }
+            let key = if src.unavailable { "ui.source.unavailable_default" } else { "ui.source.exclusive_default" };
+            SourceText { icon: SourceIcon::Speaker2, text: t(key), waiting: true }
         }
         _ => plain(SourceIcon::Speaker2, t("capture.loopback")),
     }

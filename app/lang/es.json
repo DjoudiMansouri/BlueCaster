@@ -1386,6 +1386,8 @@
   "ui.source.waiting": "Esperando a que se inicie %s",
   "ui.source.exclusive": "Otra aplicación tiene el control exclusivo de %s",
   "ui.source.exclusive_default": "Otra aplicación tiene el control exclusivo del dispositivo predeterminado",
+  "ui.source.unavailable": "No se pudo abrir %s",
+  "ui.source.unavailable_default": "No se pudo abrir el dispositivo predeterminado",
   "ui.codec.none": "—",
   "ui.codec.fallback_unsupported": "(%s no compatible)",
   "ui.codec.fallback_in_use": "(%s en uso)",

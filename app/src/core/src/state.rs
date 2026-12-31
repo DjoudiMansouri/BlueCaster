@@ -2486,7 +2486,7 @@ fn convert<T: serde::Serialize, U: serde::de::DeserializeOwned>(v: &T) -> Option
 }
 
 fn to_ipc_source(s: &bluecaster_core::SourceInfo) -> SourceInfo {
-    SourceInfo { kind: s.kind.to_string(), name: s.name.clone(), waiting: s.waiting }
+    SourceInfo { kind: s.kind.to_string(), name: s.name.clone(), waiting: s.waiting, unavailable: s.unavailable }
 }
 
 /// How long a stop waits for the receivers to be told (one still looking
@@ -11364,7 +11364,7 @@ mod tests {
                 bitrate_capped: false,
                 hi_res_set: false,
                 low_latency: false,
-                source: bluecaster_core::SourceInfo { kind: "tone", name: String::new(), waiting: false },
+                source: bluecaster_core::SourceRequest::TestTone.info(),
                 details: None,
             }))
         };

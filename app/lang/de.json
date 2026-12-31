@@ -1386,6 +1386,8 @@
   "ui.source.waiting": "Warten auf den Start von %s",
   "ui.source.exclusive": "Eine andere Anwendung hat die alleinige Kontrolle über %s",
   "ui.source.exclusive_default": "Eine andere Anwendung hat die alleinige Kontrolle über das Standardgerät",
+  "ui.source.unavailable": "%s konnte nicht geöffnet werden",
+  "ui.source.unavailable_default": "Das Standardgerät konnte nicht geöffnet werden",
   "ui.codec.none": "—",
   "ui.codec.fallback_unsupported": "(%s nicht unterstützt)",
   "ui.codec.fallback_in_use": "(%s wird bereits verwendet)",

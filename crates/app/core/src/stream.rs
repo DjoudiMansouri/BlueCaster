@@ -699,13 +699,32 @@ enum ActiveSource {
 }
 
 impl ActiveSource {
-    /// Nothing to capture for now: an application capture whose app is not
-    /// running, or a device another app holds exclusively
-    fn waiting(&self) -> bool {
+    /// Nothing to capture for now, for [`SourceInfo::waiting`] and
+    /// [`SourceInfo::unavailable`]: an application capture whose app is not
+    /// running, a device another app holds exclusively, or one that cannot be
+    /// opened for another reason (unavailable)
+    fn waits(&self) -> (bool, bool) {
+        let waiting = self.running().is_none();
         match self {
-            ActiveSource::Capture(d) => d.waiting(),
-            ActiveSource::App(a) => a.running().is_none(),
+            ActiveSource::Capture(d) => (waiting, waiting && !d.held()),
+            ActiveSource::App(_) => (waiting, false),
         }
+    }
+
+    /// Says so in `info`; whether that is new
+    fn show_waiting(&self, info: &mut SourceInfo) -> bool {
+        let now = self.waits();
+        let new = now != (info.waiting, info.unavailable);
+        (info.waiting, info.unavailable) = now;
+        new
+    }
+
+    /// Whether the PC's output may be muted for it: not while a device is not
+    /// captured, or nothing would play anywhere. During a call the capture is
+    /// stopped on purpose. An app that has not started yet keeps the mute, or
+    /// its first second would come from the speakers.
+    fn may_mute(&self, in_call: bool) -> bool {
+        in_call || matches!(self, ActiveSource::App(_)) || self.running().is_some()
     }
 
     fn running(&self) -> Option<&Running> {
@@ -779,9 +798,30 @@ fn open_source(request: &SourceRequest, rate: u32) -> Result<Option<(DeviceSourc
     }
 }
 
+/// [`open_source`] for a session that runs already: a source that does not open
+/// but may later is None, and [`waiting_source`] stands for it. Err: the user
+/// has to do something first, and its message says what; the session ends with
+/// it, as at its start.
+fn open_or_wait(request: &SourceRequest, rate: u32) -> Result<Option<Option<(DeviceSource, Capture)>>, Msg> {
+    match open_source(request, rate) {
+        Ok(opened) => Ok(Some(opened)),
+        Err(m) if !needs_the_user(&m) && waiting_source(request, rate).is_some() => {
+            tracing::warn!("audio source: it does not open yet: {}", m.english());
+            Ok(None)
+        }
+        Err(m) => Err(m),
+    }
+}
+
+/// Whether the error `m` of [`open_source`] tells the user what to do, so that
+/// trying again without them is of no use
+fn needs_the_user(m: &Msg) -> bool {
+    [NO_OUTPUT_DEVICE, "error.no_audio_server", "error.cable_needs_service"].contains(&m.key)
+}
+
 /// `request`'s source while it does not open: the session's loop tries it
-/// again ([`DeviceSource::reopen`]), silence goes out until then. None: nothing
-/// that could open later (nothing chosen, or no support for it).
+/// again ([`DeviceSource::reopen`]), and nothing is sent until then. None:
+/// nothing that could open later (nothing chosen, or no support for it).
 fn waiting_source(request: &SourceRequest, rate: u32) -> Option<ActiveSource> {
     let (source, options) = device_source(request, rate).ok().flatten()?;
     Some(ActiveSource::Capture(DeviceSource::new(source, options, false)))
@@ -2444,13 +2484,7 @@ impl crate::voice::A2dp for A2dpSide<'_> {
             return Err(Msg::new("error.stream_start"));
         }
         // One that does not open now is tried again by the session's loop
-        let (opened, waiting) = match open_source(self.source, self.rate) {
-            Ok(o) => (Some(o), None),
-            Err(m) => {
-                tracing::warn!("voice: the source does not open yet: {}", m.english());
-                (None, Some(waiting_source(self.source, self.rate).ok_or(m)?))
-            }
-        };
+        let opened = open_or_wait(self.source, self.rate)?;
         let (format, mask) = opened
             .as_ref()
             .map_or((*self.input_format, *self.input_mask), |o| (source_format(o, self.rate), source_mask(o)));
@@ -2479,13 +2513,12 @@ impl crate::voice::A2dp for A2dpSide<'_> {
         }
         let Some(active) = opened
             .and_then(|o| start_source(o, self.source, self.rate, self.input))
-            .or(waiting)
             .or_else(|| waiting_source(self.source, self.rate))
         else {
             return Err(Msg::new("error.audio_capture_start"));
         };
         *self.active = active;
-        self.info.source.waiting = self.active.waiting();
+        self.active.show_waiting(&mut self.info.source);
         self.inner.stream_info(self.info.clone());
         tracing::info!("voice: A2DP resumed ({} {} kbps)", self.kind.name(), self.info.bitrate_kbps);
         Ok(())
@@ -3417,7 +3450,7 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
         host.disconnect();
         return inner.notify(StreamState::Error, Msg::new("error.audio_capture_start"));
     };
-    info.source.waiting = active.waiting();
+    active.show_waiting(&mut info.source);
     inner.stream_info(info.clone());
 
     // AirPods: each bud's battery and noise control over their own channel,
@@ -3604,14 +3637,15 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
         if let Some(k) = assumed_once.tick(inner.state() == StreamState::Streaming, Instant::now()) {
             inner.set_assumed(&addr, k, true);
         }
-        output_mute.tick(req.mutes_output(&current_source));
+        output_mute.tick(req.mutes_output(&current_source) && active.may_mute(headset.active()));
         let level = host.remote_volume();
         inner.remember_volume(&addr, level);
         crate::asha::set_beside_level(level);
 
         // Another source chosen: only the capture changes, the encoder (at
         // the same rate) and the link go on. A source that does not open yet
-        // (its device may be on its way back) is tried again below, in silence.
+        // (its device may be on its way back) is tried again below; nothing is
+        // sent until then.
         if headset.active()
             && let Some(next) = inner.take_source_change()
         {
@@ -3639,9 +3673,14 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
             // Stopped first: a driver's endpoints may not capture side by side
             active.stop();
             default_guard.follow(&next);
-            let opened = open_source(&next, format.sample_rate)
-                .inspect_err(|m| tracing::warn!("audio source: the new one does not open yet: {}", m.english()))
-                .ok();
+            let opened = match open_or_wait(&next, format.sample_rate) {
+                Ok(o) => o,
+                Err(m) => {
+                    inner.notify(StreamState::Error, m);
+                    lost_for_good = true;
+                    break;
+                }
+            };
             if let Some(opened) = &opened {
                 let new_format = source_format(opened, format.sample_rate);
                 let new_mask = source_mask(opened);
@@ -3672,26 +3711,25 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
             let started = opened
                 .and_then(|o| start_source(o, &next, format.sample_rate, &input))
                 .or_else(|| waiting_source(&next, format.sample_rate));
+            let Some(started) = started else {
+                inner.notify(StreamState::Error, Msg::new("error.audio_capture_start"));
+                lost_for_good = true;
+                break;
+            };
             reopen_ticks = 0;
-            if let Some(started) = started {
-                active = started;
-                let choice = crate::volume_sync::EndpointChoice::for_stream(&req.volume_sync, &next);
-                if choice != volume_choice {
-                    if let Some(mut v) = volume.take() {
-                        v.stop();
-                    }
-                    volume = choice.clone().map(crate::volume_sync::VolumeSyncer::new);
-                    volume_choice = choice;
+            active = started;
+            let choice = crate::volume_sync::EndpointChoice::for_stream(&req.volume_sync, &next);
+            if choice != volume_choice {
+                if let Some(mut v) = volume.take() {
+                    v.stop();
                 }
-                info.source = next.info();
-                info.source.waiting = active.waiting();
-                inner.stream_info(info.clone());
-                current_source = next;
-            } else {
-                // Nothing that could open later: the old one again, below
-                default_guard.follow(&current_source);
-                inner.keep_source(current_source.clone());
+                volume = choice.clone().map(crate::volume_sync::VolumeSyncer::new);
+                volume_choice = choice;
             }
+            info.source = next.info();
+            active.show_waiting(&mut info.source);
+            inner.stream_info(info.clone());
+            current_source = next;
         }
 
         // Other bitpools chosen: the link allows the whole range, so only
@@ -3832,8 +3870,8 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
                 dev.start(capture, &input);
             }
         }
-        if active.waiting() != info.source.waiting {
-            info.source.waiting = active.waiting();
+        // Not during a call, which stops the capture on purpose
+        if !headset.active() && active.show_waiting(&mut info.source) {
             inner.stream_info(info.clone());
         }
         discontinuities.tick(active.running().map_or(0, Running::discontinuities));
@@ -3884,6 +3922,9 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
                 inner.notify(StreamState::Error, m);
                 lost_for_good = true;
                 break;
+            }
+            if was_in_call && !headset.active() {
+                reopen_ticks = 0;
             }
             if let Some(timer) = idle.as_mut() {
                 let eligible = !headset.active()
@@ -3988,6 +4029,7 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
             };
             if let Some(a) = started.or_else(|| waiting_source(&current_source, format.sample_rate)) {
                 active = a;
+                reopen_ticks = 0;
             }
         }
         if needs_auto_reconnect(check) && !inner.reconnects(req.device) {
@@ -4922,7 +4964,10 @@ mod tests {
 
     #[test]
     fn sources_as_the_ui_shows_them() {
-        assert_eq!(SourceRequest::TestTone.info(), SourceInfo { kind: "tone", name: String::new(), waiting: false });
+        assert_eq!(
+            SourceRequest::TestTone.info(),
+            SourceInfo { kind: "tone", name: String::new(), waiting: false, unavailable: false }
+        );
         let app = SourceRequest::Application { exe: "Spotify.exe".into() }.info();
         assert_eq!((app.kind, app.name.as_str()), ("app", "Spotify.exe"));
         let dev = SourceRequest::VirtualDevice { id: "{x}".into(), name: "CABLE".into(), auto_switch: true }.info();
@@ -5075,6 +5120,36 @@ mod tests {
         for never in [gone(""), SourceRequest::Application { exe: "x.exe".into() }] {
             assert!(waiting_source(&never, 48_000).is_none());
         }
+        // Shown as not available, and the PC's output is not muted for it
+        let active = waiting_source(&request, 48_000).unwrap();
+        let mut info = request.info();
+        assert!(active.show_waiting(&mut info));
+        assert_eq!((info.waiting, info.unavailable), (true, true));
+        assert!(!active.show_waiting(&mut info), "told once");
+        assert!(!active.may_mute(false) && active.may_mute(true));
+        let app = ActiveSource::App(AppSource::new("x.exe".into(), 48_000, Box::new(SessionApps)));
+        assert_eq!(app.waits(), (true, false));
+        assert!(app.may_mute(false));
+    }
+
+    /// A chosen source that the user has to do something for first ends the
+    /// session with its message; one that may come back does not
+    #[test]
+    fn an_error_with_a_remedy_reaches_the_user() {
+        for key in [NO_OUTPUT_DEVICE, "error.no_audio_server", "error.cable_needs_service"] {
+            assert!(needs_the_user(&Msg::new(key)), "{key}");
+        }
+        for key in ["error.wasapi_init", "error.virtual_capture_init", "error.no_cable"] {
+            assert!(!needs_the_user(&Msg::new(key)), "{key}");
+        }
+        let output = |id: &str| SourceRequest::OutputDevice { id: id.into(), name: "Out".into(), auto_switch: false };
+        let gone = output("{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}");
+        assert!(matches!(open_or_wait(&gone, 48_000), Ok(None)));
+        // Nothing chosen: nothing to wait for either
+        let none = SourceRequest::VirtualDevice { id: String::new(), name: String::new(), auto_switch: false };
+        let key = open_or_wait(&none, 48_000).err().map(|m| m.key);
+        assert_eq!(key, Some("error.no_virtual_device_selected"));
+        assert!(open_or_wait(&output(""), 48_000).is_err());
     }
 
     #[test]
