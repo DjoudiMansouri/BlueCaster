@@ -245,8 +245,12 @@ impl DeviceSource {
     pub fn replacement(&mut self, endpoints_changed: bool) -> Option<Capture> {
         let moved = endpoints_changed && self.refresh_default();
         if self.ended() || moved {
-            let why = self.running().and_then(Running::end_reason);
-            tracing::warn!(target: LOG_TARGET, "audio capture ended ({why:?}, default changed: {moved}), opening the device again");
+            if self.ended() {
+                let why = self.running().and_then(Running::end_reason);
+                tracing::warn!(target: LOG_TARGET, "audio capture ended ({why:?}), opening the device again");
+            } else {
+                tracing::info!(target: LOG_TARGET, "audio capture: the default output changed, capturing the new one");
+            }
             self.detach();
             let now = Instant::now();
             let ran = self.started.map_or(Duration::MAX, |t| now.duration_since(t));
