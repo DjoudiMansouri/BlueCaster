@@ -4,17 +4,28 @@
 //! must not lead anywhere else by the time it does. The file is made here,
 //! under a name nobody can know before, and held open: while it is, neither
 //! the file nor a folder above it can be moved, deleted or replaced, and the
-//! helper gets the path with all links followed. Other accounts have no
-//! access (the result can hold link keys).
+//! helper gets the path with all links followed. The helper opens the file
+//! when it starts, without making one, refuses a path that leads through a
+//! link, and keeps it open until it has written
+//! (`win_sys::handle_path::open_in_place`). So this process may end meanwhile.
+//! Other accounts and the user's sandboxed programs have no access (the
+//! result can hold link keys).
 //!
 //! What remains: BlueCaster runs as the user, so another program of the same
 //! user can read the file and write to it, as to everything of BlueCaster
-//! that is installed for one user. It cannot choose where the helper writes.
+//! that is installed for one user. If this process ends before the helper has
+//! opened the file, such a program can also put another file there, but only
+//! one at this very path.
 
 use std::fs::File;
 use std::io::{self, Read as _, Seek as _};
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const PREFIX: &str = "bluecaster-driver-";
+/// Longer than any run of the helper
+const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(super) struct ResultFile {
     dir: PathBuf,
@@ -27,8 +38,10 @@ pub(super) struct ResultFile {
 impl ResultFile {
     /// In a new folder of `parent`
     pub(super) fn new(parent: &Path) -> io::Result<ResultFile> {
-        let dir = parent.join(format!("bluecaster-driver-{}", win_sys::pipe_peer::random_hex(16)?));
-        ResultFile::in_new(dir)
+        let dir = parent.join(format!("{PREFIX}{}", win_sys::pipe_peer::random_hex(16)?));
+        let new = ResultFile::in_new(dir)?;
+        remove_stale(parent, &new.dir, STALE);
+        Ok(new)
     }
 
     /// In the new folder `dir`: an error if something has that name
@@ -58,6 +71,35 @@ impl ResultFile {
     }
 }
 
+/// Deletes the folders of earlier processes that ended before they could,
+/// once they are `age` old: named like `own` and of the same owner. One that
+/// is still in use stays, as its file is open.
+fn remove_stale(parent: &Path, own: &Path, age: Duration) {
+    let ours = |name: &str| {
+        name.strip_prefix(PREFIX).is_some_and(|r| r.len() == 32 && r.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    let Ok(owner) = win_sys::acl::owner_sid(own) else { return };
+    let mut removed = 0;
+    for entry in std::fs::read_dir(parent).into_iter().flatten().flatten() {
+        let path = entry.path();
+        // Of a link itself: not a folder
+        let old = entry
+            .metadata()
+            .is_ok_and(|m| m.is_dir() && m.modified().is_ok_and(|t| t.elapsed().is_ok_and(|e| e >= age)));
+        if path != own
+            && old
+            && ours(&entry.file_name().to_string_lossy())
+            && win_sys::acl::owner_sid(&path).is_ok_and(|o| o == owner)
+            && std::fs::remove_dir_all(&path).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        tracing::debug!("{removed} result folders of earlier runs of the driver helper were deleted");
+    }
+}
+
 impl Drop for ResultFile {
     fn drop(&mut self) {
         self.file = None;
@@ -84,15 +126,41 @@ mod tests {
         let (mut out, other) = (ResultFile::new(&parent).unwrap(), ResultFile::new(&parent).unwrap());
         assert_ne!(out.dir, other.dir);
         assert_eq!(out.read(), "");
-        // As the helper does (bluecaster-driver's main)
-        std::fs::write(&out.path, "{\"exit_code\":0}").unwrap();
+        // As the helper does (bluecaster-driver's main), also when this
+        // process no longer has it open
+        let mut helper = win_sys::handle_path::open_in_place(&out.path).unwrap();
+        std::io::Write::write_all(&mut helper, b"{\"exit_code\":0}").unwrap();
         assert_eq!(out.read(), "{\"exit_code\":0}");
+        let file = out.file.take();
+        drop(file);
+        assert!(std::fs::remove_file(&out.path).is_err());
+        assert!(std::fs::rename(&out.dir, parent.join("moved")).is_err());
+        drop(helper);
         // Only the accounts that need it
         let dacl = win_sys::acl::dacl_sddl(&out.dir).unwrap();
         assert!(dacl.starts_with("D:P") && !dacl.contains(";BU)") && !dacl.contains(";WD)"), "{dacl}");
         drop((out, other));
         assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 0);
         std::fs::remove_dir(&parent).unwrap();
+    }
+
+    #[test]
+    fn folders_of_ended_processes_go() {
+        let parent = temp("stale");
+        let named = |c: &str| parent.join(format!("{PREFIX}{}", c.repeat(32)));
+        for dir in [named("a"), named("x"), parent.join(format!("{PREFIX}abc")), parent.join("other")] {
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("result.json"), "x").unwrap();
+        }
+        let in_use = ResultFile::new(&parent).unwrap();
+        assert!(named("a").is_dir(), "a new one may be another process's");
+        let own = ResultFile::new(&parent).unwrap();
+        remove_stale(&parent, &own.dir, Duration::ZERO);
+        assert!(!named("a").exists());
+        assert!(named("x").is_dir() && parent.join("other").is_dir() && parent.join(format!("{PREFIX}abc")).is_dir());
+        assert!(in_use.path.is_file() && own.path.is_file());
+        drop((in_use, own));
+        std::fs::remove_dir_all(&parent).unwrap();
     }
 
     #[test]
