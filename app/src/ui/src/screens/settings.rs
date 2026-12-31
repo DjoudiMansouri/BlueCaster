@@ -620,7 +620,11 @@ impl Settings {
         ui::section(t("ui.settings.advanced"), None, cx)
             .when(host::offers(cx).windows_tools, |d| {
                 let mut hint = t("ui.settings.audio_protection_hint");
-                if snap.settings.audio_protection && snap.stream.state == ipc::StreamState::Streaming {
+                // What Windows granted: technical, so in developer mode only
+                if snap.settings.developer_mode
+                    && snap.settings.audio_protection
+                    && snap.stream.state == ipc::StreamState::Streaming
+                {
                     if let Some(key) = ui_model::view::developer::current_priority_key(&snap.settings) {
                         hint.push(' ');
                         hint.push_str(&t!("ui.dev.core_priority_now", t(key)));
