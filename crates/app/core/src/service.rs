@@ -842,7 +842,7 @@ pub(crate) struct Inner {
     stop: AtomicBool,
     running: AtomicBool,
     pub power: PowerState,
-    tick: (Mutex<()>, Condvar),
+    tick: Arc<(Mutex<()>, Condvar)>,
     /// Counts the arrivals of adapters ([`Inner::adapter_arrived`])
     adapter_arrivals: AtomicU64,
     /// When the last session ended ([`Inner::just_failed`])
@@ -1358,8 +1358,15 @@ impl Inner {
 
     /// Sleeps up to `d`, returning early on a stop
     pub fn wait_tick(&self, d: Duration) {
+        self.wait_capture_tick(d, None);
+    }
+
+    pub(crate) fn wait_capture_tick(&self, d: Duration, capture: Option<&audio_capture::Running>) {
+        if let Some(running) = capture {
+            running.wake_on_end(&self.tick);
+        }
         let guard = self.tick.0.lock().unwrap_or_else(|e| e.into_inner());
-        if !self.stop_requested() {
+        if !self.stop_requested() && !capture.is_some_and(audio_capture::Running::ended) {
             let _ = self.tick.1.wait_timeout(guard, d);
         }
     }
@@ -3227,7 +3234,7 @@ impl Service {
             stop: AtomicBool::new(false),
             running: AtomicBool::new(false),
             power: PowerState::default(),
-            tick: (Mutex::new(()), Condvar::new()),
+            tick: Arc::new((Mutex::new(()), Condvar::new())),
             adapter_arrivals: AtomicU64::new(0),
             session_ended: Mutex::new(None),
             state: Mutex::new(StreamState::Idle),

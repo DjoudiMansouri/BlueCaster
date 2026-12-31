@@ -3567,7 +3567,11 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
     let mut beside_after = Instant::now();
     while !stopped() {
         let suspended = idle.as_ref().is_some_and(|i| i.suspended());
-        inner.wait_tick(Duration::from_millis(if suspended { 20 } else { 200 }));
+        let watched = match &active {
+            ActiveSource::Capture(dev) if !headset.active() => dev.running(),
+            _ => None,
+        };
+        inner.wait_capture_tick(Duration::from_millis(if suspended { 20 } else { 200 }), watched);
         if stopped() {
             break;
         }
