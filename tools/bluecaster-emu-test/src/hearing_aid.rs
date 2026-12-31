@@ -32,6 +32,7 @@ const STAYS_AWAY: &str = "3";
 /// How long the second run of a case streams, and with a pair
 const AGAIN_SECONDS: u32 = 2;
 const PAIR_AGAIN_SECONDS: u32 = 5;
+const BESIDE_AGAIN_SECONDS: u32 = 8;
 /// The volume of `--asha-volume`
 pub const VOLUME: i8 = -30;
 /// The volume without it
@@ -118,7 +119,8 @@ pub struct HearingAidCase {
     /// BlueCaster is given [`VOLUME`]
     pub volume: bool,
     /// It runs a second time without a volume: the hearing aid starts at the
-    /// one from before
+    /// one from before. Beside headphones it gets the same one, and still
+    /// follows the headphones from where they were when it was new
     pub again: bool,
     pub change: Change,
 }
@@ -203,6 +205,17 @@ impl HearingAidCase {
             Change::App => args.extend(["--app", BLUECASTER, "--source-at", &app]),
         }
         args.into_iter().map(String::from).collect()
+    }
+
+    /// Those of the second run
+    fn args_again(&self) -> Vec<String> {
+        if !self.beside() {
+            return HearingAidCase { volume: false, ..*self }.args();
+        }
+        let mut args = HearingAidCase { change: Change::Nothing, ..*self }.args();
+        // Where the headphones were at the end of the first
+        args.extend(["--volume-at", "1:50"].map(String::from));
+        args
     }
 
     /// The options of the emulated hearing aid
@@ -314,9 +327,12 @@ pub fn run(stage: &Stage, case: &HearingAidCase) -> Result<Outcome, String> {
     let mut bluecaster = read_text(&stage.out.join("bluecaster.log"));
     let mut second = String::new();
     if case.again && exit.ok() {
-        let without = HearingAidCase { volume: false, ..*case };
-        let args: Vec<String> = without.args().iter().map(|a| a.replace("{aid}", &address)).collect();
-        let seconds = if case.layout == Layout::Pair { PAIR_AGAIN_SECONDS } else { AGAIN_SECONDS };
+        let args: Vec<String> = case.args_again().iter().map(|a| a.replace("{aid}", &address)).collect();
+        let seconds = match case.layout {
+            Layout::Pair => PAIR_AGAIN_SECONDS,
+            Layout::Left => AGAIN_SECONDS,
+            Layout::BesideHeadphones => BESIDE_AGAIN_SECONDS,
+        };
         exit = start("bluecaster-again", seconds, &args)?;
         second = read_text(&stage.out.join("bluecaster-again.log"));
         bluecaster += &second;
