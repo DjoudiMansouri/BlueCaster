@@ -5,39 +5,97 @@
 use audio_capture::path::{Encode, PathHost};
 use audio_capture::{CaptureOptions, Format, Sink, Source};
 use pipeline::CaptureInput;
-use std::sync::Mutex;
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::stream::SourceRequest;
 
 pub(crate) use audio_capture::path::CapturePath;
 
-/// A change of source the session has not taken yet: the source it holds,
-/// and the one to capture instead. A session that reconnects takes a change
-/// only once it streams again, and has opened its source by then.
-static CHANGED: Mutex<Option<(SourceRequest, SourceRequest)>> = Mutex::new(None);
+/// A service's change of source that its session has not taken yet. A session
+/// that reconnects takes one only once it streams again, and has opened its
+/// source by then: [`PendingSource::current`] gives it the new one.
+#[derive(Default)]
+pub(crate) struct PendingSource(Mutex<Option<Change>>);
 
-/// The session is to capture `to` in place of `from`. After an earlier change
-/// that it has not taken either, it still holds that one's `from`.
-pub(crate) fn source_changes(from: SourceRequest, to: SourceRequest) {
-    let mut changed = CHANGED.lock().unwrap_or_else(|e| e.into_inner());
-    let from = changed.take().map_or(from, |(held, _)| held);
-    *changed = Some((from, to));
+struct Change {
+    /// The source the session holds
+    held: SourceRequest,
+    /// The one to capture instead
+    to: SourceRequest,
+    /// The one a capture opened in place of `held` meanwhile
+    opened: Option<SourceRequest>,
 }
 
-/// What a session that holds `source` is to open now
-pub(crate) fn current(source: &SourceRequest) -> SourceRequest {
-    match &*CHANGED.lock().unwrap_or_else(|e| e.into_inner()) {
-        Some((from, to)) if from == source => {
-            tracing::info!("audio source: {source} -> {to} (changed before the capture started)");
-            to.clone()
+impl PendingSource {
+    fn lock(&self) -> MutexGuard<'_, Option<Change>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The session is to capture `to` in place of `from`. After an earlier
+    /// change that it has not taken either, it still holds that one's `from`.
+    pub(crate) fn change(&self, from: SourceRequest, to: SourceRequest) {
+        let mut pending = self.lock();
+        let (held, opened) = pending.take().map_or((from, None), |c| (c.held, c.opened));
+        *pending = Some(Change { held, to, opened });
+    }
+
+    /// What a session that holds `source` is to open now
+    pub(crate) fn current(&self, source: &SourceRequest) -> SourceRequest {
+        match &mut *self.lock() {
+            Some(c) if c.held == *source => {
+                if c.to != *source {
+                    tracing::info!("audio source: {source} -> {} (changed before the capture started)", c.to);
+                }
+                c.opened = Some(c.to.clone());
+                c.to.clone()
+            }
+            _ => source.clone(),
         }
-        _ => source.clone(),
+    }
+
+    /// The session takes the change. When it went there and back, and a
+    /// capture was opened in between, that one comes first and the way back
+    /// with the next call: the session would take "back to what I hold" for no
+    /// change and stay on the other one.
+    pub(crate) fn take(&self) -> Option<SourceRequest> {
+        let mut pending = self.lock();
+        let c = pending.take()?;
+        match c.opened {
+            Some(opened) if c.to == c.held && opened != c.to => {
+                *pending = Some(Change { held: opened.clone(), to: c.to, opened: None });
+                Some(opened)
+            }
+            _ => Some(c.to),
+        }
+    }
+
+    /// `source` could not be opened: a change to it is not tried again, one to
+    /// another source that came since stays
+    pub(crate) fn failed(&self, source: &SourceRequest) {
+        let mut pending = self.lock();
+        match pending.as_mut() {
+            Some(c) if c.to == *source => *pending = None,
+            Some(c) => c.opened = None,
+            None => {}
+        }
+    }
+
+    /// Nothing is pending any more: another session starts
+    pub(crate) fn clear(&self) {
+        *self.lock() = None;
     }
 }
 
-/// The session took the change, or another one starts
-pub(crate) fn source_change_over() {
-    *CHANGED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+thread_local! {
+    /// The pending change of the service whose session runs on this thread:
+    /// [`CapturePath::start`] is called without the service
+    static SESSION: RefCell<Option<Arc<PendingSource>>> = const { RefCell::new(None) };
+}
+
+/// This thread runs a session of the service with this pending change
+pub(crate) fn session_thread(pending: Arc<PendingSource>) {
+    SESSION.with(|s| *s.borrow_mut() = Some(pending));
 }
 
 /// The chosen test signal and the developer overrides in force
@@ -49,7 +107,7 @@ impl PathHost for Overrides {
     }
 
     fn current(&self, source: &SourceRequest) -> SourceRequest {
-        current(source)
+        SESSION.with(|s| s.borrow().as_ref().map_or_else(|| source.clone(), |p| p.current(source)))
     }
 
     fn options(&self, rate: u32, fill_silence: bool) -> CaptureOptions {
@@ -89,18 +147,38 @@ pub(crate) fn encode<P>((thread, input): (P, CaptureInput), stop: fn(P)) -> Enco
 mod tests {
     use super::*;
 
+    fn device(id: &str) -> SourceRequest {
+        SourceRequest::OutputDevice { id: id.into(), name: "Cable".into(), auto_switch: false }
+    }
+
     #[test]
     fn a_capture_opens_the_source_changed_to_until_the_session_takes_it() {
-        let device = |id: &str| SourceRequest::OutputDevice { id: id.into(), name: "Cable".into(), auto_switch: false };
-        assert_eq!(Overrides.current(&device("{old}")), device("{old}"));
-        source_changes(device("{old}"), device("{new}"));
+        let pending = Arc::new(PendingSource::default());
+        pending.change(device("{old}"), device("{new}"));
+        assert_eq!(Overrides.current(&device("{old}")), device("{old}"), "no session on this thread");
+        session_thread(pending.clone());
         assert_eq!(Overrides.current(&device("{old}")), device("{new}"));
         assert_eq!(Overrides.current(&SourceRequest::SystemLoopback), SourceRequest::SystemLoopback);
         // Changed again before the session took it: it still holds the first
-        source_changes(device("{new}"), device("{third}"));
+        pending.change(device("{new}"), device("{third}"));
         assert_eq!(Overrides.current(&device("{old}")), device("{third}"));
-        source_change_over();
+        assert_eq!(pending.take(), Some(device("{third}")));
+        assert_eq!(pending.take(), None);
         assert_eq!(Overrides.current(&device("{old}")), device("{old}"));
+    }
+
+    #[test]
+    fn a_source_that_fails_leaves_a_later_change() {
+        let pending = PendingSource::default();
+        pending.change(device("{old}"), device("{new}"));
+        let opened = pending.current(&device("{old}"));
+        pending.change(device("{new}"), device("{third}"));
+        pending.failed(&opened);
+        assert_eq!(pending.take(), Some(device("{third}")));
+        pending.change(device("{old}"), device("{new}"));
+        let opened = pending.current(&device("{old}"));
+        pending.failed(&opened);
+        assert_eq!(pending.take(), None);
     }
 
     /// The masker takes what stands in [`crate::diag::quoted`]'s quotes for

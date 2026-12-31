@@ -923,7 +923,7 @@ pub(crate) struct Inner {
     /// (issues #86, #117)
     turned_off: AtomicBool,
     /// The source the running A2DP session changes to at its next tick
-    source_change: Mutex<Option<SourceRequest>>,
+    pub(crate) source_change: Arc<crate::capture_path::PendingSource>,
     /// The keys a re-pair took out ([`Service::repair_pairing`]): put back
     /// when the device's next connection fails, dropped once it streams
     /// ([`Inner::settle_repair`]). Also in a file (crate::paths::
@@ -1128,8 +1128,13 @@ impl Inner {
     }
 
     pub fn take_source_change(&self) -> Option<SourceRequest> {
-        crate::capture_path::source_change_over();
-        self.source_change.lock().unwrap_or_else(|e| e.into_inner()).take()
+        self.source_change.take()
+    }
+
+    /// The source a session starts with: `req`'s, or the one it was changed to
+    /// since the session was asked for
+    pub(crate) fn starting_source(&self, req: &StreamRequest) -> SourceRequest {
+        self.take_source_change().unwrap_or_else(|| req.source.clone())
     }
 
     pub fn take_le_codec_change(&self) -> Option<crate::le_request::LeRequest> {
@@ -3271,7 +3276,7 @@ impl Service {
             streamed: AtomicBool::new(false),
             waiting: AtomicBool::new(false),
             turned_off: AtomicBool::new(false),
-            source_change: Mutex::new(None),
+            source_change: Default::default(),
             repair_backup: Arc::new(Mutex::new(repairs)),
             session_devices: Mutex::new(Vec::new()),
             broadcast_change: Mutex::new(None),
@@ -4078,8 +4083,7 @@ impl Service {
             }
             _ => return false,
         };
-        crate::capture_path::source_changes(before, source.clone());
-        *self.inner.source_change.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
+        self.inner.source_change.change(before, source);
         self.inner.tick.1.notify_all();
         true
     }
@@ -4184,6 +4188,19 @@ impl Service {
             Some(VoiceChange { mode, mic_output, voice_codec });
         self.inner.tick.1.notify_all();
         true
+    }
+
+    /// The output the headset microphone of a classic session plays to,
+    /// whatever state the session is in (None: no session, or its microphone
+    /// is off)
+    pub fn held_mic_output(&self) -> Option<String> {
+        if !self.is_running() || self.inner.stop_requested() {
+            return None;
+        }
+        match self.last_request.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            Some(req) if req.le.is_none() && req.headset_mic.is_on() => req.mic_output.clone(),
+            _ => None,
+        }
     }
 
     /// The headset microphone's output moved to `output` (its device got
@@ -4614,7 +4631,7 @@ impl Service {
         crate::mute_output::expect_session(false);
         // Saved in the profile, so in `req` too: left over from a session
         // that ended before it took it
-        self.inner.take_source_change();
+        self.inner.source_change.clear();
         self.inner.take_broadcast_change();
         self.inner.take_le_codec_change();
         self.inner.take_bitpool_change();
@@ -4638,6 +4655,7 @@ impl Service {
         let inner = self.inner.clone();
         let t = pipeline::path_thread::builder("session")
             .spawn(move || {
+                crate::capture_path::session_thread(inner.source_change.clone());
                 // A panic in the session must not take the process down: the
                 // state says what happened
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -5818,8 +5836,67 @@ mod tests {
         assert_eq!(s.last_request.lock().unwrap().as_ref().unwrap().mic_output.as_deref(), Some("{mic}"));
         // Stopping: nothing holds a source any more
         s.inner.stop.store(true, Ordering::Release);
-        assert_eq!(s.held_source(), None);
+        assert_eq!((s.held_source(), s.held_mic_output()), (None, None));
         assert!(!s.move_source(device("{old}")));
+    }
+
+    #[test]
+    fn two_services_keep_their_own_pending_change() {
+        let device = |id: &str| SourceRequest::OutputDevice { id: id.into(), name: "Out".into(), auto_switch: false };
+        let (a, b) = (service(), service());
+        for s in [&a, &b] {
+            *s.last_request.lock().unwrap() = Some(StreamRequest { source: device("{old}"), ..request() });
+            s.inner.running.store(true, Ordering::Release);
+            s.inner.notify(StreamState::Reconnecting, Msg::new("status.connected"));
+        }
+        assert!(a.move_source(device("{new}")));
+        assert_eq!(b.inner.source_change.current(&device("{old}")), device("{old}"));
+        assert_eq!(b.inner.take_source_change(), None);
+        assert_eq!(a.inner.source_change.current(&device("{old}")), device("{new}"));
+    }
+
+    /// A -> B -> A before the session took any, with a capture opened on B: a
+    /// session that skips a change to the source it holds ends on A
+    #[test]
+    fn a_source_that_went_there_and_back_is_captured_again() {
+        let device = |id: &str| SourceRequest::OutputDevice { id: id.into(), name: "Out".into(), auto_switch: false };
+        let s = service();
+        *s.last_request.lock().unwrap() = Some(StreamRequest { source: device("{a}"), ..request() });
+        s.inner.running.store(true, Ordering::Release);
+        s.inner.notify(StreamState::Reconnecting, Msg::new("status.connected"));
+        assert!(s.move_source(device("{b}")));
+        let mut source = device("{a}");
+        let mut captured = s.inner.source_change.current(&source);
+        assert_eq!(captured, device("{b}"));
+        assert!(s.move_source(device("{a}")));
+        // The broadcast's ticks
+        for _ in 0..3 {
+            if let Some(next) = s.inner.take_source_change().filter(|n| *n != source) {
+                captured = s.inner.source_change.current(&next);
+                source = next;
+            }
+        }
+        assert_eq!((source, captured), (device("{a}"), device("{a}")));
+        assert_eq!(s.held_source(), Some(device("{a}")));
+        // Back before anything was opened: nothing to do
+        assert!(s.move_source(device("{b}")) && s.move_source(device("{a}")));
+        assert_eq!(s.inner.take_source_change(), Some(device("{a}")));
+        assert_eq!(s.inner.take_source_change(), None);
+    }
+
+    /// le_stream's broadcast starts with the change that came since the start
+    #[test]
+    fn a_move_before_the_broadcast_starts_is_its_source() {
+        let device = |id: &str| SourceRequest::OutputDevice { id: id.into(), name: "Out".into(), auto_switch: false };
+        let s = service();
+        let req = StreamRequest { source: device("{old}"), ..request() };
+        *s.last_request.lock().unwrap() = Some(req.clone());
+        s.inner.running.store(true, Ordering::Release);
+        s.inner.notify(StreamState::Connecting, Msg::new("status.connected"));
+        assert_eq!(s.inner.starting_source(&req), device("{old}"));
+        assert!(s.move_source(device("{new}")));
+        assert_eq!(s.inner.starting_source(&req), device("{new}"));
+        assert_eq!(s.held_source(), Some(device("{new}")));
     }
 
     #[test]

@@ -4999,8 +4999,14 @@ impl CoreState {
             && let Some(p) = list.iter().find(|p| p.name == was.name)
         {
             self.session_source_follows(&was, p, devices);
-            if (p.mic_device_id.as_str(), p.headset_mic.as_str())
-                != (was.mic_device_id.as_str(), was.headset_mic.as_str())
+            // Also when the session could not take the output's new ID at a look
+            // before this one: by what it holds
+            let listed = |id: &str| devices.iter().any(|d| d.id == id);
+            let behind = self.service.held_mic_output().is_some_and(|held| !held.is_empty() && !listed(&held))
+                && listed(&p.mic_device_id);
+            if behind
+                || (p.mic_device_id.as_str(), p.headset_mic.as_str())
+                    != (was.mic_device_id.as_str(), was.headset_mic.as_str())
             {
                 let settings = self.service.settings();
                 let mode = headset_mic_in_force(p, settings.debug_mode);
@@ -12213,6 +12219,69 @@ mod tests {
         *state.measure_back.lock().unwrap() = Some((None, profile("{new}").source()));
         assert_eq!(look("{third}"), None);
         assert_eq!(*state.measure_back.lock().unwrap(), Some((None, profile("{third}").source())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The microphone's output too, when the session could not take its new ID
+    /// at the look that moved the profile
+    #[test]
+    fn a_session_takes_its_microphone_outputs_new_id_at_a_later_look() {
+        crate::os::install();
+        let dir = std::env::temp_dir().join(format!("bluecaster-state-follow-mic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let options = bluecaster_core::ServiceOptions {
+            config_dir: dir.clone(),
+            hci_tcp: None,
+            capture: bt_hci::capture::HciCapture::new(),
+            afh: None,
+            usb: Default::default(),
+        };
+        let state =
+            CoreState::new(Arc::new(Service::new(options, tx)), Box::new(|_| {}), Box::new(|| {}), Box::new(|_| {}));
+        const CABLE: &str = "CABLE In 16ch (VB-Audio Virtual Cable)";
+        const MIC: &str = "Headset cable";
+        let profile = |mic: &str| CoreProfile {
+            name: "Buds".into(),
+            device_address: "C0:11:22:33:44:55".into(),
+            capture_mode: "virtual".into(),
+            audio_device_id: "{cable}".into(),
+            audio_device_name: CABLE.into(),
+            headset_mic: "auto".into(),
+            mic_device_id: mic.into(),
+            mic_device_name: MIC.into(),
+            ..CoreProfile::default()
+        };
+        let look = |mic: &str| {
+            let devices = [
+                render_device("{spk}", "Speakers (Realtek(R) Audio)", true),
+                render_device("{cable}", CABLE, false),
+                render_device(mic, MIC, false),
+            ];
+            let stable = |id: &str| session_host::devices::StableId { id: id.into(), stable_id: format!("s{id}") };
+            let mic = session_host::devices::StableId { id: mic.into(), stable_id: "mic".into() };
+            state.watch_outputs(&devices, &[stable("{cable}"), mic]);
+            (profiles::load(&dir).remove(0).mic_device_id, state.service.held_mic_output())
+        };
+        *state.starting_profile.lock().unwrap() = Some("Buds".into());
+        profiles::save(&dir, &[profile("{old}")]).unwrap();
+        let status =
+            StreamStatus { state: StreamState::Reconnecting, profile: Some("Buds".into()), ..StreamStatus::default() };
+        state.publish(Event::Stream(status));
+        let holds = |mic: &str| {
+            let mut request = profile(mic).to_request(1000).unwrap();
+            request.headset_mic = headset_mic_in_force(&profile(mic), false);
+            request.mic_output = Some(mic.into());
+            state.service.pretend_stream(request, CoreStreamState::Reconnecting);
+        };
+        let (old, new) = ("{old}".to_string(), "{new}".to_string());
+        holds("{old}");
+        assert_eq!(look("{old}"), (old.clone(), Some(old)));
+        assert_eq!(look("{new}"), (new.clone(), Some(new.clone())));
+        // The profile has moved, the session has not
+        holds("{old}");
+        assert_eq!(look("{new}"), (new.clone(), Some(new)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

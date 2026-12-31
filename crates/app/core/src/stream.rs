@@ -756,6 +756,40 @@ const NO_OUTPUT_DEVICE: &str = if cfg!(target_os = "linux") {
 /// or None for an application ([`start_source`] attaches to it). The error is
 /// what ends the session.
 fn open_source(request: &SourceRequest, rate: u32) -> Result<Option<(DeviceSource, Capture)>, Msg> {
+    let Some((source, options)) = device_source(request, rate)? else { return Ok(None) };
+    match open_or_recording_side(&source, &options) {
+        Ok((c, side)) => Ok(Some((DeviceSource::new(source, options, side), c))),
+        Err(e) => {
+            tracing::error!("audio capture: {e}");
+            let key = if matches!(e, CaptureError::NoAudioServer) {
+                "error.no_audio_server"
+            } else if matches!(request, SourceRequest::Cable { .. }) {
+                cable_error(&e)
+            } else if matches!(request, SourceRequest::VirtualDevice { .. }) {
+                "error.virtual_capture_init"
+            } else if matches!(e, CaptureError::NoDevice) {
+                // System Loopback on a PC where Windows has no output device
+                // at all (no speakers, no virtual cable): #982
+                NO_OUTPUT_DEVICE
+            } else {
+                "error.wasapi_init"
+            };
+            Err(Msg::new(key))
+        }
+    }
+}
+
+/// `request`'s source while it does not open: the session's loop tries it
+/// again ([`DeviceSource::reopen`]), silence goes out until then. None: nothing
+/// that could open later (nothing chosen, or no support for it).
+fn waiting_source(request: &SourceRequest, rate: u32) -> Option<ActiveSource> {
+    let (source, options) = device_source(request, rate).ok().flatten()?;
+    Some(ActiveSource::Capture(DeviceSource::new(source, options, false)))
+}
+
+/// What a source is to the capture, and its options at the stream's rate; None
+/// for an application
+fn device_source(request: &SourceRequest, rate: u32) -> Result<Option<(Source, CaptureOptions)>, Msg> {
     let source = match request {
         SourceRequest::TestTone => crate::measure::tone_source(),
         SourceRequest::Received => Source::Received,
@@ -791,26 +825,7 @@ fn open_source(request: &SourceRequest, rate: u32) -> Result<Option<(DeviceSourc
         silence_behind: codec::dev::overrides().silence_behind,
         low_latency: codec::dev::overrides().low_latency_capture,
     };
-    match open_or_recording_side(&source, &options) {
-        Ok((c, side)) => Ok(Some((DeviceSource::new(source, options, side), c))),
-        Err(e) => {
-            tracing::error!("audio capture: {e}");
-            let key = if matches!(e, CaptureError::NoAudioServer) {
-                "error.no_audio_server"
-            } else if matches!(request, SourceRequest::Cable { .. }) {
-                cable_error(&e)
-            } else if matches!(request, SourceRequest::VirtualDevice { .. }) {
-                "error.virtual_capture_init"
-            } else if matches!(e, CaptureError::NoDevice) {
-                // System Loopback on a PC where Windows has no output device
-                // at all (no speakers, no virtual cable): #982
-                NO_OUTPUT_DEVICE
-            } else {
-                "error.wasapi_init"
-            };
-            Err(Msg::new(key))
-        }
-    }
+    Ok(Some((source, options)))
 }
 
 /// Why BlueCaster's own cable cannot be read
@@ -2428,9 +2443,17 @@ impl crate::voice::A2dp for A2dpSide<'_> {
             tracing::warn!("voice: A2DP did not start again");
             return Err(Msg::new("error.stream_start"));
         }
-        let opened = open_source(self.source, self.rate)?;
-        let format = source_format(&opened, self.rate);
-        let mask = source_mask(&opened);
+        // One that does not open now is tried again by the session's loop
+        let (opened, waiting) = match open_source(self.source, self.rate) {
+            Ok(o) => (Some(o), None),
+            Err(m) => {
+                tracing::warn!("voice: the source does not open yet: {}", m.english());
+                (None, Some(waiting_source(self.source, self.rate).ok_or(m)?))
+            }
+        };
+        let (format, mask) = opened
+            .as_ref()
+            .map_or((*self.input_format, *self.input_mask), |o| (source_format(o, self.rate), source_mask(o)));
         let Some(sink) = self.host.take_media_sink() else { return Err(Msg::new("error.encode_thread")) };
         let encoder = match codec::create(self.kind, self.encoder_config) {
             Ok(e) => e,
@@ -2454,7 +2477,11 @@ impl crate::voice::A2dp for A2dpSide<'_> {
             self.info.source_channels = format.channels as u32;
             self.info.source_bits = (format.sample_format.bytes_per_sample() * 8) as u32;
         }
-        let Some(active) = start_source(opened, self.source, self.rate, self.input) else {
+        let Some(active) = opened
+            .and_then(|o| start_source(o, self.source, self.rate, self.input))
+            .or(waiting)
+            .or_else(|| waiting_source(self.source, self.rate))
+        else {
             return Err(Msg::new("error.audio_capture_start"));
         };
         *self.active = active;
@@ -3070,7 +3097,7 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
     // near as the rates the device lists for the codec go
     // A source changed while the device was being connected: the capture opens
     // the new one
-    let mut source = crate::capture_path::current(&req.source);
+    let mut source = inner.source_change.current(&req.source);
     let mix = (codec::dev::overrides().match_source && (req.sample_rate.is_none() || req.bit_depth.is_none()))
         .then(|| source_mix(&source))
         .flatten();
@@ -3134,9 +3161,9 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
                 host.disconnect();
                 return inner.notify(StreamState::Error, m);
             };
-            source = SourceRequest::SystemLoopback;
             // A change to the one that cannot be opened is not tried again
-            inner.take_source_change();
+            inner.source_change.failed(&source);
+            source = SourceRequest::SystemLoopback;
             o
         }
     };
@@ -3583,8 +3610,8 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
         crate::asha::set_beside_level(level);
 
         // Another source chosen: only the capture changes, the encoder (at
-        // the same rate) and the link go on. A source that cannot start ends
-        // the session as it would at its start.
+        // the same rate) and the link go on. A source that does not open yet
+        // (its device may be on its way back) is tried again below, in silence.
         if headset.active()
             && let Some(next) = inner.take_source_change()
         {
@@ -3612,58 +3639,59 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
             // Stopped first: a driver's endpoints may not capture side by side
             active.stop();
             default_guard.follow(&next);
-            let opened = match open_source(&next, format.sample_rate) {
-                Ok(o) => o,
-                Err(m) => {
-                    inner.notify(StreamState::Error, m);
-                    lost_for_good = true;
-                    break;
-                }
-            };
-            let new_format = source_format(&opened, format.sample_rate);
-            let new_mask = source_mask(&opened);
-            if source_changed((input_format, input_mask), (new_format, new_mask)) {
-                tracing::debug!(
-                    "audio source: format {input_format:?} (mask 0x{input_mask:x}) -> {new_format:?} (mask 0x{new_mask:x}), starting the pipeline anew"
-                );
-                input_format = new_format;
-                input_mask = new_mask;
-                info.source_channels = new_format.channels as u32;
-                info.source_bits = (new_format.sample_format.bytes_per_sample() * 8) as u32;
-                let renewed = restart_pipeline(
-                    &mut pipeline,
-                    kind,
-                    &encoder_config,
-                    (input_format, input_mask),
-                    channels,
-                    &input,
-                    &*host,
-                );
-                if let Err(m) = renewed {
-                    inner.notify(StreamState::Error, m);
-                    lost_for_good = true;
-                    break;
+            let opened = open_source(&next, format.sample_rate)
+                .inspect_err(|m| tracing::warn!("audio source: the new one does not open yet: {}", m.english()))
+                .ok();
+            if let Some(opened) = &opened {
+                let new_format = source_format(opened, format.sample_rate);
+                let new_mask = source_mask(opened);
+                if source_changed((input_format, input_mask), (new_format, new_mask)) {
+                    tracing::debug!(
+                        "audio source: format {input_format:?} (mask 0x{input_mask:x}) -> {new_format:?} (mask 0x{new_mask:x}), starting the pipeline anew"
+                    );
+                    input_format = new_format;
+                    input_mask = new_mask;
+                    info.source_channels = new_format.channels as u32;
+                    info.source_bits = (new_format.sample_format.bytes_per_sample() * 8) as u32;
+                    let renewed = restart_pipeline(
+                        &mut pipeline,
+                        kind,
+                        &encoder_config,
+                        (input_format, input_mask),
+                        channels,
+                        &input,
+                        &*host,
+                    );
+                    if let Err(m) = renewed {
+                        inner.notify(StreamState::Error, m);
+                        lost_for_good = true;
+                        break;
+                    }
                 }
             }
-            let Some(started) = start_source(opened, &next, format.sample_rate, &input) else {
-                inner.notify(StreamState::Error, Msg::new("error.audio_capture_start"));
-                lost_for_good = true;
-                break;
-            };
-            active = started;
+            let started = opened
+                .and_then(|o| start_source(o, &next, format.sample_rate, &input))
+                .or_else(|| waiting_source(&next, format.sample_rate));
             reopen_ticks = 0;
-            let choice = crate::volume_sync::EndpointChoice::for_stream(&req.volume_sync, &next);
-            if choice != volume_choice {
-                if let Some(mut v) = volume.take() {
-                    v.stop();
+            if let Some(started) = started {
+                active = started;
+                let choice = crate::volume_sync::EndpointChoice::for_stream(&req.volume_sync, &next);
+                if choice != volume_choice {
+                    if let Some(mut v) = volume.take() {
+                        v.stop();
+                    }
+                    volume = choice.clone().map(crate::volume_sync::VolumeSyncer::new);
+                    volume_choice = choice;
                 }
-                volume = choice.clone().map(crate::volume_sync::VolumeSyncer::new);
-                volume_choice = choice;
+                info.source = next.info();
+                info.source.waiting = active.waiting();
+                inner.stream_info(info.clone());
+                current_source = next;
+            } else {
+                // Nothing that could open later: the old one again, below
+                default_guard.follow(&current_source);
+                inner.keep_source(current_source.clone());
             }
-            info.source = next.info();
-            info.source.waiting = active.waiting();
-            inner.stream_info(info.clone());
-            current_source = next;
         }
 
         // Other bitpools chosen: the link allows the whole range, so only
@@ -3947,15 +3975,19 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
             }
         } else if headset.link_lost(inner) {
             // A2DP's capture again, for the pipeline the reconnect starts
-            match open_source(&current_source, format.sample_rate) {
+            let started = match open_source(&current_source, format.sample_rate) {
                 Ok(opened) => {
                     input_format = source_format(&opened, format.sample_rate);
                     input_mask = source_mask(&opened);
-                    if let Some(a) = start_source(opened, &current_source, format.sample_rate, &input) {
-                        active = a;
-                    }
+                    start_source(opened, &current_source, format.sample_rate, &input)
                 }
-                Err(m) => tracing::warn!("voice: the capture does not open again: {}", m.english()),
+                Err(m) => {
+                    tracing::warn!("voice: the capture does not open again: {}", m.english());
+                    None
+                }
+            };
+            if let Some(a) = started.or_else(|| waiting_source(&current_source, format.sample_rate)) {
+                active = a;
             }
         }
         if needs_auto_reconnect(check) && !inner.reconnects(req.device) {
@@ -5026,6 +5058,23 @@ mod tests {
         assert!(!loopback_may_replace(&SourceRequest::SystemLoopback));
         assert!(!loopback_may_replace(&SourceRequest::TestTone));
         assert!(!loopback_may_replace(&SourceRequest::Application { exe: "x.exe".into() }));
+    }
+
+    /// A source that does not open keeps the session: it is opened again later
+    #[test]
+    fn a_device_that_does_not_open_is_waited_for() {
+        let gone = |id: &str| SourceRequest::OutputDevice { id: id.into(), name: "Out".into(), auto_switch: false };
+        let request = gone("{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}");
+        assert!(open_source(&request, 48_000).is_err());
+        let Some(ActiveSource::Capture(mut device)) = waiting_source(&request, 48_000) else {
+            panic!("not waited for")
+        };
+        assert!(device.running().is_none() && !device.ended() && device.reopen().is_none());
+        // System Loopback comes back with an output device
+        assert!(waiting_source(&SourceRequest::SystemLoopback, 48_000).is_some());
+        for never in [gone(""), SourceRequest::Application { exe: "x.exe".into() }] {
+            assert!(waiting_source(&never, 48_000).is_none());
+        }
     }
 
     #[test]
