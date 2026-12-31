@@ -267,8 +267,6 @@ function Test-Service {
     $service = Get-Service BlueCaster -ErrorAction Ignore
     Test-That 'the service runs' ($service -and $service.Status -eq 'Running') "$(if ($service) { $service.Status })"
     $command = (Get-CimInstance Win32_Service -Filter "Name='BlueCaster'")?.PathName
-    $first = @(if ($service) { $service.ServicesDependedOn | ForEach-Object Name })
-    Test-That 'Cryptographic Services start before it' ($first -contains 'CryptSvc') "($first)"
     Test-That 'it runs from its own folder' ("$command" -like "*$serviceFolder\bluecaster-core.exe*") "$command"
 
     Test-RecordedAdapters

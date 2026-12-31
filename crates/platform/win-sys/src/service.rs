@@ -449,8 +449,6 @@ pub struct InstallConfig {
     pub command_line: String,
     /// Automatic start; delayed (after the other automatic services) or not
     pub delayed_start: bool,
-    /// Services that Windows starts first
-    pub dependencies: Vec<String>,
     /// SERVICE_SID_TYPE_*
     pub sid_type: u32,
     /// The privileges the service keeps; every other one is removed from
@@ -508,10 +506,8 @@ pub fn install(c: &InstallConfig) -> io::Result<()> {
     let name = wide(&c.name);
     let display = wide(&c.display_name);
     let path = wide(&c.command_line);
-    let dependencies = multi_sz(&c.dependencies);
-    // SAFETY: NUL-terminated strings alive for the call, the dependencies
-    // with two NULs; no account (None) means LocalSystem; no load order
-    // group.
+    // SAFETY: NUL-terminated strings alive for the call; no account (None)
+    // means LocalSystem; no dependencies or load order group.
     let service = Sc(unsafe {
         CreateServiceW(
             scm.0,
@@ -524,7 +520,7 @@ pub fn install(c: &InstallConfig) -> io::Result<()> {
             PCWSTR(path.as_ptr()),
             PCWSTR::null(),
             None,
-            PCWSTR(dependencies.as_ptr()),
+            PCWSTR::null(),
             PCWSTR::null(),
             PCWSTR::null(),
         )
@@ -676,38 +672,24 @@ pub fn stop(name: &str, wait: Duration) -> io::Result<bool> {
 /// Changes only the service's program and arguments (lpBinaryPathName).
 /// Needs an administrator.
 pub fn set_command_line(name: &str, command_line: &str) -> io::Result<()> {
-    change_config(name, Some(command_line), None)
-}
-
-/// Changes only the services that Windows starts before the service `name`.
-/// Needs an administrator.
-pub fn set_dependencies(name: &str, dependencies: &[String]) -> io::Result<()> {
-    change_config(name, None, Some(dependencies))
-}
-
-/// Changes what is given, and leaves everything else as it is
-fn change_config(name: &str, command_line: Option<&str>, dependencies: Option<&[String]>) -> io::Result<()> {
     use windows::Win32::System::Services::{
         ChangeServiceConfigW, ENUM_SERVICE_TYPE, SERVICE_CHANGE_CONFIG, SERVICE_ERROR, SERVICE_NO_CHANGE,
         SERVICE_START_TYPE,
     };
     let service = open_service(name, SERVICE_CHANGE_CONFIG)?.ok_or_else(|| io::Error::from_raw_os_error(1060))?;
-    let path = command_line.map(wide);
-    let dependencies = dependencies.map(multi_sz);
-    let string = |s: &Option<Vec<u16>>| s.as_ref().map_or(PCWSTR::null(), |s| PCWSTR(s.as_ptr()));
-    // SAFETY: an open handle with SERVICE_CHANGE_CONFIG; NUL-terminated
-    // strings alive for the call, the dependencies with two NULs;
-    // SERVICE_NO_CHANGE and null strings leave everything else as it is.
+    let path = wide(command_line);
+    // SAFETY: an open handle with SERVICE_CHANGE_CONFIG; SERVICE_NO_CHANGE
+    // and null strings leave everything else as it is.
     unsafe {
         ChangeServiceConfigW(
             service.0,
             ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE),
             SERVICE_START_TYPE(SERVICE_NO_CHANGE),
             SERVICE_ERROR(SERVICE_NO_CHANGE),
-            string(&path),
+            PCWSTR(path.as_ptr()),
             PCWSTR::null(),
             None,
-            string(&dependencies),
+            PCWSTR::null(),
             PCWSTR::null(),
             PCWSTR::null(),
             PCWSTR::null(),

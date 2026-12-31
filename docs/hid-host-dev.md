@@ -579,6 +579,11 @@ core keeps all its data in that folder instead of the user's folder.
   if the signed catalog of an installed driver package lists the file's content,
   or if BlueCaster downloads the same file itself. The log says how many files
   the core did not use.
+- Windows' Cryptographic Services answer that question. If they do not answer
+  while the PC starts, the core waits up to 20 seconds in total. The files then
+  stay unused until Cryptographic Services answer again. The BlueCaster service
+  does not depend on them. If it did, stopping them would also stop Bluetooth
+  keyboards on the sign-in screen.
 - This check does not compare versions. A user can still place an older firmware
   file that comes from a genuine signed driver package.
 - In service mode, the core encrypts the pairing keys for its own account
@@ -954,12 +959,6 @@ own prompt.
   - Install first creates the data folder or secures the existing one, so that no
     other account can create the folder in the meantime.
   - Each copy is read back and compared before it replaces the old file.
-  - The service depends on Windows' Cryptographic Services (`CryptSvc`), which it
-    needs to check firmware files. A service that an earlier version added gets
-    this dependency with its next update. If Cryptographic Services is disabled,
-    the tool removes the dependency and starts the BlueCaster service without it.
-    The BlueCaster service then cannot use firmware files from Windows driver
-    packages.
   - A failed step undoes what the run did.
 - **Remove**: the tool stops the service, deletes it and deletes the service folder.
 - `--remove-data` also deletes `%ProgramData%\BlueCaster` and the
