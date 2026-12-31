@@ -40,22 +40,25 @@ static VOUCHED: Mutex<Option<HashSet<Vec<u8>>>> = Mutex::new(None);
 
 /// [`read`] and [`signed`] together
 pub fn read_signed(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    read(path)?.map_or(Ok(None), |data| signed(&data))
+    signed(&read(path)?)
 }
 
-/// The content of the file at `path`; None if it is too large for any file
-/// of a driver that is read here. Users can put files of any size where
-/// drivers have theirs.
-pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+/// The content of the file at `path`; the error `FileTooLarge` if it is too
+/// large for any file of a driver that is read here. Users can put files of
+/// any size where drivers have theirs.
+pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     use std::io::Read;
     let file = std::fs::File::open(path)?;
     if file.metadata()?.len() > MAX_FILE {
-        return Ok(None);
+        return Err(io::ErrorKind::FileTooLarge.into());
     }
     // It may have grown since
     let mut data = Vec::new();
     file.take(MAX_FILE + 1).read_to_end(&mut data)?;
-    Ok(Some(data).filter(|d| d.len() as u64 <= MAX_FILE))
+    if data.len() as u64 > MAX_FILE {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(data)
 }
 
 /// What a file with the content `data` is used as, when a catalog that
@@ -402,12 +405,12 @@ mod tests {
         let file = std::fs::File::options().write(true).open(&path).unwrap();
         file.set_len(8 << 30).unwrap();
         let started = std::time::Instant::now();
-        assert_eq!(read_signed(&path).unwrap(), None);
+        assert_eq!(read_signed(&path).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
         assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
         file.set_len(MAX_FILE + 1).unwrap();
-        assert_eq!(read(&path).unwrap(), None);
+        assert_eq!(read(&path).unwrap_err().kind(), io::ErrorKind::FileTooLarge);
         file.set_len(5).unwrap();
-        assert_eq!(read(&path).unwrap(), Some(vec![0; 5]));
+        assert_eq!(read(&path).unwrap(), vec![0; 5]);
         drop(file);
         std::fs::remove_file(&path).unwrap();
     }

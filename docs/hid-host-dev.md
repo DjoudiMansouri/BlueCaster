@@ -581,7 +581,10 @@ core keeps all its data in that folder instead of the user's folder.
   the core did not use.
 - The core looks up the catalogs through the Windows service "Cryptographic
   Services". If that service does not respond, the core waits up to 20 seconds in
-  total. After that, the files stay unused until the service responds. The
+  total. After that, the files stay unused until the service responds. In
+  the first ten minutes after the core starts, the core also checks eight times
+  whether the service responds. When a check gets a response, the core
+  automatically looks for the firmware files again. The
   BlueCaster service is deliberately not registered as dependent on Cryptographic
   Services. Otherwise, stopping Cryptographic Services would also stop Bluetooth
   keyboards on the sign-in screen.

@@ -1,6 +1,14 @@
 //! What the core takes from the system (os-api), handed in from os-host
 
+#[cfg(windows)]
+use std::io;
 use std::sync::Arc;
+#[cfg(windows)]
+use std::sync::Mutex;
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
+use std::time::{Duration, Instant};
 
 /// The first step of every mode of this program (and of its tests that use
 /// the core), before anything uses the core or the crates below it
@@ -21,57 +29,97 @@ pub(crate) fn use_signed_firmware() {
 }
 
 #[cfg(windows)]
-fn signed_firmware(path: &std::path::Path) -> std::io::Result<Option<Vec<u8>>> {
-    // One read, up to a limit, also for the second question
-    let Some(data) = win_sys::catalog::read(path)? else { return Ok(None) };
-    match win_sys::catalog::signed(&data) {
-        Ok(Some(data)) => Ok(Some(data)),
-        // Known without Windows
-        _ if bluecaster_core::firmware::is_download(&data) => Ok(Some(data)),
-        Ok(None) => Ok(None),
-        Err(_) => WAIT.answer(|| win_sys::catalog::signed(&data)),
+fn signed_firmware(path: &std::path::Path) -> io::Result<Option<Vec<u8>>> {
+    // One read, up to a limit, for every question
+    let data = win_sys::catalog::read(path)?;
+    // Known without Windows
+    if bluecaster_core::firmware::is_download(&data) {
+        return Ok(Some(data));
     }
+    WAIT.answer(|| win_sys::catalog::signed(&data))
 }
 
 /// While Windows starts, the service can be up before Cryptographic
 /// Services, which are asked about the signed packages
 #[cfg(windows)]
-static WAIT: Wait = Wait::new(std::time::Duration::from_secs(20));
+static WAIT: Wait = Wait::new(Duration::from_secs(20));
 
-/// Time to wait for an answer: once for all questions, and again after there
-/// was one. So what never answers does not hold up every file.
+/// Time to wait for an answer: from the first question without one, for all
+/// questions together. After it each file is asked about once, without
+/// waiting. An answer to any question makes the whole time available again.
 #[cfg(windows)]
 struct Wait {
-    whole: std::time::Duration,
-    /// None: all of it
-    left: std::sync::Mutex<Option<std::time::Duration>>,
+    whole: Duration,
+    /// Until when; None: the last question was answered
+    until: Mutex<Option<Instant>>,
+    /// A question was given up ([`Wait::follow_up`])
+    missed: AtomicBool,
 }
 
 #[cfg(windows)]
 impl Wait {
-    const AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
+    const AGAIN: Duration = Duration::from_millis(250);
 
-    const fn new(whole: std::time::Duration) -> Wait {
-        Wait { whole, left: std::sync::Mutex::new(None) }
+    const fn new(whole: Duration) -> Wait {
+        Wait { whole, until: Mutex::new(None), missed: AtomicBool::new(false) }
     }
 
-    /// Asks until there is an answer or the time is used up
-    fn answer<T>(&self, mut ask: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
-        // One waits for all: the others then find the answer, or no time
-        let mut left = self.left.lock().unwrap_or_else(|e| e.into_inner());
+    /// Asks until there is an answer or the time is over (the last question
+    /// may take longer)
+    fn answer<T>(&self, mut ask: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+        // Never locked while asking or waiting
+        let until = || self.until.lock().unwrap_or_else(|e| e.into_inner());
+        // The question's own time counts too
+        let asked = Instant::now();
         loop {
             let answer = ask();
-            let time = left.unwrap_or(self.whole);
             if answer.is_ok() {
-                *left = None;
-            }
-            if answer.is_ok() || time.is_zero() {
+                *until() = None;
                 return answer;
             }
-            let step = time.min(Wait::AGAIN);
-            std::thread::sleep(step);
-            *left = Some(time - step);
+            let end = *until().get_or_insert(asked + self.whole);
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.missed.store(true, Ordering::Release);
+                return answer;
+            }
+            std::thread::sleep(left.min(Wait::AGAIN));
         }
+    }
+
+    /// After each of `pauses`, if a question was given up: once `ask` has an
+    /// answer, `again` looks at the files anew
+    fn follow_up(&self, pauses: &[Duration], ask: impl Fn() -> bool, again: impl Fn()) {
+        for pause in pauses {
+            std::thread::sleep(*pause);
+            if self.missed.load(Ordering::Acquire) && ask() {
+                // Before: set again when a file is still without an answer
+                self.missed.store(false, Ordering::Release);
+                again();
+            }
+        }
+    }
+}
+
+/// Firmware that could not be checked while Windows started: `refresh` looks
+/// for it again once Cryptographic Services answer, in the first minutes
+#[cfg(windows)]
+pub(crate) fn follow_up_firmware(refresh: impl Fn() + Send + 'static) {
+    let pauses = [10, 10, 20, 20, 60, 60, 120, 300].map(Duration::from_secs);
+    let spawned = std::thread::Builder::new().name("firmware-again".into()).spawn(move || {
+        WAIT.follow_up(
+            &pauses,
+            || win_sys::catalog::signed(b"any content").is_ok(),
+            || {
+                tracing::info!("driver files: they can be checked now, the adapters are looked at again");
+                // What was found without an answer is kept that long
+                std::thread::sleep(bt_chips::firmware_pick::KEEP);
+                refresh();
+            },
+        );
+    });
+    if let Err(e) = spawned {
+        tracing::warn!("driver files: cannot start the thread that looks again: {e}");
     }
 }
 
@@ -125,12 +173,12 @@ mod tests {
 #[cfg(all(test, windows))]
 mod firmware_tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::cell::Cell;
 
     #[test]
     fn an_answer_is_waited_for_once() {
         let wait = Wait::new(Duration::from_millis(600));
-        let no = || Err::<u8, _>(std::io::Error::from_raw_os_error(1062));
+        let no = || Err::<u8, _>(io::Error::from_raw_os_error(1062));
         // It comes while waiting
         let mut asked = 0;
         let answer = wait.answer(|| {
@@ -153,7 +201,90 @@ mod firmware_tests {
         assert_eq!(asked, 100);
         // After an answer there is time again
         assert_eq!(wait.answer(|| Ok(1)).unwrap(), 1);
-        assert_eq!(*wait.left.lock().unwrap(), None);
+        assert_eq!(*wait.until.lock().unwrap(), None);
+        let started = Instant::now();
+        assert!(wait.answer(no).is_err());
+        assert!(started.elapsed() >= Duration::from_millis(600));
+    }
+
+    /// The time a question takes counts, and an answer to a file's first
+    /// question brings the time back as any other does
+    #[test]
+    fn slow_questions_do_not_make_the_wait_longer() {
+        let wait = Wait::new(Duration::from_millis(1000));
+        let asked = Cell::new(0);
+        let slow = || {
+            asked.set(asked.get() + 1);
+            std::thread::sleep(Duration::from_millis(400));
+            Err::<u8, _>(io::Error::from_raw_os_error(1062))
+        };
+        let started = Instant::now();
+        assert!(wait.answer(slow).is_err());
+        let took = started.elapsed();
+        assert!(took >= Duration::from_millis(1000) && took < Duration::from_millis(2500), "{took:?}");
+        // The time is over: one question for a file, no more
+        asked.set(0);
+        assert!(wait.answer(slow).is_err());
+        assert_eq!(asked.get(), 1);
+        assert_eq!(wait.answer(|| Ok(1)).unwrap(), 1);
+        asked.set(0);
+        assert!(wait.answer(slow).is_err());
+        assert!(asked.get() > 1);
+    }
+
+    /// Several files at once share the time and do not wait for each other
+    #[test]
+    fn questions_at_once_share_the_time() {
+        let wait = Wait::new(Duration::from_millis(600));
+        let started = Instant::now();
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    let slow = || {
+                        std::thread::sleep(Duration::from_millis(200));
+                        Err::<u8, _>(io::Error::from_raw_os_error(1062))
+                    };
+                    assert!(wait.answer(slow).is_err());
+                });
+            }
+        });
+        assert!(started.elapsed() < Duration::from_millis(2000), "{:?}", started.elapsed());
+    }
+
+    /// Looked at again only after a question was given up, when there is an
+    /// answer, and a limited number of times
+    #[test]
+    fn a_late_answer_is_followed_up() {
+        let wait = Wait::new(Duration::ZERO);
+        let (asked, looked) = (Cell::new(0), Cell::new(0));
+        let run = |answers_from: i32, still_missing: bool| {
+            asked.set(0);
+            looked.set(0);
+            let ask = || {
+                asked.set(asked.get() + 1);
+                asked.get() >= answers_from
+            };
+            let again = || {
+                looked.set(looked.get() + 1);
+                if still_missing {
+                    assert!(wait.answer(|| Err::<u8, _>(io::Error::other("no answer"))).is_err());
+                }
+            };
+            wait.follow_up(&[Duration::ZERO; 5], ask, again);
+            (asked.get(), looked.get())
+        };
+        // Every file was answered
+        assert!(wait.answer(|| Ok(1)).is_ok());
+        assert_eq!(run(1, false), (0, 0));
+        let miss = || assert!(wait.answer(|| Err::<u8, _>(io::Error::other("no answer"))).is_err());
+        miss();
+        // Another file's answer meanwhile does not hide that one
+        assert!(wait.answer(|| Ok(1)).is_ok());
+        assert_eq!(run(3, false), (3, 1));
+        // No answer in all that time, then one that does not last
+        miss();
+        assert_eq!(run(99, false), (5, 0));
+        assert_eq!(run(1, true), (5, 5));
     }
 
     /// A file larger than any driver's is a no, and is not read for the
@@ -162,7 +293,7 @@ mod firmware_tests {
     fn a_file_that_is_too_large_is_not_used() {
         let path = std::env::temp_dir().join(format!("bc-large-firmware-{}.bin", std::process::id()));
         std::fs::File::create(&path).unwrap().set_len((64 << 20) + 1).unwrap();
-        assert!(matches!(signed_firmware(&path), Ok(None)));
+        assert!(signed_firmware(&path).is_err_and(|e| e.kind() == io::ErrorKind::FileTooLarge));
         std::fs::remove_file(&path).unwrap();
     }
 
