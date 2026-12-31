@@ -508,7 +508,7 @@ pub fn install(c: &InstallConfig) -> io::Result<()> {
     let name = wide(&c.name);
     let display = wide(&c.display_name);
     let path = wide(&c.command_line);
-    let dependencies = multi_string(&c.dependencies);
+    let dependencies = multi_sz(&c.dependencies);
     // SAFETY: NUL-terminated strings alive for the call, the dependencies
     // with two NULs; no account (None) means LocalSystem; no load order
     // group.
@@ -536,14 +536,6 @@ pub fn install(c: &InstallConfig) -> io::Result<()> {
         let _ = unsafe { DeleteService(service.0) };
     }
     configured
-}
-
-/// Strings one after the other, each with its NUL, and one more at the end;
-/// none: two NULs, which the manager takes as an empty list
-fn multi_string(all: &[String]) -> Vec<u16> {
-    let mut out: Vec<u16> = all.iter().filter(|s| !s.is_empty()).flat_map(|s| wide(s)).collect();
-    out.resize(out.len() + if out.is_empty() { 2 } else { 1 }, 0);
-    out
 }
 
 fn configure(service: &Sc, c: &InstallConfig) -> io::Result<()> {
@@ -701,7 +693,7 @@ fn change_config(name: &str, command_line: Option<&str>, dependencies: Option<&[
     };
     let service = open_service(name, SERVICE_CHANGE_CONFIG)?.ok_or_else(|| io::Error::from_raw_os_error(1060))?;
     let path = command_line.map(wide);
-    let dependencies = dependencies.map(multi_string);
+    let dependencies = dependencies.map(multi_sz);
     let string = |s: &Option<Vec<u16>>| s.as_ref().map_or(PCWSTR::null(), |s| PCWSTR(s.as_ptr()));
     // SAFETY: an open handle with SERVICE_CHANGE_CONFIG; NUL-terminated
     // strings alive for the call, the dependencies with two NULs;
@@ -781,16 +773,6 @@ mod tests {
         assert!(m.stopping().is_some());
         let s = m.stopped(3).unwrap();
         assert_eq!((s.exit_code, s.specific_exit_code), (ERROR_SERVICE_SPECIFIC_ERROR, 3));
-    }
-
-    #[test]
-    fn a_list_of_strings_ends_with_two_nuls() {
-        let list = |s: &[&str]| {
-            String::from_utf16(&multi_string(&s.iter().map(|s| s.to_string()).collect::<Vec<_>>())).unwrap()
-        };
-        assert_eq!(list(&["CryptSvc"]), "CryptSvc\0\0");
-        assert_eq!(list(&["CryptSvc", "", "RpcSs"]), "CryptSvc\0RpcSs\0\0");
-        assert_eq!(list(&[]), "\0\0");
     }
 
     #[test]
