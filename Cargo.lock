@@ -1318,6 +1318,7 @@ name = "bt-stack"
 version = "3.2.0-beta.1.alpha.2"
 dependencies = [
  "bt-chips",
+ "bt-config",
  "bt-engine",
  "bt-hci",
  "bt-proto",
@@ -9088,7 +9089,6 @@ dependencies = [
  "linux-sys",
  "mac-sys",
  "pcm-link",
- "resample",
  "serde",
  "serde_json",
  "service-trust",
@@ -10647,7 +10647,6 @@ dependencies = [
  "audio-render",
  "dsp",
  "lc3-sys",
- "rtrb",
  "sbc-voice-sys",
  "thiserror 2.0.21",
  "tracing",

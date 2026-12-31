@@ -3131,6 +3131,7 @@ fn apply_dev_overrides(settings: &Settings) {
         controller_media_max: dev.controller_media_max,
         packet_dump: dev.packet_dump,
         media_flush_off: dev.media_flush_off,
+        leave_bad_channels: dev.leave_bad_channels,
     });
     crate::vendor::set_overrides(if settings.debug_mode { settings.dev_vendors.clone() } else { Default::default() });
     crate::health::set_every_interval(settings.log().health_every_interval);
@@ -4305,6 +4306,7 @@ impl Service {
             }
         }
         self.forget_pairing(addr, le_audio);
+        crate::asha::forget(addr, le_audio);
     }
 
     /// Drops the pairing keys of `addr` (`le_audio`: its LE bond and SIRK,
@@ -5754,8 +5756,11 @@ mod tests {
         // its LE pairing (issue #86) goes with it
         crate::devices::remove(&dir, &address).unwrap();
         std::fs::write(crate::paths::link_keys_file(&dir), line).unwrap();
+        crate::asha::remember_volume(bt_api::parse_addr(&address).unwrap(), -40);
         s.forget_device(&address, true);
         assert_eq!(keys(), 0);
+        // ... and a hearing aid's volume
+        assert_eq!(crate::asha::saved_volume(bt_api::parse_addr(&address).unwrap()), None);
     }
 
     #[test]

@@ -74,6 +74,13 @@ use media_queue::LinkStats;
 
 pub use afh::{ChannelChoice, ChannelChooser};
 pub use bonds::BondFiles;
+
+/// Whether the private address `addr` is of the device with the identity
+/// resolving key `irk`
+pub fn resolves(irk: &[u8; 16], addr: [u8; 6]) -> bool {
+    bt_stack::resolves(irk, bt_stack::BdAddr(addr))
+}
+
 pub use bt_stack::ToolSetup;
 pub use config::{HostConfig, LeAudio, LeSetup};
 pub use firmware::{ChipFirmware, Firmware, firmware_failure};
@@ -116,6 +123,8 @@ pub struct StackHost {
     afh: Option<afh::Worker>,
     /// How streams start that are set up from now on
     busy_start: Mutex<Option<bt_api::BusyStart>>,
+    /// See [`HostConfig::rtl8761bu`]
+    rtl8761bu: bool,
     /// The stream was just set up: its first start is still to come
     first_start: AtomicBool,
     /// The channels to the device's own services
@@ -234,6 +243,7 @@ impl StackHost {
             capture,
             a2dp,
             channels,
+            rtl8761bu,
             thread_priority,
             firmware,
             le,
@@ -327,6 +337,9 @@ impl StackHost {
             tracing::error!("this Realtek adapter runs without its firmware, and none was loaded");
             return Err(InitFailure::NotSupported);
         }
+        if let Some(why) = firmware::missing_loader_warning(c.manufacturer).filter(|_| bare) {
+            tracing::warn!("{why}");
+        }
         prepare_mediatek(&stack, le_audio);
         prepare_broadcom(&stack, voice_over_usb, voice);
         stack.set_cross_keys(cross_keys);
@@ -364,6 +377,10 @@ impl StackHost {
             })
         });
         let (hid, hid_told) = hid.unzip();
+        if channels.is_none() {
+            // Nothing to avoid
+            stack.set_afh_channels(None, false);
+        }
         let host = StackHost {
             profiles: profiles.transpose()?,
             canceller: stack.canceller(),
@@ -383,6 +400,7 @@ impl StackHost {
             events: Mutex::new(Some(events_out)),
             last: Mutex::new(None),
             busy_start: Mutex::new(None),
+            rtl8761bu,
             first_start: AtomicBool::new(false),
             rfcomm: Arc::default(),
             rfcomm_turn: rfcomm::Turn::default(),

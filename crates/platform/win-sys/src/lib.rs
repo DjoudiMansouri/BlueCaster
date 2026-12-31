@@ -17,6 +17,7 @@ pub mod blood_pcm;
 pub mod bt_keys;
 pub mod bt_paired;
 pub mod bt_radios;
+pub mod catalog;
 pub mod com;
 pub mod computer;
 pub mod console;

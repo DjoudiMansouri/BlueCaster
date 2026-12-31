@@ -14,7 +14,7 @@ mod voice;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bt_api::{
     A2dpSetup, A2dpSource as _, BusyStart, Button, CapsObserver, ConfigureError, ConnectFailure, EndpointDef, Host,
@@ -768,6 +768,70 @@ fn another_makers_controller_is_not_waited_for() {
     play(&*host);
     fake.world().how.channels = Some((1, FEWER));
     until("a reading", || host.stats().radio().afh_map == Some(FEWER));
+}
+
+/// Told between two packets, an RTL8761BU's link would not take the channels
+/// over
+#[test]
+fn channels_change_while_the_media_rests() {
+    const READ_MAP: u16 = 0x1406;
+    const CLASSIFY: u16 = 0x0C3F;
+    let switch = |on| {
+        let t = bt_api::media_tuning::MediaTuning { leave_bad_channels: on, ..Default::default() };
+        bt_api::media_tuning::set(t);
+    };
+    let mut rounds = vec![(true, true), (true, false), (false, true)];
+    let mut slow = 0;
+    while let Some((rtl8761bu, developer)) = rounds.pop() {
+        switch(developer);
+        let fake = Fake::new(Behaviour { channels: Some((1, FEWER)), ..paired() });
+        let mut config = HostConfig { rtl8761bu, ..config() };
+        config.channels = Some(Box::new(|policy: &str, _: &ControllerHistory| {
+            (policy != "auto").then(|| ChannelChoice { map: FEWER, usable: 71, avoided: "1".into() })
+        }));
+        let host: Arc<dyn Host> = Arc::new(try_start(&fake, config).unwrap());
+        host.set_busy_start(Some(BusyStart { afh_wait: Duration::ZERO, leave_bad_channels: true }));
+        play(&*host);
+        let mut media = host.take_media_sink().unwrap();
+        assert!(media.send(&packet(true)));
+        until("the first packet", || fake.world().media == 1);
+        // The controller keeps the next one for a while
+        fake.world().how.holds_credits = true;
+        assert!(media.send(&packet(true)));
+        until("the second packet", || fake.world().media == 2);
+        let before = fake.world().commands.len();
+        let rest = Instant::now();
+        host.set_afh_policy("1");
+        let since = |c: u16| fake.world().commands[before..].contains(&c);
+        if !(rtl8761bu && developer) {
+            until("the channels at once", || since(CLASSIFY));
+            continue;
+        }
+        until("the choice", || host.stats().radio().afh_usable == Some(71));
+        std::thread::sleep(Duration::from_millis(40));
+        assert!(!since(CLASSIFY));
+        assert!(media.send(&packet(true)));
+        fake.world().gives_credits();
+        // The media rests 150 ms at most. A machine that took longer to get
+        // here shows nothing about the order: once more
+        if rest.elapsed() > Duration::from_millis(100) {
+            slow += 1;
+            assert!(slow < 20, "the machine is too slow for the rest");
+            host.shutdown();
+            rounds.push((rtl8761bu, developer));
+            continue;
+        }
+        until("the channels", || since(CLASSIFY));
+        until("the media goes on", || fake.world().media == 3);
+        let w = fake.world();
+        let told = w.commands[before..].iter().position(|&o| o == CLASSIFY).unwrap();
+        // Read where the command arrived: by now the media may have gone on
+        assert_eq!(w.media_before[before + told], 2, "the media rests");
+        assert!(w.commands[before + told..].contains(&READ_MAP));
+        drop(w);
+        assert_eq!(host.stats().queue_drops.load(Ordering::Relaxed), 0);
+        host.shutdown();
+    }
 }
 
 /// Connects and starts a stream as [`BusyStart`] has it, without a wait

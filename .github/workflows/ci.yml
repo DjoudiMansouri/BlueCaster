@@ -44,7 +44,10 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # The nightly run and a run started by hand have a group of their own: a
+  # push to the branch cancelled them, and the nightly cases ran on no day
+  # with a late merge
+  group: ci-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.event_name || 'change' }}
   cancel-in-progress: true
 
 env:
