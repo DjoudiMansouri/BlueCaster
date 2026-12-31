@@ -180,6 +180,8 @@ function Test-App {
     # An older version: another file, one missing, and the program elsewhere
     Set-Content (Join-Path $app 'licenses\README.txt') 'An older version'
     Remove-Item (Join-Path $app 'bluecaster-driver.exe')
+    # A new account has no Run key yet
+    if (-not (Test-Path $runKey)) { New-Item $runKey -Force | Out-Null }
     New-ItemProperty $runKey 'BlueCaster' -Value '"C:\Moved\bluecaster-core.exe" --background' -Force | Out-Null
 
     # As crates/app/ui-host/src/update.rs starts it
