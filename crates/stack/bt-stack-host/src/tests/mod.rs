@@ -810,10 +810,11 @@ fn channels_change_while_the_media_rests() {
         assert!(media.send(&packet(true)));
         fake.world().gives_credits();
         until("the channels", || since(CLASSIFY));
-        assert_eq!(fake.world().media, 2, "the media rests");
         until("the media goes on", || fake.world().media == 3);
         let w = fake.world();
         let told = w.commands[before..].iter().position(|&o| o == CLASSIFY).unwrap();
+        // Read where the command arrived: by now the media may have gone on
+        assert_eq!(w.media_before[before + told], 2, "the media rests");
         assert!(w.commands[before + told..].contains(&READ_MAP));
         drop(w);
         assert_eq!(host.stats().queue_drops.load(Ordering::Relaxed), 0);
