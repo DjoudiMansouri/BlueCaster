@@ -3573,9 +3573,12 @@ fn session(inner: &Arc<Inner>, req: StreamRequest, again: &std::cell::Cell<bool>
         if let Some(v) = volume.as_mut() {
             // While a classic measurement runs the speaker is held at the
             // volume it was set to, so the mic hears every speaker at the
-            // same level: the Windows volume does not pull it meanwhile.
-            let measuring = host.stats().measuring.load(std::sync::atomic::Ordering::Relaxed);
-            v.tick(!measuring, &crate::volume_sync::AvrcpHeadphones(&*host));
+            // same level: the Windows volume does not pull it meanwhile. The
+            // sync pauses and is not switched off, which would give Windows
+            // its volume from before the stream back.
+            if !host.stats().measuring.load(std::sync::atomic::Ordering::Relaxed) {
+                v.tick(true, &crate::volume_sync::AvrcpHeadphones(&*host));
+            }
         }
         if let Some(k) = assumed_once.tick(inner.state() == StreamState::Streaming, Instant::now()) {
             inner.set_assumed(&addr, k, true);

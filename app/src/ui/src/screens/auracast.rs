@@ -403,8 +403,9 @@ impl Auracast {
                 source: sent.source,
                 source_id: sent.source_id,
                 source_name: sent.source_name,
-                // Start the four speakers and Windows at the master slider
-                volume: self.volume.read(cx).preset(),
+                // Start the four speakers and Windows at the master slider;
+                // while nobody set it, each keeps its own volume
+                volume: self.volume.read(cx).chosen(),
             }
         };
         self.classic_asking = true;
