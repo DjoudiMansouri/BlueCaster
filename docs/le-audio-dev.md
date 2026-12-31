@@ -1001,6 +1001,7 @@ A case runs `bluecaster-core.exe --cli --hci-tcp 127.0.0.1:<port> --le-audio
   Another player or track starts over.
 - After a Fast Forward or Fast Rewind, Play always goes to the player, even if
   it reads as playing: many players do not report their speed.
+  That is over once the player is paused, also at the PC.
 - While the player seeks, Track Position is notified every second (MCS 3.7.1:
   it should be, at a rate the server chooses). While it plays at a constant
   speed, only a jump is notified.

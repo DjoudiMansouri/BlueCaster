@@ -223,7 +223,7 @@ struct Worker {
     /// The app ID of the player that took a Fast Forward or Fast Rewind and no
     /// Play, Pause or Stop since. It may still seek, whatever the state read
     /// says: many players do not report their speed.
-    sought: Option<String>,
+    sought: Option<Sought>,
     /// When the clients were last told a change
     told: Instant,
 }
@@ -296,6 +296,21 @@ impl Seeks {
     }
 }
 
+/// The player that took a Fast Forward or Fast Rewind, and when
+#[derive(Debug, Clone, PartialEq)]
+struct Sought {
+    app: String,
+    at: Instant,
+}
+
+/// `sought` after a look at the player `app` (`stopped`: it is paused, stopped
+/// or closed). A seek ends with that, also when it was paused at the PC: the
+/// next Pause is for whatever plays then. Not right after the command, which
+/// the player may not have carried out yet.
+fn sought_seen(sought: Option<Sought>, app: &str, stopped: bool, now: Instant) -> Option<Sought> {
+    sought.filter(|s| !(stopped && s.app == app && now.duration_since(s.at) >= POLL_AFTER_COMMAND))
+}
+
 /// Whether a Play has nothing to do: the player plays already. Not after a
 /// Fast Forward or Fast Rewind (`sought`): Play is what ends those, and a
 /// player that seeks may read as playing.
@@ -305,10 +320,10 @@ fn plays_already(state: u8, sought: bool) -> bool {
 
 /// The player that may still seek after `app` answered the command `op`
 /// (`ok`; None: no answer, it may have taken it)
-fn sought_after(sought: Option<String>, app: &str, op: u8, ok: Option<bool>) -> Option<String> {
+fn sought_after(sought: Option<Sought>, app: &str, op: u8, ok: Option<bool>, now: Instant) -> Option<Sought> {
     match op {
-        OP_FAST_FORWARD | OP_FAST_REWIND if ok != Some(false) => Some(app.to_string()),
-        OP_PLAY | OP_PAUSE | OP_STOP if ok == Some(true) && sought.as_deref() == Some(app) => None,
+        OP_FAST_FORWARD | OP_FAST_REWIND if ok != Some(false) => Some(Sought { app: app.to_string(), at: now }),
+        OP_PLAY | OP_PAUSE | OP_STOP if ok == Some(true) && sought.as_ref().is_some_and(|s| s.app == app) => None,
         _ => sought,
     }
 }
@@ -460,7 +475,11 @@ impl Worker {
         mi.session = true;
         mi.player = self.display_name(&aumid);
         let pb = s.GetPlaybackInfo().ok()?;
-        mi.state = match pb.PlaybackStatus().ok()? {
+        let status = pb.PlaybackStatus().ok()?;
+        // Not while it opens or changes the track
+        let stopped = [PlaybackStatus::Paused, PlaybackStatus::Stopped, PlaybackStatus::Closed].contains(&status);
+        self.sought = sought_seen(self.sought.take(), &aumid, stopped, Instant::now());
+        mi.state = match status {
             PlaybackStatus::Playing => STATE_PLAYING,
             PlaybackStatus::Closed => STATE_INACTIVE,
             // paused, stopped, opened, changing
@@ -547,7 +566,7 @@ impl Worker {
             return RESULT_SUCCESS;
         };
         let app = s.SourceAppUserModelId().map(|a| a.to_string_lossy()).unwrap_or_default();
-        let sought = self.sought.as_ref() == Some(&app);
+        let sought = self.sought.as_ref().is_some_and(|s| s.app == app);
         let plays = sought || matches!(cur.state, STATE_PLAYING | STATE_SEEKING);
         match route(&mut self.last, op, plays) {
             Route::Session => {}
@@ -619,7 +638,7 @@ impl Worker {
                 Some(false) => "refused by the player",
             }
         );
-        self.sought = sought_after(self.sought.take(), &app, op, ok);
+        self.sought = sought_after(self.sought.take(), &app, op, ok, Instant::now());
         if ok == Some(true) {
             self.seeks.took(&app, op, Instant::now());
         }
@@ -962,7 +981,10 @@ mod tests {
         assert!(plays_already(STATE_PLAYING, false));
         assert!(!plays_already(STATE_PAUSED, false) && !plays_already(STATE_SEEKING, false));
         assert!(!plays_already(STATE_PLAYING, true));
-        let after = |sought: Option<&str>, op, ok| sought_after(sought.map(String::from), "a", op, ok);
+        let at = Instant::now();
+        let after = |sought: Option<&str>, op, ok| {
+            sought_after(sought.map(|app| Sought { app: app.into(), at }), "a", op, ok, at).map(|s| s.app)
+        };
         for op in [OP_FAST_FORWARD, OP_FAST_REWIND] {
             assert_eq!(after(None, op, Some(true)).as_deref(), Some("a"));
             assert_eq!(after(None, op, None).as_deref(), Some("a"), "it may have taken it");
@@ -979,6 +1001,36 @@ mod tests {
         let mut last = None;
         assert_eq!(route(&mut last, OP_FAST_FORWARD, false), Route::Session);
         assert_eq!(route(&mut last, OP_PAUSE, true), Route::Session);
+    }
+
+    /// The earbuds seek in player A, the user pauses A at the PC and plays
+    /// something in a player without a media session: the earbuds' buttons are
+    /// for that one, not for A
+    #[test]
+    fn a_seek_ends_when_its_player_is_paused_at_the_pc() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut last = None;
+        // Fast Forward: A takes it, and reads as playing for as long as it is held
+        assert_eq!(route(&mut last, OP_FAST_FORWARD, true), Route::Session);
+        let mut sought = sought_after(None, "a", OP_FAST_FORWARD, Some(true), at(0));
+        for ms in [300, 1300, 60_000] {
+            sought = sought_seen(sought, "a", false, at(ms));
+            assert!(sought.is_some(), "{ms}");
+        }
+        // Paused at the PC, seen at the next look
+        sought = sought_seen(sought, "a", true, at(61_000));
+        assert_eq!(sought, None);
+        // Pause, Pause again (the assistant's), Play: all the other player's
+        let plays = sought.is_some();
+        assert_eq!(route(&mut last, OP_PAUSE, plays), Route::Key);
+        assert_eq!(route(&mut last, OP_PAUSE, plays), Route::Done);
+        assert_eq!(route(&mut last, OP_PLAY, plays), Route::Key);
+
+        // Sought from a pause: not over before the player had time to start
+        let sought = sought_after(None, "a", OP_FAST_FORWARD, Some(true), at(0));
+        assert!(sought_seen(sought.clone(), "a", true, at(100)).is_some());
+        assert!(sought_seen(sought, "b", true, at(5000)).is_some(), "another player's pause");
     }
 
     #[test]
